@@ -16,6 +16,9 @@ import { Input } from "../ui/input";
 import { NotificationChoices } from "./NotificationChoices";
 import { ChatAvatar, IconButton, PresenceWords } from "./parts";
 import { usePeopleShown } from "./use-chat-open";
+import { PhoneChatList } from "../phone/chat/PhoneChatList";
+import { chatsFor, type ChatChip } from "../phone/chat/chat-chips";
+import { usePhoneFrame } from "../../lib/phone-look";
 import { useReportsWaiting } from "./use-reports-waiting";
 import { LatePrivateRows } from "./private/late";
 import type { PrivateRow } from "./private/PrivateList";
@@ -23,12 +26,12 @@ import type { PrivateRow } from "./private/PrivateList";
 const named = (name: string, filter: string) => name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase());
 
 /** The private chats stand among the direct messages, by the time of their newest one. */
-function withPrivate(sections: ReturnType<typeof sectionsOf>, rows: PrivateRow[], filter: string) {
+function withPrivate(sections: { title: string; chats: BuddyChatSummary[] }[], rows: PrivateRow[], filter: string, into = "Direct messages") {
   const own = rows.filter((row) => named(row.name, filter));
   const all = sections.map((section) => ({ title: section.title, items: section.chats.map((chat) => ({ chat, row: undefined as PrivateRow | undefined, at: chat.lastMessageAt ?? "" })) }));
   if (own.length) {
-    const found = all.find((section) => section.title === "Direct messages");
-    const direct = found ?? { title: "Direct messages", items: [] };
+    const found = all.find((section) => section.title === into);
+    const direct = found ?? { title: into, items: [] };
     if (!found) all.push(direct);
     const items = [...direct.items, ...own.map((row) => ({ chat: undefined, row, at: row.at }))];
     direct.items = items.sort((a, b) => b.at.localeCompare(a.at)) as typeof direct.items;
@@ -47,6 +50,13 @@ export function sectionsOf(chats: readonly BuddyChatSummary[], filter: string) {
   ].filter((s) => s.chats.length > 0);
 }
 
+/** On a phone: the favourites, then everything else by the time of its newest message. */
+function phoneSectionsOf(chats: readonly BuddyChatSummary[], filter: string) {
+  const [favourites, rest] = [sectionsOf(chats.filter((c) => c.favourite), filter), sectionsOf(chats.filter((c) => !c.favourite), filter)];
+  const others = rest.flatMap((s) => s.chats).sort((a, b) => (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? ""));
+  return [...favourites, ...(others.length ? [{ title: "Chats", chats: others }] : [])];
+}
+
 /** What stands in place of the newest message. */
 function secondLine(chat: { left: boolean; archived: boolean; hasDraft: boolean; id: number }, selected?: number): string | null {
   if (chat.left) return "You left";
@@ -54,15 +64,31 @@ function secondLine(chat: { left: boolean; archived: boolean; hasDraft: boolean;
   return chat.hasDraft && chat.id !== selected ? "Draft saved" : null;
 }
 
-/** Searching the messages, one's own notification choices, and for reviewers the way to the reports. */
-function Tools({ onSearch, writable }: Readonly<{ onSearch: () => void; writable: boolean }>) {
-  const [choosing, setChoosing] = useState(false);
+/** The private chats a chip lets through: none under "Groups". */
+export function privateFor(rows: PrivateRow[], chip: ChatChip): PrivateRow[] {
+  if (chip === "groups") return [];
+  return chip === "unread" ? rows.filter((row) => row.unread) : rows;
+}
+
+/** Says up how many private chats have something new: the head and the chip stand outside of the late part. */
+function TellUnread({ count, to }: Readonly<{ count: number; to: (count: number) => void }>) {
+  useEffect(() => to(count), [count, to]);
+  return null;
+}
+
+/** For reviewers the way to the reports, for approvers the way to the requests. */
+function useReviewWays() {
   const waiting = useReportsWaiting(false);
-  const count = waiting.data?.waiting ?? 0;
   const reviews = Boolean(waiting.data?.mayReview || waiting.data?.needsReviewer);
   // An approver who reviews no reports needs a way to the requests too, also while investigations are switched off: the records stay readable. The server says for whom there are any.
   const access = useInvestigationsAccess(!waiting.isPending && !reviews);
-  const asked = access.data?.waiting ?? 0;
+  return { reviews, count: waiting.data?.waiting ?? 0, investigations: !reviews && showsInvestigations(access.data), asked: access.data?.waiting ?? 0 };
+}
+
+/** Searching the messages, one's own notification choices, and for reviewers the way to the reports. */
+function Tools({ onSearch, writable }: Readonly<{ onSearch: () => void; writable: boolean }>) {
+  const [choosing, setChoosing] = useState(false);
+  const { reviews, count, investigations, asked } = useReviewWays();
   return (
     <div className="flex min-w-0 items-center gap-1">
       <Button variant="outline" className="h-[44px] min-w-0 flex-1 justify-start font-normal text-muted-foreground" onClick={onSearch} data-search-messages>
@@ -75,7 +101,7 @@ function Tools({ onSearch, writable }: Readonly<{ onSearch: () => void; writable
           {count > 0 && <span aria-hidden="true" className="absolute right-0.5 top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground">{count > 99 ? "99+" : count}</span>}
         </Link>
       )}
-      {!reviews && showsInvestigations(access.data) && (
+      {investigations && (
         <Link to={BUDDY_INVESTIGATIONS_PAGE} className="focus-ring relative grid h-[44px] w-[44px] shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted" aria-label={asked ? `Investigations, ${asked} waiting for you` : "Investigations"} title="Investigations">
           <ShieldAlert className="h-5 w-5" aria-hidden="true" />
           {asked > 0 && <span aria-hidden="true" className="absolute right-0.5 top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground">{asked > 99 ? "99+" : asked}</span>}
@@ -96,34 +122,39 @@ export function ChatList({ selected, onOpen, onNew, onSearch, compact = false }:
   const requests = useBuddyShell((s) => s.requests);
   const outbox = useBuddy((s) => s.outbox);
   const [filter, setFilter] = useState("");
+  const [chip, setChip] = useState<ChatChip>("all");
+  const phone = usePhoneFrame() && !compact;
   // Not in the small window.
   const privately = useBuddyShell((s) => s.private !== null) && !compact;
   const navigate = useNavigate();
+  const [privateUnread, setPrivateUnread] = useState(0);
 
   usePeopleShown(list.map((chat) => chat.otherId));
   useEffect(() => {
     if (meId) runInBackground(loadList());
   }, [meId, writable]);
 
-  // The filter looks at what is loaded, so it loads the rest first.
+  // The filter and the chips look at what is loaded, so they load the rest first.
+  const narrowed = Boolean(filter.trim()) || (phone && chip !== "all");
   useEffect(() => {
-    if (filter.trim() && more) runInBackground(loadList(true));
-  }, [filter, more, list.length]);
+    if (narrowed && more) runInBackground(loadList(true));
+  }, [narrowed, more, list.length]);
 
   const notSent = new Set(outbox.filter((i) => i.state === "failed").map((i) => i.chatId));
-  const sections = sectionsOf(list, filter);
+  const sections = phone ? phoneSectionsOf(chatsFor(list, chip), filter) : sectionsOf(list, filter);
   const newPrivate = () => runInBackground(Promise.resolve(navigate("/app/chat/private", { state: { pick: Date.now() } })));
   /** `rows`: the private chats. */
   const listed = (rows: PrivateRow[]): ReactNode => {
-    const all = withPrivate(sections, rows, filter);
+    const all = withPrivate(sections, phone ? privateFor(rows, chip) : rows, filter, phone ? "Chats" : "Direct messages");
     const none = !list.length && !rows.length;
+    const nothing = phone && chip !== "all" && !filter.trim() ? "Nothing here at the moment." : "No chat has that name.";
     return (
       <>
         {state === "ready" && none && <p className="p-2 text-sm text-muted-foreground">No chats yet.</p>}
-        {state === "ready" && !none && !all.length && <p className="p-2 text-sm text-muted-foreground" role="status">No chat has that name.</p>}
+        {state === "ready" && !none && !all.length && <p className="p-2 text-sm text-muted-foreground" role="status">{nothing}</p>}
         {all.map((section) => (
           <div key={section.title}>
-            <h2 className="px-2 pb-1 pt-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{section.title}</h2>
+            <h2 className={cn("px-2 pb-1 pt-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground", phone && all.length === 1 && "sr-only")}>{section.title}</h2>
             <ul>{section.items.map((item) => (item.row ? <li key={item.row.key}>{item.row.row}</li> : normal(item.chat!)))}</ul>
           </div>
         ))}
@@ -186,12 +217,41 @@ export function ChatList({ selected, onOpen, onNew, onSearch, compact = false }:
     );
   };
   /** Above the filter. `canStart`: false while nothing private can be sent. */
-  const start = (_rows: PrivateRow[], canStart: boolean) =>
-    canStart ? (
-      <Button variant="outline" className="h-[44px] w-full" onClick={newPrivate} data-new-private>
-        <Lock aria-hidden="true" /> New private chat
-      </Button>
-    ) : null;
+  const start = (rows: PrivateRow[], canStart: boolean) => (
+    <>
+      <TellUnread count={privateFor(rows, "unread").length} to={setPrivateUnread} />
+      {canStart && (
+        <Button variant="outline" className="h-[44px] w-full" onClick={newPrivate} data-new-private>
+          <Lock aria-hidden="true" /> New private chat
+        </Button>
+      )}
+    </>
+  );
+  const states = (
+    <>
+      {state === "loading" && !list.length && <p className="p-2 text-sm text-muted-foreground" role="status">Loading your chats…</p>}
+      {state === "error" && (
+        <div className="grid justify-items-start gap-2 p-2 text-sm">
+          <p>Your chats could not be loaded.</p>
+          <Button variant="outline" onClick={() => runInBackground(loadList())}>Try again</Button>
+        </div>
+      )}
+      {privately ? (
+        <LatePrivateRows without={listed([])}>{listed}</LatePrivateRows>
+      ) : (
+        listed([])
+      )}
+      {more && !narrowed && <Button variant="ghost" className="mt-2 w-full" onClick={() => runInBackground(loadList(true))}>Show older chats</Button>}
+    </>
+  );
+  if (phone) {
+    return (
+      <PhoneChatList filter={filter} onFilter={setFilter} chip={chip} onChip={setChip} chats={list} privateUnread={privately ? privateUnread : 0} requests={requests} onNew={writable ? onNew : undefined} onSearch={onSearch} writable={writable} ways={useReviewWays}>
+        {privately && <LatePrivateRows without={null}>{start}</LatePrivateRows>}
+        {states}
+      </PhoneChatList>
+    );
+  }
   return (
     <section aria-label="Chats" className="flex h-full min-h-0 min-w-0 flex-col bg-card">
       <div className="grid gap-2 p-3 pb-2">
@@ -212,21 +272,7 @@ export function ChatList({ selected, onOpen, onNew, onSearch, compact = false }:
         </div>
         {onSearch && <Tools onSearch={onSearch} writable={writable} />}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
-        {state === "loading" && !list.length && <p className="p-2 text-sm text-muted-foreground" role="status">Loading your chats…</p>}
-        {state === "error" && (
-          <div className="grid justify-items-start gap-2 p-2 text-sm">
-            <p>Your chats could not be loaded.</p>
-            <Button variant="outline" onClick={() => runInBackground(loadList())}>Try again</Button>
-          </div>
-        )}
-        {privately ? (
-          <LatePrivateRows without={listed([])}>{listed}</LatePrivateRows>
-        ) : (
-          listed([])
-        )}
-        {more && !filter && <Button variant="ghost" className="mt-2 w-full" onClick={() => runInBackground(loadList(true))}>Show older chats</Button>}
-      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">{states}</div>
     </section>
   );
 }

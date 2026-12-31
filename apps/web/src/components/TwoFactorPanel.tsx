@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { useSendOnce } from "../lib/use-send-once";
 import { authApi } from "../services/api";
+import { useKept } from "./phone/self/kept";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -22,6 +23,7 @@ import { toast } from "./ui/toaster";
  */
 
 type Phase = { kind: "idle" } | { kind: "scan"; secret: string; otpauthUrl: string } | { kind: "codes"; codes: string[] };
+const IDLE: Phase = { kind: "idle" };
 
 const errorMessage = (error: unknown, fallback: string) =>
   (error as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
@@ -99,11 +101,14 @@ function ScanStep({
   onConfirmed,
   onCancel
 }: Readonly<{ secret: string; otpauthUrl: string; required: boolean; onConfirmed: (codes: string[]) => void; onCancel: () => void }>) {
-  const [code, setCode] = useState("");
+  const [code, setCode] = useKept("mfa-confirm", "");
   const qr = useQrDataUrl(otpauthUrl);
   const confirm = useMutation({
     mutationFn: () => authApi.mfaConfirm(code.trim()),
-    onSuccess: (data) => onConfirmed(data.recoveryCodes)
+    onSuccess: (data) => {
+      setCode("");
+      onConfirmed(data.recoveryCodes);
+    }
   });
   const send = useSendOnce(confirm.mutateAsync);
   const valid = /^\d{6}$/.test(code.trim());
@@ -151,7 +156,14 @@ function ScanStep({
           {confirm.isPending ? "Checking…" : "Turn on two-factor"}
         </Button>
         {!required && (
-          <Button type="button" variant="outline" onClick={onCancel}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setCode("");
+              onCancel();
+            }}
+          >
             Cancel
           </Button>
         )}
@@ -163,8 +175,8 @@ function ScanStep({
 type MfaStatus = Awaited<ReturnType<typeof authApi.mfaStatus>>;
 
 function EnabledView({ status, onNewCodes, onChanged }: Readonly<{ status: MfaStatus; onNewCodes: (codes: string[]) => void; onChanged: () => void }>) {
-  const [code, setCode] = useState("");
-  const [action, setAction] = useState<"disable" | "recovery" | null>(null);
+  const [code, setCode] = useKept("mfa-manage", "");
+  const [action, setAction] = useKept<"disable" | "recovery" | null>("mfa-action", null);
   const manage = useMutation({
     mutationFn: () => (action === "disable" ? authApi.mfaDisable(code.trim()).then(() => null) : authApi.mfaRecoveryCodes(code.trim())),
     onSuccess: (data) => {
@@ -246,7 +258,7 @@ function EnabledView({ status, onNewCodes, onChanged }: Readonly<{ status: MfaSt
 export function TwoFactorPanel({ required = false, onEnabled }: Readonly<{ required?: boolean; onEnabled?: () => void }>) {
   const queryClient = useQueryClient();
   const status = useQuery({ queryKey: ["auth", "mfa"], queryFn: authApi.mfaStatus });
-  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const [phase, setPhase] = useKept<Phase>("mfa-phase", IDLE);
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["auth", "mfa"] }).catch(() => undefined);
   };
@@ -277,7 +289,7 @@ export function TwoFactorPanel({ required = false, onEnabled }: Readonly<{ requi
       <RecoveryCodes
         codes={phase.codes}
         onDone={() => {
-          setPhase({ kind: "idle" });
+          setPhase(IDLE);
           onEnabled?.();
         }}
       />
@@ -289,7 +301,7 @@ export function TwoFactorPanel({ required = false, onEnabled }: Readonly<{ requi
         secret={phase.secret}
         otpauthUrl={phase.otpauthUrl}
         required={required}
-        onCancel={() => setPhase({ kind: "idle" })}
+        onCancel={() => setPhase(IDLE)}
         onConfirmed={(codes) => {
           setPhase({ kind: "codes", codes });
           refresh();

@@ -16,11 +16,14 @@ import { CelebrationsProfileCard } from "../components/attendance/Celebrations";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/min";
-import { Camera, Check, ImageOff, KeyRound, Laptop, Loader2, Lock, LogOut, Monitor, Moon, Palette, Rows3, Rows4, Save, Shield, ShieldCheck, Smartphone, Sun, Tablet, Trash2, UserRound } from "lucide-react";
+import { Bell, CalendarDays, Camera, Check, ImageOff, KeyRound, Laptop, Loader2, Lock, LogOut, Monitor, Moon, Palette, Rows3, Rows4, Save, Shield, ShieldCheck, Smartphone, Sun, Tablet, Trash2, UserRound } from "lucide-react";
 import { lazy, Suspense, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation } from "react-router";
 import { useBuddyShell } from "../lib/buddy-shell";
 import { ACCENT_IDS, ACCENT_PALETTES, DEFAULT_ACCENT, DEFAULT_DENSITY, type AccentId, type AppearancePreference, type Density, type PhoneLook, phoneLookOf } from "@timesheet/shared";
+import { AppearanceSwitches, SignOutButton } from "../components/phone/self/AccountRows";
+import { SettingSheet } from "../components/phone/self/SettingSheet";
+import { usePhoneFrame } from "../lib/phone-look";
 import { LookPicker } from "../components/settings/LookPicker";
 import { applyAccent, applyDensity, applyMode, currentAccent, currentDensity, currentMode, subscribeTheme, type ThemeMode } from "../lib/theme";
 import { useSendOnce } from "../lib/use-send-once";
@@ -122,6 +125,8 @@ export function Profile() {
 
 function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>) {
   const queryClient = useQueryClient();
+  const phone = usePhoneFrame();
+  const privateLinked = new URLSearchParams(useLocation().search).has("private-devices");
   const user = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
 
@@ -547,14 +552,21 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
           </CardContent>
         </Card>
 
-        <AppearanceCard />
+        <SettingSheet icon={Palette} title="Look and theme" text="Theme, look, accent colour and density">
+          <AppearanceCard />
+        </SettingSheet>
 
-        <IfModule module="leave.calendar_feed"><CalendarFeedCard /></IfModule>
+        <IfModule module="leave.calendar_feed">
+          <SettingSheet icon={CalendarDays} title="Calendar sync" text="Leave and holidays in your own calendar">
+            <CalendarFeedCard />
+          </SettingSheet>
+        </IfModule>
 
         <CelebrationsProfileCard />
 
         <ProbationProfileCard />
 
+        <SettingSheet icon={KeyRound} title="Change password" text="Signs out every other device">
         <Card>
           <CardHeader>
             <div className="flex items-center gap-3">
@@ -627,10 +639,14 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
             </form>
           </CardContent>
         </Card>
+        </SettingSheet>
       </div>
 
-      <DevicesCard />
+      <SettingSheet icon={Bell} title="App and notifications" text="Install the app, and notices on this device" anchor="#devices">
+        <DevicesCard />
+      </SettingSheet>
 
+      <SettingSheet icon={ShieldCheck} title="Two-factor sign-in" text="A code from an authenticator app">
       <Card>
         <CardHeader>
           <div className="flex items-center gap-3">
@@ -647,7 +663,9 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
           <TwoFactorPanel />
         </CardContent>
       </Card>
+      </SettingSheet>
 
+      <SettingSheet icon={Laptop} title="Signed-in devices" text="Sign one out, or all of them">
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -682,12 +700,15 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
           />
         </CardContent>
       </Card>
+      </SettingSheet>
 
-      <PrivateDevicesCard />
+      <PrivateDevicesRow linked={privateLinked} />
 
       {/* Renders nothing unless the workspace has face verification enabled and this user is
           covered by it — see FaceEnrollmentCard. */}
       <FaceEnrollmentCard />
+
+      {phone && <SignOutButton />}
 
       <AlertDialog open={confirmRemoveAvatar} onOpenChange={setConfirmRemoveAvatar}>
         <AlertDialogContent>
@@ -710,6 +731,16 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+function PrivateDevicesRow({ linked }: Readonly<{ linked: boolean }>) {
+  const has = useBuddyShell((s) => s.private !== null);
+  if (!has && !linked) return null;
+  return (
+    <SettingSheet icon={Lock} title="Private chat devices" text="What can open your private messages" startOpen={linked}>
+      <PrivateDevicesCard />
+    </SettingSheet>
   );
 }
 
@@ -762,6 +793,7 @@ function PrivateDevicesCard() {
  * listener.
  */
 export function AppearanceCard() {
+  const phone = usePhoneFrame();
   const setUser = useAuthStore((s) => s.setUser);
   const user = useAuthStore((s) => s.user);
   const design = user?.phoneDesign;
@@ -817,6 +849,8 @@ export function AppearanceCard() {
     { value: "dark", label: "Dark", hint: "Always dark", Icon: Moon }
   ];
 
+  const dark = previewTheme === "dark";
+
   return (
     <Card>
       <CardHeader>
@@ -831,6 +865,7 @@ export function AppearanceCard() {
         </div>
       </CardHeader>
       <CardContent className="grid gap-5">
+        {phone && <AppearanceSwitches dark={dark} compact={density === "compact"} onDark={(on) => chooseMode(on ? "dark" : "light")} onCompact={(on) => chooseDensity(on ? "compact" : "comfortable")} />}
         <div className="grid gap-2">
           <p id="appearance-theme-label" className="text-sm font-medium">Theme</p>
           <div role="radiogroup" aria-labelledby="appearance-theme-label" className="grid grid-cols-3 gap-2">

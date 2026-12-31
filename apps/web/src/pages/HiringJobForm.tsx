@@ -21,6 +21,7 @@ import { jobDraftFromStart, jobDraftFromView, parseJobDraft, type JobDraft } fro
 import { serverMessage } from "../lib/payroll";
 import { HR_HIRING_KEY, hrHiringApi, refreshRecruiting } from "../services/hr-hiring-api";
 import { useAuthStore } from "../store/auth";
+import { ActionBar } from "../components/phone/hire/HireActs";
 
 const LIST = "/app/hiring/jobs";
 const openingsWord = (n: number) => (n === 1 ? "1 opening" : `${n} openings`);
@@ -186,12 +187,12 @@ function JobForm({ job, requisition, start, options }: Readonly<{ job: HrJobView
       </div>
       <HrQuestionEditor value={d.questions} onChange={(questions) => set({ questions })} errors={errors} />
       {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
-      <div className="flex min-w-0 flex-wrap justify-end gap-2 border-t border-border pt-3">
+      <ActionBar className="flex min-w-0 flex-wrap justify-end gap-2 border-t border-border pt-3">
         <Button asChild variant="ghost" className="min-h-[44px]">
           <Link to={back}>Cancel</Link>
         </Button>
         <Button type="submit" className="min-h-[44px]" disabled={send.isPending}>{send.isPending && "Saving..."}{!send.isPending && (job ? "Save" : "Save draft")}</Button>
-      </div>
+      </ActionBar>
       <HrConfirmDialog open={blocker.state === "blocked"} title="Leave without saving?" body="What you changed here will be lost." action="Leave" onClose={() => blocker.reset?.()} onConfirm={() => blocker.proceed?.()} />
     </form>
   );

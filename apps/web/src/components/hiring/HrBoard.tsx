@@ -19,6 +19,8 @@ import { Avatar, AvatarFallback } from "../ui/avatar";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { HrMoveMenu } from "./HrMoveMenu";
+import { usePhoneFrame } from "../../lib/phone-look";
+import { PhoneBoard, type BoardView } from "../phone/hire/PhoneBoard";
 
 interface Move {
   card: HrApplicationCard;
@@ -29,6 +31,8 @@ interface Move {
 
 export function HrBoard({ board, boardKey, canMove, canHire, rounds }: Readonly<{ board: HrBoardView; boardKey: QueryKey; canMove: boolean; canHire: boolean; rounds?: ReadonlyArray<{ name: string }> }>) {
   const qc = useQueryClient();
+  const phone = usePhoneFrame();
+  const [view, setView] = useState<BoardView>({ stageId: "", moving: null });
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const [over, setOver] = useState<string | null>(null);
@@ -76,10 +80,24 @@ export function HrBoard({ board, boardKey, canMove, canHire, rounds }: Readonly<
     move.mutate({ card, toStageId, byMenu: true });
   };
 
-  return (
-    <div ref={root} className="grid min-w-0 gap-2">
+  const messages = (
+    <>
       {problem && <p role="alert" className="rounded-lg border border-destructive/30 px-3 py-2 text-sm text-destructive">{problem}</p>}
       <p role="status" className="sr-only">{said}</p>
+    </>
+  );
+  if (phone) {
+    return (
+      <div className="grid min-w-0 gap-2">
+        {messages}
+        <PhoneBoard view={view} onView={setView} board={board} rounds={rounds} movable={movable} targets={(card) => stages.filter((s) => allowed(card, s))} busy={move.isPending} onMove={(card, toStageId) => move.mutate({ card, toStageId })} />
+      </div>
+    );
+  }
+
+  return (
+    <div ref={root} className="grid min-w-0 gap-2">
+      {messages}
       <Sideways count={board.columns.length}>
         {board.columns.map((column) => (
           <section

@@ -105,7 +105,7 @@ export function ChangeManagementSettingsCard({ readOnly }: { readOnly: boolean }
   ];
   const shell = (id: string) => {
     const e = board.find((b) => b.id === id)!;
-    return { id, prefix: PREFIX, name: e.name, blurb: e.blurb, state: e.state, stateLabel: e.stateLabel, Icon: e.Icon, open: sections.isOpen(id), onToggle: () => sections.toggle(id) };
+    return { id, prefix: PREFIX, name: e.name, blurb: e.blurb, state: e.state, stateLabel: e.stateLabel, Icon: e.Icon, value: e.value, open: sections.isOpen(id), onToggle: () => sections.toggle(id) };
   };
 
   return (

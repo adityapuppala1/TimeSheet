@@ -848,7 +848,7 @@ export function PunchInBanner() {
   if (dismissal !== "dialog" || reopenRequested) return null;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/30 bg-primary/5 px-4 py-2 text-sm">
+    <div className="phone-remind flex flex-wrap items-center justify-between gap-2 border-b border-primary/30 bg-primary/5 px-4 py-2 text-sm">
       <p className="flex min-w-0 items-center gap-2">
         <Clock className="h-4 w-4 shrink-0 text-primary" />
         <span className="min-w-0">You haven't punched in today.</span>
@@ -894,7 +894,7 @@ export function MissedPunchNudge() {
   const show = shouldNudgeMissedPunch({ today: today.isError ? null : today.data, nowMinute: now.getHours() * 60 + now.getMinutes(), dismissed });
   if (!show) return null;
   return (
-    <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:bg-amber-500/10 dark:text-amber-100">
+    <div role="status" className="phone-remind flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:bg-amber-500/10 dark:text-amber-100">
       <p className="flex min-w-0 items-center gap-2">
         <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="min-w-0">You haven't punched in yet today.</span>

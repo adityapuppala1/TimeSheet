@@ -28,6 +28,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ImproveButton, ImproveLine, useImprove } from "./ai/ImproveText";
 import { useAiCan } from "./ai/use-ask";
 import { EmojiPicker } from "./EmojiPicker";
+import { PhoneComposerRow } from "../phone/chat/PhoneComposerRow";
+import { usePhoneFrame } from "../../lib/phone-look";
 import { AttachTray, useAdd, useBox } from "./files/AttachTray";
 import { IconButton } from "./parts";
 import { StickerPicker } from "./stickers/StickerPicker";
@@ -143,6 +145,7 @@ export function Composer({ chatId, placeholder, threadSeq, replyTo, editing, onD
   const [linking, setLinking] = useState(false);
   const [emoji, setEmoji] = useState(false);
   const [choosing, setChoosing] = useState(false);
+  const phone = usePhoneFrame();
   const stickers = useBuddy((s) => Boolean(s.status?.can.stickers)) && !editing;
   const [problem, setProblem] = useState("");
   const [saving, setSaving] = useState(false);
@@ -343,9 +346,53 @@ export function Composer({ chatId, placeholder, threadSeq, replyTo, editing, onD
   if (!editor) return <div className="h-[104px]" />;
   const quoted = editing ?? replyTo;
   const quotedTitle = editing ? "Editing your message" : `Replying to ${nameOf(people, replyTo?.senderId ?? null, meId)}`;
+  const words = (
+    <div className="max-h-[min(160px,calc(var(--chat-h,100dvh)*0.3))] overflow-y-auto">
+      <EditorContent editor={editor} />
+    </div>
+  );
+  const tools = (
+    <>
+      {attaches && (
+        <>
+          <input ref={picker} type="file" multiple accept={ACCEPT} className="hidden" tabIndex={-1} aria-hidden="true" data-file-input onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+          <IconButton icon={Plus} label="Add a file" onClick={() => picker.current?.click()} />
+        </>
+      )}
+      <IconButton icon={Type} label="Text style" aria-pressed={styles} onClick={() => setStyles(!styles)} />
+      <Popover open={emoji && !improve.busy} onOpenChange={setEmoji}>
+        <PopoverTrigger asChild>
+          <IconButton icon={Smile} label="Emoji" disabled={improve.busy} />
+        </PopoverTrigger>
+        <PopoverContent data-buddy-layer collisionPadding={8} className="w-[min(340px,calc(100vw-2rem))] p-2" align="start" side="top" onCloseAutoFocus={(e) => { e.preventDefault(); editor.commands.focus(); }}>
+          <EmojiPicker onPick={(value) => { editor.chain().focus().insertContent({ type: "text", text: value }).run(); setEmoji(false); }} />
+        </PopoverContent>
+      </Popover>
+      {stickers && (
+        <Popover open={choosing} onOpenChange={setChoosing}>
+          <PopoverTrigger asChild>
+            <IconButton icon={Sticker} label="Stickers" />
+          </PopoverTrigger>
+          <PopoverContent data-buddy-layer collisionPadding={8} className="w-[min(340px,calc(100vw-2rem))] p-2" align="start" side="top" onCloseAutoFocus={(e) => { e.preventDefault(); editor.commands.focus(); }}>
+            <StickerPicker onPick={sendSticker} />
+          </PopoverContent>
+        </Popover>
+      )}
+      <IconButton icon={AtSign} label="Mention someone" disabled={improve.busy} onClick={() => { mentions.load(); const before = editor.state.doc.textBetween(Math.max(0, editor.state.selection.from - 1), editor.state.selection.from); editor.chain().focus().insertContent(before && before !== " " ? " @" : "@").run(); }} />
+      {improveText && <ImproveButton editor={editor} improve={improve} disabled={busy} />}
+    </>
+  );
+  const counter = (
+    <span className={cn("ml-auto px-1 text-xs tabular-nums", length > max ? "font-semibold text-destructive-ink" : "text-muted-foreground")} aria-live="polite">
+      {length > max * 0.9 ? `${length.toLocaleString()} of ${max.toLocaleString()}` : ""}
+    </span>
+  );
+  const sendButton = (
+    <IconButton icon={SendHorizontal} label={editing ? "Save changes" : "Send"} solid disabled={busy || improve.busy || (length === 0 && files.length === 0) || length > max} onClick={submit} />
+  );
   return (
-    <div ref={whole} className="border-t border-border bg-card px-2 py-2 sm:px-3">
-      <div className="rounded-xl border border-input bg-background focus-within:border-primary">
+    <div ref={whole} className="border-t border-border bg-card px-2 py-2 sm:px-3" data-composer>
+      <div className={phone ? undefined : "rounded-xl border border-input bg-background focus-within:border-primary"}>
         {quoted && (
           <div className="flex items-center gap-2 border-b border-border pl-3 text-sm">
             <span className="min-w-0 flex-1 truncate">{quotedTitle}</span>
@@ -355,42 +402,18 @@ export function Composer({ chatId, placeholder, threadSeq, replyTo, editing, onD
         {styles && !improve.busy && <Toolbar editor={editor} onLink={() => setLinking(true)} />}
         {linking && !improve.busy && <LinkRow editor={editor} onClose={() => setLinking(false)} />}
         {attaches && <AttachTray items={files} choose={() => picker.current?.click()} />}
-        <div className="max-h-[min(160px,calc(var(--chat-h,100dvh)*0.3))] overflow-y-auto">
-          <EditorContent editor={editor} />
-        </div>
-        <div className="flex items-center gap-0.5 px-1 pb-1">
-          {attaches && (
-            <>
-              <input ref={picker} type="file" multiple accept={ACCEPT} className="hidden" tabIndex={-1} aria-hidden="true" data-file-input onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
-              <IconButton icon={Plus} label="Add a file" onClick={() => picker.current?.click()} />
-            </>
-          )}
-          <IconButton icon={Type} label="Text style" aria-pressed={styles} onClick={() => setStyles(!styles)} />
-          <Popover open={emoji && !improve.busy} onOpenChange={setEmoji}>
-            <PopoverTrigger asChild>
-              <IconButton icon={Smile} label="Emoji" disabled={improve.busy} />
-            </PopoverTrigger>
-            <PopoverContent data-buddy-layer collisionPadding={8} className="w-[min(340px,calc(100vw-2rem))] p-2" align="start" side="top" onCloseAutoFocus={(e) => { e.preventDefault(); editor.commands.focus(); }}>
-              <EmojiPicker onPick={(value) => { editor.chain().focus().insertContent({ type: "text", text: value }).run(); setEmoji(false); }} />
-            </PopoverContent>
-          </Popover>
-          {stickers && (
-            <Popover open={choosing} onOpenChange={setChoosing}>
-              <PopoverTrigger asChild>
-                <IconButton icon={Sticker} label="Stickers" />
-              </PopoverTrigger>
-              <PopoverContent data-buddy-layer collisionPadding={8} className="w-[min(340px,calc(100vw-2rem))] p-2" align="start" side="top" onCloseAutoFocus={(e) => { e.preventDefault(); editor.commands.focus(); }}>
-                <StickerPicker onPick={sendSticker} />
-              </PopoverContent>
-            </Popover>
-          )}
-          <IconButton icon={AtSign} label="Mention someone" disabled={improve.busy} onClick={() => { mentions.load(); const before = editor.state.doc.textBetween(Math.max(0, editor.state.selection.from - 1), editor.state.selection.from); editor.chain().focus().insertContent(before && before !== " " ? " @" : "@").run(); }} />
-          {improveText && <ImproveButton editor={editor} improve={improve} disabled={busy} />}
-          <span className={cn("ml-auto px-1 text-xs tabular-nums", length > max ? "font-semibold text-destructive-ink" : "text-muted-foreground")} aria-live="polite">
-            {length > max * 0.9 ? `${length.toLocaleString()} of ${max.toLocaleString()}` : ""}
-          </span>
-          <IconButton icon={SendHorizontal} label={editing ? "Save changes" : "Send"} solid disabled={busy || improve.busy || (length === 0 && files.length === 0) || length > max} onClick={submit} />
-        </div>
+        {phone ? (
+          <PhoneComposerRow words={words} tools={tools} counter={counter} send={sendButton} />
+        ) : (
+          <>
+            {words}
+            <div className="flex items-center gap-0.5 px-1 pb-1">
+              {tools}
+              {counter}
+              {sendButton}
+            </div>
+          </>
+        )}
       </div>
       <ImproveLine improve={improve} />
       {problem && <p className="mt-1 text-sm text-destructive-ink" role="alert">{problem}</p>}

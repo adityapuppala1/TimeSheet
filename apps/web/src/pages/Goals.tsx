@@ -39,6 +39,8 @@ import {
   Trash2
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { PhoneGoals } from "../components/phone/self/PhoneGoals";
+import { usePhoneFrame } from "../lib/phone-look";
 import { permissions } from "@timesheet/shared";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -312,6 +314,7 @@ function GoalCard({
 export function GoalsPage() {
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
+  const phone = usePhoneFrame();
   const { features, isLoading: featuresLoading } = usePlanningFeatures();
   const canManage = Boolean(user?.permissions.includes(permissions.GOALS_MANAGE));
 
@@ -389,7 +392,44 @@ export function GoalsPage() {
     );
   }
 
+  const dialogs = (
+    <>
+      {(creating || editing) && (
+        <GoalDialog
+          goal={editing}
+          objectives={tree.objectives.filter((o) => o.id !== editing?.id)}
+          onClose={() => {
+            setCreating(false);
+            setEditing(null);
+          }}
+          onSaved={invalidate}
+        />
+      )}
+      {overriding && <OverrideDialog goal={overriding} onClose={() => setOverriding(null)} onSaved={invalidate} />}
+    </>
+  );
+
+  if (phone) {
+    return (
+      <>
+        <PhoneGoals
+          objectives={tree.objectives}
+          byParent={tree.byParent}
+          rows={rows}
+          stats={stats}
+          loading={goals.isLoading}
+          when={(g) => periodLabel(g.startDate, g.endDate)}
+          onNew={canManage ? () => setCreating(true) : undefined}
+          failed={goals.isError && <QueryFailed onRetry={() => goals.refetch()} />}
+          card={(g) => <GoalCard goal={{ ...g, _count: { ...g._count, children: 0 } }} canManage={canManage} depth={0} onEdit={setEditing} onOverride={setOverriding} onDelete={(goal) => remove.mutate(goal.id)} />}
+        />
+        {dialogs}
+      </>
+    );
+  }
+
   return (
+    <>
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <PageTitle />
@@ -475,19 +515,17 @@ export function GoalsPage() {
           Creating and editing goals needs the goals permission.
         </p>
       )}
+    </div>
+    {dialogs}
+    </>
+  );
+}
 
-      {(creating || editing) && (
-        <GoalDialog
-          goal={editing}
-          objectives={tree.objectives.filter((o) => o.id !== editing?.id)}
-          onClose={() => {
-            setCreating(false);
-            setEditing(null);
-          }}
-          onSaved={invalidate}
-        />
-      )}
-      {overriding && <OverrideDialog goal={overriding} onClose={() => setOverriding(null)} onSaved={invalidate} />}
+function QueryFailed({ onRetry }: Readonly<{ onRetry: () => void }>) {
+  return (
+    <div role="alert" className="phone-card grid gap-2">
+      <p className="text-sm">The goals could not be loaded.</p>
+      <Button variant="outline" className="min-h-[44px] justify-self-start" onClick={onRetry}>Retry</Button>
     </div>
   );
 }

@@ -10,6 +10,7 @@ import { EmptyState } from "../components/ui/empty-state";
 import { Skeleton } from "../components/ui/skeleton";
 import { canManageProbation } from "../lib/attendance-analytics";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
+import { usePhoneFrame } from "../lib/phone-look";
 import { useAuthStore } from "../store/auth";
 import { HrDirectory } from "../components/people/HrDirectory";
 import { HrPageHeader, HrTabsList } from "../components/people/ui";
@@ -24,17 +25,19 @@ import { HrDocumentTypes } from "../components/people/HrDocumentTypes";
 export function PeopleDirectoryPage() {
   const user = useAuthStore((s) => s.user);
   const probationOn = useProbationEnabled();
+  const phone = usePhoneFrame();
   // R8: HR reaches the probation view from here too, so a workspace without the Attendance nav still can.
   const showProbation = probationOn && Boolean(user) && canManageProbation({ role: user?.role ?? "", permissions: user?.permissions ?? [] });
+  // On a phone the list brings its own head. One tree for both widths, so that what was typed stays.
   return (
     <div className="grid min-w-0 gap-5">
-      <HrPageHeader
+      {!phone && <HrPageHeader
         title="People directory"
         icon={Users}
         description="Everyone's HR record. Open a person to see or update their profile."
         actions={showProbation ? <Link to="/app/people/probation" className="focus-ring inline-flex min-h-[44px] items-center rounded-md px-1 text-sm font-medium text-primary underline-offset-4 hover:underline">Probation reviews and confirmations</Link> : undefined}
-      />
-      <HrDirectory />
+      />}
+      <HrDirectory showProbation={showProbation} />
     </div>
   );
 }

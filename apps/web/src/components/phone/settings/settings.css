@@ -1,0 +1,67 @@
+/* Workspace settings in the phone design. Only classes of its own, used inside the phone branch. */
+.phone-set-head { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+.phone-set-head > button { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin-left: -10px; border-radius: 12px; }
+.phone-set-head > button svg { width: 22px; height: 22px; }
+html[data-look] [data-phone-page] .phone-set-head h1 { font-size: 21px; overflow-wrap: anywhere; outline: none; }
+.phone-set-head p { font-size: 14px; line-height: 1.35; color: hsl(var(--muted-foreground)); }
+.phone-set-areas { display: grid; gap: 18px; min-width: 0; }
+/* One column, and nothing wider than the screen. */
+.phone-set-body { min-width: 0; overflow-wrap: break-word; }
+
+/* Email channels: a row for each email, its switch, and who receives it. */
+.phone-mail { display: grid; gap: 10px; min-width: 0; }
+.phone-mail-group { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; font-weight: 700; font-size: 15.5px; border-radius: 10px; }
+.phone-mail-group > svg { flex: none; width: 18px; height: 18px; transition: transform 0.2s; }
+.phone-mail-group[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.phone-mail-group > span:first-of-type { flex: 1; min-width: 0; }
+.phone-mail-group > span + span { font-weight: 500; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.phone-mail-row { display: flex; align-items: flex-start; gap: 12px; padding: 12px; }
+.phone-mail-row + .phone-mail-row { border-top: 1px solid hsl(var(--border)); }
+.phone-mail-row > [role="switch"] { flex: none; margin-top: 2px; }
+.phone-mail-who { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 14px; font-weight: 600; color: hsl(var(--primary)); border-radius: 8px; text-align: left; }
+.phone-mail-role { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; font-size: 15.5px; }
+@media (prefers-reduced-motion: reduce) { .phone-mail-group > svg { transition: none; } }
+
+/* Small controls of the cards, a finger high inside the settings areas. */
+html[data-look] .phone-set-tabs input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]) { min-height: 44px; }
+html[data-look] .phone-set-tabs input[type="color"] { min-width: 44px; }
+html[data-look] .phone-set-tabs button[aria-label^="Remove "] { min-width: 44px; }
+html[data-look] .phone-set-tabs button:not([role="checkbox"], [role="switch"], [role="radio"], [data-dense]) { min-width: 44px; }
+/* A name of a disk or a server is read in full, on as many lines as it takes. */
+html[data-look] .phone-set-tabs .truncate { white-space: normal; overflow-wrap: anywhere; }
+/* Words beside a button keep a readable width; the button goes below them. */
+html[data-look] .phone-set-tabs .flex.flex-wrap > .min-w-0.flex-1:not(input) { flex-basis: 12rem; }
+html[data-look] .phone-set-tabs .border-dashed > .flex.gap-2:has(> input + input) { flex-direction: column; }
+/* A tick and its words are one thing to press. */
+html[data-look] .phone-set-tabs label:has(> [role="checkbox"]) { min-height: 44px; }
+/* The mark before a switch takes the words' room on a narrow screen. */
+@media screen and (max-width: 439.98px) {
+  html[data-look] .phone-set-tabs .flex.items-start.gap-4 > .grid.h-8.w-8 { display: none; }
+}
+
+/* Email templates. */
+.phone-tpl-save { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; position: sticky; bottom: -1px; z-index: 2; padding: 10px 0; background: hsl(var(--background)); border-top: 1px solid hsl(var(--border)); }
+.phone-tpl-preview { max-height: 60vh; overflow: auto; overscroll-behavior: contain; }
+/* The statistics' tables move in their own box; the name stays. */
+.phone-tpl-stats .overflow-auto:has(> table) { max-height: 65vh; }
+.phone-tpl-stats :is(th, td):first-child { position: sticky; left: 0; z-index: 1; max-width: 42vw; overflow-wrap: anywhere; background: hsl(var(--card)); }
+
+/* Teammates and flows. */
+.phone-entity-sheet > div:not(:empty) { min-width: 0; }
+.phone-entity-sheet .truncate { white-space: normal; overflow-wrap: anywhere; }
+.phone-entity-sheet button:not([role="switch"]) { min-height: 44px; }
+/* The office's own small buttons and its time line. */
+@media screen and (max-width: 1023.98px) {
+  html[data-look] [data-office-keepout] button { min-width: 44px; min-height: 44px; }
+  html[data-look] [data-office-keepout] :is(input[type="range"], [role="slider"]) { min-height: 44px; }
+}
+@media screen and (max-width: 1023.98px) {
+  html[data-look] button[aria-label="Play the replay"], html[data-look] button[aria-label="Pause the replay"] { min-width: 44px; min-height: 44px; }
+  html[data-look] input[aria-label="Office time"] { min-height: 44px; }
+}
+/* At 320px with large text a row folds rather than push its last thing off the screen. */
+html[data-look] .phone-set-tabs .divide-y > .flex.items-center.gap-3 { flex-wrap: wrap; }
+html[data-look] .phone-set-tabs .divide-y > .flex.items-center.gap-3 > .min-w-0 { flex-basis: 8rem; }
+html[data-look] .phone-set-tabs .flex.items-end.gap-4:has(> label) { flex-wrap: wrap; }
+html[data-look] .phone-set-tabs .flex.shrink-0.items-center.gap-2 { flex-shrink: 1; flex-wrap: wrap; min-width: 0; }
+html[data-look] .phone-set-tabs [data-section-state] { flex-shrink: 1; min-width: 0; }

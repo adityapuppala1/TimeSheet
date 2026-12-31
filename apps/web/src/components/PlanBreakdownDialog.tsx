@@ -15,8 +15,7 @@
  * rendering the change set inline. Reviewing fourteen proposed tasks in a dialog that popped up
  * over a Gantt chart is how a rubber stamp happens, and the whole design exists to avoid that.
  */
-import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Sparkles, Loader2 } from "lucide-react";
 import { useNavigate } from "react-router";
 import { copilotApi } from "../services/api";
@@ -28,6 +27,9 @@ import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
 import { toast } from "./ui/toaster";
 import { runInBackground } from "../lib/run-in-background";
+import { useKept } from "./phone/self/kept";
+
+const ASKING = ["plan-breakdown"];
 
 export function PlanBreakdownDialog({
   projectId,
@@ -39,13 +41,16 @@ export function PlanBreakdownDialog({
   projectName: string | null;
   disabled?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const [goal, setGoal] = useState("");
-  const [context, setContext] = useState("");
+  const [open, setOpen] = useKept("breakdown-open", false);
+  const [goal, setGoal] = useKept("breakdown-goal", "");
+  const [context, setContext] = useKept("breakdown-context", "");
+  // Not ask.isPending: the dialog can be drawn anew (a turned phone) while the question is still out.
+  const asking = useIsMutating({ mutationKey: ASKING }) > 0;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const ask = useMutation({
+    mutationKey: ASKING,
     mutationFn: () => copilotApi.planBreakdown({ projectId: projectId!, goal: goal.trim(), context: context.trim() || undefined }),
     onSuccess: (proposal) => {
       setOpen(false);
@@ -121,19 +126,19 @@ export function PlanBreakdownDialog({
                 placeholder="We already have SAML; this is the Okta side."
               />
             </div>
-            {ask.isPending && (
+            {asking && (
               <AiStrands label="Breaking the goal into tasks — nothing is created until you review and apply." />
             )}
           </div>
         </BorderGlow>
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => setOpen(false)} disabled={ask.isPending}>
+          <Button variant="ghost" onClick={() => setOpen(false)} disabled={asking}>
             Cancel
           </Button>
-          <Button onClick={() => ask.mutate()} disabled={goal.trim().length < 8 || ask.isPending}>
-            {ask.isPending ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-            {ask.isPending ? "Thinking…" : "Suggest tasks"}
+          <Button onClick={() => ask.mutate()} disabled={goal.trim().length < 8 || asking}>
+            {asking ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+            {asking ? "Thinking…" : "Suggest tasks"}
           </Button>
         </DialogFooter>
       </DialogContent>

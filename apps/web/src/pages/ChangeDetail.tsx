@@ -30,7 +30,7 @@ import {
   type ChangeState
 } from "@timesheet/shared";
 import { AlertTriangle, ArrowLeft, CheckCircle2, ExternalLink, Loader2, Plus, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {
   changeActionLabel,
@@ -62,6 +62,9 @@ import { ChangeRunbook, ChangeSlaLadder } from "../components/change/ChangeRunbo
 import { ChangeContextTab } from "../components/change/ChangeContextTab";
 import { Textarea } from "../components/ui/textarea";
 import { toast } from "../components/ui/toaster";
+import { useChangeDecision } from "../components/change/use-change-decision";
+import { PhoneChange } from "../components/phone/change/PhoneChange";
+import { usePhoneFrame } from "../lib/phone-look";
 import { runInBackground } from "../lib/run-in-background";
 import { canWorkRunbook } from "../utils/change-runbook";
 
@@ -111,6 +114,22 @@ function TextField({
   placeholder?: string;
   type?: string;
 }) {
+  // What is typed and not left yet. A field taken off the page (the screen is turned) is not blurred, so it is saved then.
+  const typed = useRef<string | null>(null);
+  const leave = (text: string) => {
+    typed.current = null;
+    if (text !== String(value ?? "")) onSave(text);
+  };
+  const last = useRef(leave);
+  useEffect(() => {
+    last.current = leave;
+  });
+  useEffect(
+    () => () => {
+      if (typed.current !== null) last.current(typed.current);
+    },
+    []
+  );
   return (
     <FieldShell {...shell}>
       {multiline ? (
@@ -119,7 +138,8 @@ function TextField({
           defaultValue={value ?? ""}
           disabled={shell.disabled}
           placeholder={placeholder}
-          onBlur={(e) => e.target.value !== String(value ?? "") && onSave(e.target.value)}
+          onChange={(e) => (typed.current = e.target.value)}
+          onBlur={(e) => leave(e.target.value)}
         />
       ) : (
         <Input
@@ -127,7 +147,8 @@ function TextField({
           defaultValue={value ?? ""}
           disabled={shell.disabled}
           placeholder={placeholder}
-          onBlur={(e) => e.target.value !== String(value ?? "") && onSave(e.target.value)}
+          onChange={(e) => (typed.current = e.target.value)}
+          onBlur={(e) => leave(e.target.value)}
         />
       )}
     </FieldShell>
@@ -136,15 +157,20 @@ function TextField({
 
 /** Rich text saves on an explicit press, not on blur: the editor blurs when you click its own
  *  toolbar, and an autosave per bold-button would be a request per keystroke-ish. */
-function RichField({ value, onSave, ...shell }: FieldProps & { value: string | null; onSave: (v: string) => void }) {
-  const [draft, setDraft] = useState(value ?? "");
-  const dirty = draft !== (value ?? "");
+function RichField({ value, draft, onDraft, onSave, ...shell }: FieldProps & { value: string | null; draft: string | undefined; onDraft: (v: string | undefined) => void; onSave: (v: string) => void }) {
+  const text = draft ?? value ?? "";
+  const dirty = text !== (value ?? "");
+  // A draft the server now agrees with is dropped, so a later change from elsewhere shows.
+  const settled = draft !== undefined && !dirty;
+  useEffect(() => {
+    if (settled) onDraft(undefined);
+  }, [settled, onDraft]);
   return (
     <FieldShell {...shell}>
-      <RichTextEditor value={draft} onChange={setDraft} ariaLabel={shell.label} minHeight="min-h-24" />
+      <RichTextEditor value={text} onChange={onDraft} ariaLabel={shell.label} minHeight="min-h-24" />
       {dirty && !shell.disabled && (
         <div className="flex justify-end">
-          <Button size="sm" variant="outline" onClick={() => onSave(draft)}>
+          <Button size="sm" variant="outline" onClick={() => onSave(text)}>
             Save
           </Button>
         </div>
@@ -222,15 +248,35 @@ function ListField({ value, onSave, ...shell }: FieldProps & { value: string[]; 
 
 const band = (v: string) => ({ id: v, name: humanizeChange(v) });
 
+/** What is typed in the rich fields and not saved yet. Held above the phone/desktop branch, so turning the phone keeps it. */
+function useRichDrafts(changeId: string) {
+  const [held, setHeld] = useState<{ id: string; of: Record<string, string> }>({ id: changeId, of: {} });
+  const of = held.id === changeId ? held.of : {};
+  const write = (field: string, text: string | undefined) =>
+    setHeld((before) => {
+      const next = before.id === changeId ? { ...before.of } : {};
+      if (text === undefined) delete next[field];
+      else next[field] = text;
+      return { id: changeId, of: next };
+    });
+  return { of, write, clear: () => setHeld({ id: changeId, of: {} }) };
+}
+
 /* ------------------------------------------------------------------ *
  * Page
  * ------------------------------------------------------------------ */
 
+/** Another change is another page: nothing typed or on its way for one is ever taken for the next. */
 export function ChangeDetailPage() {
   const { id = "" } = useParams();
+  return <ChangePage key={id} id={id} />;
+}
+
+function ChangePage({ id }: Readonly<{ id: string }>) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
+  const phone = usePhoneFrame();
 
   const detail = useQuery({ queryKey: ["change", id], queryFn: () => changeApi.get(id), enabled: Boolean(id) });
   const master = useQuery({ queryKey: ["changes", "master-data"], queryFn: changeApi.masterData });
@@ -240,6 +286,8 @@ export function ChangeDetailPage() {
     runInBackground(queryClient.invalidateQueries({ queryKey: ["change", id] }));
     runInBackground(queryClient.invalidateQueries({ queryKey: ["changes"] }));
   };
+  const drafts = useRichDrafts(id);
+  const decision = useChangeDecision(id, invalidate);
 
   const save = useMutation({
     mutationFn: (payload: Record<string, unknown>) => changeApi.update(id, payload),
@@ -277,6 +325,9 @@ export function ChangeDetailPage() {
   const set = (patch: Record<string, unknown>) => save.mutate(patch);
   const legalMoves = (change.allowedTransitions ?? changeStateTransitions[change.state] ?? []) as ChangeState[];
   const md = master.data;
+  type RichName = "justification" | "implementationPlan" | "testPlan" | "backoutPlan" | "communicationPlan" | "pirNotes";
+  const rich = (field: RichName) => ({ value: change[field], draft: drafts.of[field], onDraft: (text: string | undefined) => drafts.write(field, text) });
+  const unsaved = Object.entries(drafts.of).some(([field, text]) => text !== (change[field as RichName] ?? "") && !(field === "pirNotes" ? change.state === "CLOSED" : roPlan(field)));
 
   // Which tabs still owe something, mapped from the server's own list of missing requirements so
   // the two can never disagree about what is outstanding.
@@ -284,10 +335,378 @@ export function ChangeDetailPage() {
     (change.blockingForSubmit ?? []).map(tabForRequirement).filter((t): t is string => Boolean(t))
   );
 
-  return (
-    <div className="grid gap-4">
-      <ChangeHeader change={change} onBack={() => navigate("/app/changes")} />
+  const sections = (initial: string) => (
+    <Tabs defaultValue={initial}>
+      {/* Scrolls rather than wraps: thirteen tabs on a laptop is a two-line strip that pushes
+          the form down every time, and a strip that moves is one people lose their place in.
+          Grouped into Define / Plan / Deliver so it reads as a sequence rather than a list of
+          thirteen equal things, and each tab holding an outstanding requirement carries a dot —
+          naming what is missing without saying where it lives is most of the way to not saying
+          it at all. */}
+      <TabsList className="mb-4 flex w-full flex-nowrap items-center gap-0.5 overflow-x-auto">
+        {CHANGE_TAB_GROUPS.map((group, groupIndex) => (
+          <Fragment key={group.label}>
+            {groupIndex > 0 && <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />}
+            <span className="shrink-0 select-none px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              {group.label}
+            </span>
+            {group.tabs.map((tab) => (
+              <TabsTrigger key={tab.value} value={tab.value} className="shrink-0">
+                {tab.label}
+                {outstandingTabs.has(tab.value) && (
+                  <span
+                    className="ml-1.5 h-1.5 w-1.5 rounded-full bg-warning"
+                    title="Something on this tab is still needed before this change can be submitted"
+                  />
+                )}
+              </TabsTrigger>
+            ))}
+          </Fragment>
+        ))}
+      </TabsList>
 
+      <TabsContent value="basics">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <TextField label="Title" required disabled={ro} value={change.ticket.title} onSave={(v) => set({ title: v })} />
+          <PickField
+            label="Type"
+            required
+            disabled={roPlan("changeKind")}
+            value={change.changeKind}
+            options={changeKinds.map((k) => ({ ...band(k), hint: CHANGE_KIND_MEANING[k] }))}
+            onSave={(v) => set({ changeKind: v })}
+            hint="Each type carries different obligations — see the options."
+          />
+          <PickField
+            label="Category"
+            disabled={ro}
+            value={change.categoryId}
+            options={(md?.categories ?? []).map((c) => ({ id: c.id, name: c.name }))}
+            onSave={(v) => set({ categoryId: v })}
+          />
+          <PickField
+            label="Source"
+            disabled={ro}
+            value={change.sourceId}
+            options={(md?.sources ?? []).map((c) => ({ id: c.id, name: c.name }))}
+            onSave={(v) => set({ sourceId: v })}
+            hint="What prompted it — an incident, a project, routine maintenance."
+          />
+          <PickField
+            label="Environment"
+            required
+            disabled={roPlan("environment")}
+            value={change.environment}
+            options={ENVIRONMENTS.map(band)}
+            onSave={(v) => set({ environment: v })}
+          />
+          <PickField
+            label="Application"
+            disabled={ro}
+            value={change.applicationId}
+            options={(md?.applications ?? []).map((a) => ({ id: a.id, name: a.name }))}
+            onSave={(v) => set({ applicationId: v })}
+          />
+          <TextField label="Business unit" disabled={ro} value={change.businessUnit} onSave={(v) => set({ businessUnit: v })} />
+          <TextField label="Department" disabled={ro} value={change.department} onSave={(v) => set({ department: v })} />
+          <TextField label="Service" disabled={ro} value={change.serviceName} onSave={(v) => set({ serviceName: v })} />
+          <TextField label="Product" disabled={ro} value={change.productName} onSave={(v) => set({ productName: v })} />
+          <PeoplePicker label="Business owner" disabled={ro} value={change.businessOwnerId} onSave={(v) => set({ businessOwnerId: v || null })} />
+          <PeoplePicker label="Technical owner" disabled={ro} value={change.technicalOwnerId} onSave={(v) => set({ technicalOwnerId: v || null })} />
+        </div>
+      </TabsContent>
+
+      <TabsContent value="business">
+        <div className="grid gap-4">
+          <RichField
+            label="Justification"
+            required
+            hint="Why now, and what happens if it does not go ahead. The first thing an approver reads."
+            disabled={roPlan("justification")}
+            {...rich("justification")}
+            onSave={(v) => set({ justification: v })}
+          />
+          <FieldAssist changeId={change.id} field="justification" value={change.justification} disabled={roPlan("justification")} onUse={(v) => set({ justification: v })} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-2">
+              <TextField label="Problem statement" multiline disabled={ro} value={change.problemStatement} onSave={(v) => set({ problemStatement: v })} />
+              <FieldAssist changeId={change.id} field="problemStatement" value={change.problemStatement} disabled={ro} onUse={(v) => set({ problemStatement: v })} />
+            </div>
+            <div className="grid gap-2">
+              <TextField label="Current situation" multiline disabled={ro} value={change.currentSituation} onSave={(v) => set({ currentSituation: v })} />
+              <FieldAssist changeId={change.id} field="currentSituation" value={change.currentSituation} disabled={ro} onUse={(v) => set({ currentSituation: v })} />
+            </div>
+            <div className="grid gap-2">
+              <TextField label="Reason for change" multiline disabled={ro} value={change.reasonForChange} onSave={(v) => set({ reasonForChange: v })} />
+              <FieldAssist changeId={change.id} field="reasonForChange" value={change.reasonForChange} disabled={ro} onUse={(v) => set({ reasonForChange: v })} />
+            </div>
+            <div className="grid gap-2">
+              <TextField label="Expected outcome" multiline disabled={ro} value={change.expectedOutcome} onSave={(v) => set({ expectedOutcome: v })} />
+              <FieldAssist changeId={change.id} field="expectedOutcome" value={change.expectedOutcome} disabled={ro} onUse={(v) => set({ expectedOutcome: v })} />
+            </div>
+            <div className="grid gap-2">
+              <TextField label="Business benefits" multiline disabled={ro} value={change.businessBenefits} onSave={(v) => set({ businessBenefits: v })} />
+              <FieldAssist changeId={change.id} field="businessBenefits" value={change.businessBenefits} disabled={ro} onUse={(v) => set({ businessBenefits: v })} />
+            </div>
+            <TextField label="Cost of not implementing" multiline disabled={ro} value={change.costOfNotImplementing} onSave={(v) => set({ costOfNotImplementing: v })} />
+            <TextField label="Revenue impact" disabled={ro} value={change.revenueImpact} onSave={(v) => set({ revenueImpact: v })} />
+            <TextField label="Project reference" disabled={ro} value={change.projectReference} onSave={(v) => set({ projectReference: v })} />
+            <TextField label="Compliance reference" disabled={ro} value={change.complianceReference} onSave={(v) => set({ complianceReference: v })} />
+            <BoolField label="Regulatory requirement" disabled={ro} value={change.regulatoryRequirement} onSave={(v) => set({ regulatoryRequirement: v })} />
+          </div>
+        </div>
+      </TabsContent>
+
+      <TabsContent value="impact">
+        <div className="grid gap-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {(
+              [
+                ["productionAffected", "Production affected"],
+                ["customerAffected", "Customer affected"],
+                ["serviceInterruption", "Service interruption"],
+                ["dataModified", "Data modified"],
+                ["dataMigration", "Data migration"],
+                ["appRestartRequired", "Application restart"],
+                ["serverRestartRequired", "Server restart"],
+                ["dbRestartRequired", "Database restart"],
+                ["securityImpact", "Security impact"],
+                ["complianceImpact", "Compliance impact"],
+                ["slaImpact", "SLA impact"],
+                ["externalIntegrationImpact", "External integration impact"]
+              ] as const
+            ).map(([key, label]) => (
+              <BoolField key={key} label={label} disabled={roPlan(key)} value={Boolean((change as never as Record<string, boolean>)[key])} onSave={(v) => set({ [key]: v })} />
+            ))}
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <BoolField label="Requires downtime" disabled={roPlan("requiresDowntime")} value={change.requiresDowntime} onSave={(v) => set({ requiresDowntime: v })} />
+            {change.requiresDowntime && (
+              <TextField
+                label="Expected downtime (minutes)"
+                required
+                type="number"
+                disabled={roPlan("downtimeMinutes")}
+                value={change.downtimeMinutes}
+                onSave={(v) => set({ downtimeMinutes: v ? Number(v) : null })}
+              />
+            )}
+            <TextField label="Affected users" type="number" disabled={ro} value={change.affectedUserCount} onSave={(v) => set({ affectedUserCount: v ? Number(v) : null })} />
+            <BoolField label="Customer notification required" disabled={ro} value={change.customerNotificationRequired} onSave={(v) => set({ customerNotificationRequired: v })} />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <ListField label="Affected services" disabled={ro} value={change.affectedServices} onSave={(v) => set({ affectedServices: v })} />
+            <ListField label="Affected applications" disabled={ro} value={change.affectedApplications} onSave={(v) => set({ affectedApplications: v })} />
+            <ListField label="Affected customers" disabled={ro} value={change.affectedCustomers} onSave={(v) => set({ affectedCustomers: v })} />
+            <ListField label="Affected locations" disabled={ro} value={change.affectedLocations} onSave={(v) => set({ affectedLocations: v })} />
+            <ListField label="Affected departments" disabled={ro} value={change.affectedDepartments} onSave={(v) => set({ affectedDepartments: v })} />
+            <ListField label="Affected infrastructure" disabled={ro} value={change.affectedInfrastructure} onSave={(v) => set({ affectedInfrastructure: v })} />
+            <ListField label="Affected APIs" disabled={ro} value={change.affectedApis} onSave={(v) => set({ affectedApis: v })} />
+            <ListField label="Affected databases" disabled={ro} value={change.affectedDatabases} onSave={(v) => set({ affectedDatabases: v })} />
+            <ListField label="Affected integrations" disabled={ro} value={change.affectedIntegrations} onSave={(v) => set({ affectedIntegrations: v })} />
+            <ListField label="Compliance tags" hint="SOX, ISO 27001, GDPR, PCI" disabled={ro} value={change.complianceTags} onSave={(v) => set({ complianceTags: v })} />
+          </div>
+        </div>
+      </TabsContent>
+
+      <TabsContent value="risk">
+        <RiskSection change={change} parameters={md?.riskParameters ?? []} disabled={roPlan("riskInputs")} onSave={set} />
+      </TabsContent>
+
+      <TabsContent value="implementation">
+        <div className="grid gap-4">
+          <RichField
+            label="Implementation plan"
+            required
+            hint="Required to submit. What will actually be done, in order."
+            disabled={roPlan("implementationPlan")}
+            {...rich("implementationPlan")}
+            onSave={(v) => set({ implementationPlan: v })}
+          />
+          <FieldAssist changeId={change.id} field="implementationPlan" value={change.implementationPlan} disabled={roPlan("implementationPlan")} onUse={(v) => set({ implementationPlan: v })} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField label="Summary" multiline disabled={ro} value={change.implementationSummary} onSave={(v) => set({ implementationSummary: v })} />
+            <TextField label="Objective" multiline disabled={ro} value={change.implementationObjective} onSave={(v) => set({ implementationObjective: v })} />
+            <TextField label="Pre-requisites" multiline disabled={ro} value={change.prerequisites} onSave={(v) => set({ prerequisites: v })} />
+            <TextField label="Required access" multiline disabled={ro} value={change.requiredAccess} onSave={(v) => set({ requiredAccess: v })} />
+            <TextField label="Required tools" multiline disabled={ro} value={change.requiredTools} onSave={(v) => set({ requiredTools: v })} />
+            <TextField label="Required resources" multiline disabled={ro} value={change.requiredResources} onSave={(v) => set({ requiredResources: v })} />
+            <PeoplePicker label="Primary engineer" disabled={ro} value={change.primaryEngineerId} onSave={(v) => set({ primaryEngineerId: v || null })} />
+            <PeoplePicker label="Backup engineer" disabled={ro} value={change.backupEngineerId} onSave={(v) => set({ backupEngineerId: v || null })} />
+            <TextField label="Expected duration (minutes)" type="number" disabled={ro} value={change.expectedDurationMinutes} onSave={(v) => set({ expectedDurationMinutes: v ? Number(v) : null })} />
+          </div>
+        </div>
+      </TabsContent>
+
+      <TabsContent value="testing">
+        <div className="grid gap-4">
+          <RichField
+            label="Test plan"
+            required={changeNeedsTestPlan(change)}
+            hint={changeNeedsTestPlan(change) ? "Required to submit — this change is above low risk." : undefined}
+            disabled={roPlan("testPlan")}
+            {...rich("testPlan")}
+            onSave={(v) => set({ testPlan: v })}
+          />
+          <FieldAssist changeId={change.id} field="testPlan" value={change.testPlan} disabled={roPlan("testPlan")} onUse={(v) => set({ testPlan: v })} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <PickField label="Test environment" disabled={ro} value={change.testEnvironment} options={ENVIRONMENTS.map(band)} onSave={(v) => set({ testEnvironment: v })} />
+            <TextField label="Testing team" disabled={ro} value={change.testingTeam} onSave={(v) => set({ testingTeam: v })} />
+            <TextField label="Testing starts" type="datetime-local" disabled={ro} value={toLocalInput(change.testingStart)} onSave={(v) => set({ testingStart: v ? new Date(v).toISOString() : null })} />
+            <TextField label="Testing ends" type="datetime-local" disabled={ro} value={toLocalInput(change.testingEnd)} onSave={(v) => set({ testingEnd: v ? new Date(v).toISOString() : null })} />
+            <BoolField label="UAT required" disabled={ro} value={change.uatRequired} onSave={(v) => set({ uatRequired: v })} />
+            <BoolField label="Business validation required" disabled={ro} value={change.businessValidationRequired} onSave={(v) => set({ businessValidationRequired: v })} />
+          </div>
+          <TextField label="Validation criteria" multiline disabled={ro} value={change.validationCriteria} onSave={(v) => set({ validationCriteria: v })} />
+        </div>
+      </TabsContent>
+
+      <TabsContent value="rollback">
+        <div className="grid gap-4">
+          <RichField
+            label="Backout plan"
+            required={changeNeedsBackoutPlan(change)}
+            hint={
+              changeNeedsBackoutPlan(change)
+                ? "Required to submit — this change is high risk, major, or moves data."
+                : "Optional at this risk level, and still the field people wish they had written."
+            }
+            disabled={roPlan("backoutPlan")}
+            {...rich("backoutPlan")}
+            onSave={(v) => set({ backoutPlan: v })}
+          />
+          <FieldAssist changeId={change.id} field="backoutPlan" value={change.backoutPlan} disabled={roPlan("backoutPlan")} onUse={(v) => set({ backoutPlan: v })} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <BoolField label="Rollback required" disabled={ro} value={change.rollbackRequired} onSave={(v) => set({ rollbackRequired: v })} />
+            <BoolField label="Backup required" disabled={ro} value={change.backupRequired} onSave={(v) => set({ backupRequired: v })} />
+            <TextField label="Rollback criteria" multiline disabled={ro} value={change.rollbackCriteria} onSave={(v) => set({ rollbackCriteria: v })} />
+            <TextField label="Rollback procedure" multiline disabled={ro} value={change.rollbackProcedure} onSave={(v) => set({ rollbackProcedure: v })} />
+            <PeoplePicker label="Rollback owner" disabled={ro} value={change.rollbackOwnerId} onSave={(v) => set({ rollbackOwnerId: v || null })} />
+            <TextField label="Estimated rollback (minutes)" type="number" disabled={ro} value={change.estimatedRollbackMinutes} onSave={(v) => set({ estimatedRollbackMinutes: v ? Number(v) : null })} />
+            <TextField label="Backup location" disabled={ro} value={change.backupLocation} onSave={(v) => set({ backupLocation: v })} />
+            <BoolField label="Backup verified" disabled={ro} value={change.backupVerified} onSave={(v) => set({ backupVerified: v })} />
+          </div>
+          <TextField label="Restore procedure" multiline disabled={ro} value={change.restoreProcedure} onSave={(v) => set({ restoreProcedure: v })} />
+        </div>
+      </TabsContent>
+
+      <TabsContent value="release">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <TextField label="Release version" disabled={ro} value={change.releaseVersion} onSave={(v) => set({ releaseVersion: v })} />
+          <TextField label="Build number" disabled={ro} value={change.buildNumber} onSave={(v) => set({ buildNumber: v })} />
+          <TextField label="Repository" disabled={ro} value={change.repository} onSave={(v) => set({ repository: v })} />
+          <TextField label="Branch" disabled={ro} value={change.branch} onSave={(v) => set({ branch: v })} />
+          <TextField label="Deployment package" disabled={ro} value={change.deploymentPackage} onSave={(v) => set({ deploymentPackage: v })} />
+          <TextField label="CI/CD pipeline" disabled={ro} value={change.cicdPipeline} onSave={(v) => set({ cicdPipeline: v })} />
+          <TextField label="Deployment tool" disabled={ro} value={change.deploymentTool} onSave={(v) => set({ deploymentTool: v })} />
+          <TextField label="Deployment method" disabled={ro} value={change.deploymentMethod} onSave={(v) => set({ deploymentMethod: v })} />
+          <TextField label="Release ticket" disabled={ro} value={change.releaseTicket} onSave={(v) => set({ releaseTicket: v })} />
+          <div className="grid gap-3 sm:col-span-2 sm:grid-cols-4">
+            <BoolField label="Configuration changes" disabled={ro} value={change.configurationChanges} onSave={(v) => set({ configurationChanges: v })} />
+            <BoolField label="Database changes" disabled={ro} value={change.databaseChanges} onSave={(v) => set({ databaseChanges: v })} />
+            <BoolField label="API changes" disabled={ro} value={change.apiChanges} onSave={(v) => set({ apiChanges: v })} />
+            <BoolField label="Infrastructure changes" disabled={ro} value={change.infrastructureChanges} onSave={(v) => set({ infrastructureChanges: v })} />
+          </div>
+        </div>
+      </TabsContent>
+
+      <TabsContent value="schedule">
+        {/* The window is part of what is approved; the override reason is not — it is the
+            record of why a window went ahead despite a conflict, asked for when the change is
+            scheduled or started, so the requester and implementer can write it after approval. */}
+        <ScheduleSection
+          change={change}
+          disabled={roPlan("plannedStart")}
+          reasonDisabled={change.state === "CLOSED" || !(change.canEdit || isParty)}
+          onSave={set}
+        />
+      </TabsContent>
+
+      <TabsContent value="comms">
+        <div className="grid gap-4">
+          <RichField
+            label="Communication plan"
+            required={changeNeedsCommunicationPlan(change)}
+            hint={changeNeedsCommunicationPlan(change) ? "Required to submit — this change takes something down. Who gets told, and when?" : undefined}
+            disabled={roPlan("communicationPlan")}
+            {...rich("communicationPlan")}
+            onSave={(v) => set({ communicationPlan: v })}
+          />
+          <FieldAssist changeId={change.id} field="communicationPlan" value={change.communicationPlan} disabled={roPlan("communicationPlan")} onUse={(v) => set({ communicationPlan: v })} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <BoolField label="Internal communication required" disabled={ro} value={change.internalCommRequired} onSave={(v) => set({ internalCommRequired: v })} />
+            <BoolField label="Stakeholder notification required" disabled={ro} value={change.stakeholderNotifyRequired} onSave={(v) => set({ stakeholderNotifyRequired: v })} />
+            <TextField label="Channel" hint="Email, SMS, Teams, portal, service desk" disabled={ro} value={change.communicationChannel} onSave={(v) => set({ communicationChannel: v })} />
+            <PeoplePicker label="Communication owner" disabled={ro} value={change.communicationOwnerId} onSave={(v) => set({ communicationOwnerId: v || null })} />
+            <TextField label="Notification date" type="datetime-local" disabled={ro} value={toLocalInput(change.notificationDate)} onSave={(v) => set({ notificationDate: v ? new Date(v).toISOString() : null })} />
+          </div>
+          <TextField label="Notification audience" multiline disabled={ro} value={change.notificationAudience} onSave={(v) => set({ notificationAudience: v })} />
+        </div>
+      </TabsContent>
+
+      <TabsContent value="context">
+        <ChangeContextTab changeId={change.id} />
+      </TabsContent>
+
+      <TabsContent value="runbook">
+        <ChangeRunbook
+          changeId={change.id}
+          steps={change.implementationSteps ?? []}
+          tests={change.testCases ?? []}
+          dependencies={change.dependencies ?? []}
+          /* Deliberately NOT gated on the post-approval freeze: recording that a step failed is
+             the work that happens after approval. The API applies the same rule. */
+          disabled={!canWorkRunbook(change, isParty)}
+        />
+      </TabsContent>
+
+      <TabsContent value="tagging">
+        <TaggingSection change={change} disabled={ro} onChanged={invalidate} />
+      </TabsContent>
+
+      <TabsContent value="outcome">
+        <div className="grid gap-4">
+          <PickField
+            label="Outcome"
+            disabled={change.state === "CLOSED"}
+            value={change.outcome}
+            options={changeOutcomes.map(band)}
+            onSave={(v) => set({ outcome: v })}
+            hint="Recording what happened stays possible after approval — amending the plan does not."
+          />
+          <RichField
+            label="Post-implementation review"
+            hint={change.outcome !== "SUCCESSFUL" ? "Required to close — this change did not go cleanly, or is major." : "Optional for a clean routine change."}
+            disabled={change.state === "CLOSED"}
+            {...rich("pirNotes")}
+            onSave={(v) => set({ pirNotes: v })}
+          />
+          {/* Offered only while the field is empty and the change has actually run. It drafts
+              from what was recorded — failed steps, failed tests, the outcome — and writes
+              nothing: a review nobody stood behind is worse than no review, because it looks
+              like one. */}
+          {!change.pirNotes && change.state !== "CLOSED" && <PirAssistButton changeId={change.id} />}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField label="Actual result" multiline disabled={change.state === "CLOSED"} value={change.actualResult} onSave={(v) => set({ actualResult: v })} />
+            <TextField label="Issues encountered" multiline disabled={change.state === "CLOSED"} value={change.issuesEncountered} onSave={(v) => set({ issuesEncountered: v })} />
+            <TextField label="Lessons learned" multiline disabled={change.state === "CLOSED"} value={change.lessonsLearned} onSave={(v) => set({ lessonsLearned: v })} />
+            <TextField label="Recommendations" multiline disabled={change.state === "CLOSED"} value={change.recommendations} onSave={(v) => set({ recommendations: v })} />
+            <TextField label="Follow-up actions" multiline disabled={change.state === "CLOSED"} value={change.followUpActions} onSave={(v) => set({ followUpActions: v })} />
+            <PeoplePicker label="Follow-up owner" disabled={change.state === "CLOSED"} value={change.followUpOwnerId} onSave={(v) => set({ followUpOwnerId: v || null })} />
+            <TextField label="Actual downtime (minutes)" type="number" disabled={change.state === "CLOSED"} value={change.actualDowntimeMinutes} onSave={(v) => set({ actualDowntimeMinutes: v ? Number(v) : null })} />
+            <TextField label="Incident reference" disabled={change.state === "CLOSED"} value={change.incidentReference} onSave={(v) => set({ incidentReference: v })} />
+            <BoolField label="Incident created" disabled={change.state === "CLOSED"} value={change.incidentCreated} onSave={(v) => set({ incidentCreated: v })} />
+            <BoolField label="Documentation updated" disabled={change.state === "CLOSED"} value={change.documentationUpdated} onSave={(v) => set({ documentationUpdated: v })} />
+            <BoolField label="Monitoring completed" disabled={change.state === "CLOSED"} value={change.monitoringCompleted} onSave={(v) => set({ monitoringCompleted: v })} />
+          </div>
+        </div>
+      </TabsContent>
+    </Tabs>
+  );
+  const notices = (
+    <>
       {change.blockingForSubmit.length > 0 && change.state === "DRAFT" && (
         <div className="rounded-lg border border-warning/40 bg-warning/5 p-3">
           <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-warning">
@@ -337,9 +756,33 @@ export function ChangeDetailPage() {
           </ul>
         </div>
       )}
+    </>
+  );
+
+  if (phone) {
+    return (
+      <PhoneChange
+        change={change}
+        notices={notices}
+        sections={sections}
+        moves={legalMoves}
+        moving={move.isPending}
+        onMove={(to) => move.mutate(to)}
+        decision={decision}
+        unsaved={unsaved}
+        onDiscard={drafts.clear}
+      />
+    );
+  }
+
+  return (
+    <div className="grid gap-4">
+      <ChangeHeader change={change} onBack={() => navigate("/app/changes")} />
+
+      {notices}
 
       <div className="grid gap-4 lg:grid-cols-[1fr_18rem]">
-        <ApprovalCard change={change} onDecided={invalidate} />
+        <ApprovalCard change={change} decision={decision} />
         {change.sla && (
           <Card>
             <CardContent className="p-3 sm:p-4">
@@ -352,374 +795,7 @@ export function ChangeDetailPage() {
 
       <Card>
         <CardContent className="p-3 sm:p-4">
-          <Tabs defaultValue="basics">
-            {/* Scrolls rather than wraps: thirteen tabs on a laptop is a two-line strip that pushes
-                the form down every time, and a strip that moves is one people lose their place in.
-                Grouped into Define / Plan / Deliver so it reads as a sequence rather than a list of
-                thirteen equal things, and each tab holding an outstanding requirement carries a dot —
-                naming what is missing without saying where it lives is most of the way to not saying
-                it at all. */}
-            <TabsList className="mb-4 flex w-full flex-nowrap items-center gap-0.5 overflow-x-auto">
-              {CHANGE_TAB_GROUPS.map((group, groupIndex) => (
-                <Fragment key={group.label}>
-                  {groupIndex > 0 && <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />}
-                  <span className="shrink-0 select-none px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    {group.label}
-                  </span>
-                  {group.tabs.map((tab) => (
-                    <TabsTrigger key={tab.value} value={tab.value} className="shrink-0">
-                      {tab.label}
-                      {outstandingTabs.has(tab.value) && (
-                        <span
-                          className="ml-1.5 h-1.5 w-1.5 rounded-full bg-warning"
-                          title="Something on this tab is still needed before this change can be submitted"
-                        />
-                      )}
-                    </TabsTrigger>
-                  ))}
-                </Fragment>
-              ))}
-            </TabsList>
-
-            <TabsContent value="basics">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <TextField label="Title" required disabled={ro} value={change.ticket.title} onSave={(v) => set({ title: v })} />
-                <PickField
-                  label="Type"
-                  required
-                  disabled={roPlan("changeKind")}
-                  value={change.changeKind}
-                  options={changeKinds.map((k) => ({ ...band(k), hint: CHANGE_KIND_MEANING[k] }))}
-                  onSave={(v) => set({ changeKind: v })}
-                  hint="Each type carries different obligations — see the options."
-                />
-                <PickField
-                  label="Category"
-                  disabled={ro}
-                  value={change.categoryId}
-                  options={(md?.categories ?? []).map((c) => ({ id: c.id, name: c.name }))}
-                  onSave={(v) => set({ categoryId: v })}
-                />
-                <PickField
-                  label="Source"
-                  disabled={ro}
-                  value={change.sourceId}
-                  options={(md?.sources ?? []).map((c) => ({ id: c.id, name: c.name }))}
-                  onSave={(v) => set({ sourceId: v })}
-                  hint="What prompted it — an incident, a project, routine maintenance."
-                />
-                <PickField
-                  label="Environment"
-                  required
-                  disabled={roPlan("environment")}
-                  value={change.environment}
-                  options={ENVIRONMENTS.map(band)}
-                  onSave={(v) => set({ environment: v })}
-                />
-                <PickField
-                  label="Application"
-                  disabled={ro}
-                  value={change.applicationId}
-                  options={(md?.applications ?? []).map((a) => ({ id: a.id, name: a.name }))}
-                  onSave={(v) => set({ applicationId: v })}
-                />
-                <TextField label="Business unit" disabled={ro} value={change.businessUnit} onSave={(v) => set({ businessUnit: v })} />
-                <TextField label="Department" disabled={ro} value={change.department} onSave={(v) => set({ department: v })} />
-                <TextField label="Service" disabled={ro} value={change.serviceName} onSave={(v) => set({ serviceName: v })} />
-                <TextField label="Product" disabled={ro} value={change.productName} onSave={(v) => set({ productName: v })} />
-                <PeoplePicker label="Business owner" disabled={ro} value={change.businessOwnerId} onSave={(v) => set({ businessOwnerId: v || null })} />
-                <PeoplePicker label="Technical owner" disabled={ro} value={change.technicalOwnerId} onSave={(v) => set({ technicalOwnerId: v || null })} />
-              </div>
-            </TabsContent>
-
-            <TabsContent value="business">
-              <div className="grid gap-4">
-                <RichField
-                  label="Justification"
-                  required
-                  hint="Why now, and what happens if it does not go ahead. The first thing an approver reads."
-                  disabled={roPlan("justification")}
-                  value={change.justification}
-                  onSave={(v) => set({ justification: v })}
-                />
-                <FieldAssist changeId={change.id} field="justification" value={change.justification} disabled={roPlan("justification")} onUse={(v) => set({ justification: v })} />
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="grid gap-2">
-                    <TextField label="Problem statement" multiline disabled={ro} value={change.problemStatement} onSave={(v) => set({ problemStatement: v })} />
-                    <FieldAssist changeId={change.id} field="problemStatement" value={change.problemStatement} disabled={ro} onUse={(v) => set({ problemStatement: v })} />
-                  </div>
-                  <div className="grid gap-2">
-                    <TextField label="Current situation" multiline disabled={ro} value={change.currentSituation} onSave={(v) => set({ currentSituation: v })} />
-                    <FieldAssist changeId={change.id} field="currentSituation" value={change.currentSituation} disabled={ro} onUse={(v) => set({ currentSituation: v })} />
-                  </div>
-                  <div className="grid gap-2">
-                    <TextField label="Reason for change" multiline disabled={ro} value={change.reasonForChange} onSave={(v) => set({ reasonForChange: v })} />
-                    <FieldAssist changeId={change.id} field="reasonForChange" value={change.reasonForChange} disabled={ro} onUse={(v) => set({ reasonForChange: v })} />
-                  </div>
-                  <div className="grid gap-2">
-                    <TextField label="Expected outcome" multiline disabled={ro} value={change.expectedOutcome} onSave={(v) => set({ expectedOutcome: v })} />
-                    <FieldAssist changeId={change.id} field="expectedOutcome" value={change.expectedOutcome} disabled={ro} onUse={(v) => set({ expectedOutcome: v })} />
-                  </div>
-                  <div className="grid gap-2">
-                    <TextField label="Business benefits" multiline disabled={ro} value={change.businessBenefits} onSave={(v) => set({ businessBenefits: v })} />
-                    <FieldAssist changeId={change.id} field="businessBenefits" value={change.businessBenefits} disabled={ro} onUse={(v) => set({ businessBenefits: v })} />
-                  </div>
-                  <TextField label="Cost of not implementing" multiline disabled={ro} value={change.costOfNotImplementing} onSave={(v) => set({ costOfNotImplementing: v })} />
-                  <TextField label="Revenue impact" disabled={ro} value={change.revenueImpact} onSave={(v) => set({ revenueImpact: v })} />
-                  <TextField label="Project reference" disabled={ro} value={change.projectReference} onSave={(v) => set({ projectReference: v })} />
-                  <TextField label="Compliance reference" disabled={ro} value={change.complianceReference} onSave={(v) => set({ complianceReference: v })} />
-                  <BoolField label="Regulatory requirement" disabled={ro} value={change.regulatoryRequirement} onSave={(v) => set({ regulatoryRequirement: v })} />
-                </div>
-              </div>
-            </TabsContent>
-
-            <TabsContent value="impact">
-              <div className="grid gap-4">
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {(
-                    [
-                      ["productionAffected", "Production affected"],
-                      ["customerAffected", "Customer affected"],
-                      ["serviceInterruption", "Service interruption"],
-                      ["dataModified", "Data modified"],
-                      ["dataMigration", "Data migration"],
-                      ["appRestartRequired", "Application restart"],
-                      ["serverRestartRequired", "Server restart"],
-                      ["dbRestartRequired", "Database restart"],
-                      ["securityImpact", "Security impact"],
-                      ["complianceImpact", "Compliance impact"],
-                      ["slaImpact", "SLA impact"],
-                      ["externalIntegrationImpact", "External integration impact"]
-                    ] as const
-                  ).map(([key, label]) => (
-                    <BoolField key={key} label={label} disabled={roPlan(key)} value={Boolean((change as never as Record<string, boolean>)[key])} onSave={(v) => set({ [key]: v })} />
-                  ))}
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <BoolField label="Requires downtime" disabled={roPlan("requiresDowntime")} value={change.requiresDowntime} onSave={(v) => set({ requiresDowntime: v })} />
-                  {change.requiresDowntime && (
-                    <TextField
-                      label="Expected downtime (minutes)"
-                      required
-                      type="number"
-                      disabled={roPlan("downtimeMinutes")}
-                      value={change.downtimeMinutes}
-                      onSave={(v) => set({ downtimeMinutes: v ? Number(v) : null })}
-                    />
-                  )}
-                  <TextField label="Affected users" type="number" disabled={ro} value={change.affectedUserCount} onSave={(v) => set({ affectedUserCount: v ? Number(v) : null })} />
-                  <BoolField label="Customer notification required" disabled={ro} value={change.customerNotificationRequired} onSave={(v) => set({ customerNotificationRequired: v })} />
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <ListField label="Affected services" disabled={ro} value={change.affectedServices} onSave={(v) => set({ affectedServices: v })} />
-                  <ListField label="Affected applications" disabled={ro} value={change.affectedApplications} onSave={(v) => set({ affectedApplications: v })} />
-                  <ListField label="Affected customers" disabled={ro} value={change.affectedCustomers} onSave={(v) => set({ affectedCustomers: v })} />
-                  <ListField label="Affected locations" disabled={ro} value={change.affectedLocations} onSave={(v) => set({ affectedLocations: v })} />
-                  <ListField label="Affected departments" disabled={ro} value={change.affectedDepartments} onSave={(v) => set({ affectedDepartments: v })} />
-                  <ListField label="Affected infrastructure" disabled={ro} value={change.affectedInfrastructure} onSave={(v) => set({ affectedInfrastructure: v })} />
-                  <ListField label="Affected APIs" disabled={ro} value={change.affectedApis} onSave={(v) => set({ affectedApis: v })} />
-                  <ListField label="Affected databases" disabled={ro} value={change.affectedDatabases} onSave={(v) => set({ affectedDatabases: v })} />
-                  <ListField label="Affected integrations" disabled={ro} value={change.affectedIntegrations} onSave={(v) => set({ affectedIntegrations: v })} />
-                  <ListField label="Compliance tags" hint="SOX, ISO 27001, GDPR, PCI" disabled={ro} value={change.complianceTags} onSave={(v) => set({ complianceTags: v })} />
-                </div>
-              </div>
-            </TabsContent>
-
-            <TabsContent value="risk">
-              <RiskSection change={change} parameters={md?.riskParameters ?? []} disabled={roPlan("riskInputs")} onSave={set} />
-            </TabsContent>
-
-            <TabsContent value="implementation">
-              <div className="grid gap-4">
-                <RichField
-                  label="Implementation plan"
-                  required
-                  hint="Required to submit. What will actually be done, in order."
-                  disabled={roPlan("implementationPlan")}
-                  value={change.implementationPlan}
-                  onSave={(v) => set({ implementationPlan: v })}
-                />
-                <FieldAssist changeId={change.id} field="implementationPlan" value={change.implementationPlan} disabled={roPlan("implementationPlan")} onUse={(v) => set({ implementationPlan: v })} />
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <TextField label="Summary" multiline disabled={ro} value={change.implementationSummary} onSave={(v) => set({ implementationSummary: v })} />
-                  <TextField label="Objective" multiline disabled={ro} value={change.implementationObjective} onSave={(v) => set({ implementationObjective: v })} />
-                  <TextField label="Pre-requisites" multiline disabled={ro} value={change.prerequisites} onSave={(v) => set({ prerequisites: v })} />
-                  <TextField label="Required access" multiline disabled={ro} value={change.requiredAccess} onSave={(v) => set({ requiredAccess: v })} />
-                  <TextField label="Required tools" multiline disabled={ro} value={change.requiredTools} onSave={(v) => set({ requiredTools: v })} />
-                  <TextField label="Required resources" multiline disabled={ro} value={change.requiredResources} onSave={(v) => set({ requiredResources: v })} />
-                  <PeoplePicker label="Primary engineer" disabled={ro} value={change.primaryEngineerId} onSave={(v) => set({ primaryEngineerId: v || null })} />
-                  <PeoplePicker label="Backup engineer" disabled={ro} value={change.backupEngineerId} onSave={(v) => set({ backupEngineerId: v || null })} />
-                  <TextField label="Expected duration (minutes)" type="number" disabled={ro} value={change.expectedDurationMinutes} onSave={(v) => set({ expectedDurationMinutes: v ? Number(v) : null })} />
-                </div>
-              </div>
-            </TabsContent>
-
-            <TabsContent value="testing">
-              <div className="grid gap-4">
-                <RichField
-                  label="Test plan"
-                  required={changeNeedsTestPlan(change)}
-                  hint={changeNeedsTestPlan(change) ? "Required to submit — this change is above low risk." : undefined}
-                  disabled={roPlan("testPlan")}
-                  value={change.testPlan}
-                  onSave={(v) => set({ testPlan: v })}
-                />
-                <FieldAssist changeId={change.id} field="testPlan" value={change.testPlan} disabled={roPlan("testPlan")} onUse={(v) => set({ testPlan: v })} />
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <PickField label="Test environment" disabled={ro} value={change.testEnvironment} options={ENVIRONMENTS.map(band)} onSave={(v) => set({ testEnvironment: v })} />
-                  <TextField label="Testing team" disabled={ro} value={change.testingTeam} onSave={(v) => set({ testingTeam: v })} />
-                  <TextField label="Testing starts" type="datetime-local" disabled={ro} value={toLocalInput(change.testingStart)} onSave={(v) => set({ testingStart: v ? new Date(v).toISOString() : null })} />
-                  <TextField label="Testing ends" type="datetime-local" disabled={ro} value={toLocalInput(change.testingEnd)} onSave={(v) => set({ testingEnd: v ? new Date(v).toISOString() : null })} />
-                  <BoolField label="UAT required" disabled={ro} value={change.uatRequired} onSave={(v) => set({ uatRequired: v })} />
-                  <BoolField label="Business validation required" disabled={ro} value={change.businessValidationRequired} onSave={(v) => set({ businessValidationRequired: v })} />
-                </div>
-                <TextField label="Validation criteria" multiline disabled={ro} value={change.validationCriteria} onSave={(v) => set({ validationCriteria: v })} />
-              </div>
-            </TabsContent>
-
-            <TabsContent value="rollback">
-              <div className="grid gap-4">
-                <RichField
-                  label="Backout plan"
-                  required={changeNeedsBackoutPlan(change)}
-                  hint={
-                    changeNeedsBackoutPlan(change)
-                      ? "Required to submit — this change is high risk, major, or moves data."
-                      : "Optional at this risk level, and still the field people wish they had written."
-                  }
-                  disabled={roPlan("backoutPlan")}
-                  value={change.backoutPlan}
-                  onSave={(v) => set({ backoutPlan: v })}
-                />
-                <FieldAssist changeId={change.id} field="backoutPlan" value={change.backoutPlan} disabled={roPlan("backoutPlan")} onUse={(v) => set({ backoutPlan: v })} />
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <BoolField label="Rollback required" disabled={ro} value={change.rollbackRequired} onSave={(v) => set({ rollbackRequired: v })} />
-                  <BoolField label="Backup required" disabled={ro} value={change.backupRequired} onSave={(v) => set({ backupRequired: v })} />
-                  <TextField label="Rollback criteria" multiline disabled={ro} value={change.rollbackCriteria} onSave={(v) => set({ rollbackCriteria: v })} />
-                  <TextField label="Rollback procedure" multiline disabled={ro} value={change.rollbackProcedure} onSave={(v) => set({ rollbackProcedure: v })} />
-                  <PeoplePicker label="Rollback owner" disabled={ro} value={change.rollbackOwnerId} onSave={(v) => set({ rollbackOwnerId: v || null })} />
-                  <TextField label="Estimated rollback (minutes)" type="number" disabled={ro} value={change.estimatedRollbackMinutes} onSave={(v) => set({ estimatedRollbackMinutes: v ? Number(v) : null })} />
-                  <TextField label="Backup location" disabled={ro} value={change.backupLocation} onSave={(v) => set({ backupLocation: v })} />
-                  <BoolField label="Backup verified" disabled={ro} value={change.backupVerified} onSave={(v) => set({ backupVerified: v })} />
-                </div>
-                <TextField label="Restore procedure" multiline disabled={ro} value={change.restoreProcedure} onSave={(v) => set({ restoreProcedure: v })} />
-              </div>
-            </TabsContent>
-
-            <TabsContent value="release">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <TextField label="Release version" disabled={ro} value={change.releaseVersion} onSave={(v) => set({ releaseVersion: v })} />
-                <TextField label="Build number" disabled={ro} value={change.buildNumber} onSave={(v) => set({ buildNumber: v })} />
-                <TextField label="Repository" disabled={ro} value={change.repository} onSave={(v) => set({ repository: v })} />
-                <TextField label="Branch" disabled={ro} value={change.branch} onSave={(v) => set({ branch: v })} />
-                <TextField label="Deployment package" disabled={ro} value={change.deploymentPackage} onSave={(v) => set({ deploymentPackage: v })} />
-                <TextField label="CI/CD pipeline" disabled={ro} value={change.cicdPipeline} onSave={(v) => set({ cicdPipeline: v })} />
-                <TextField label="Deployment tool" disabled={ro} value={change.deploymentTool} onSave={(v) => set({ deploymentTool: v })} />
-                <TextField label="Deployment method" disabled={ro} value={change.deploymentMethod} onSave={(v) => set({ deploymentMethod: v })} />
-                <TextField label="Release ticket" disabled={ro} value={change.releaseTicket} onSave={(v) => set({ releaseTicket: v })} />
-                <div className="grid gap-3 sm:col-span-2 sm:grid-cols-4">
-                  <BoolField label="Configuration changes" disabled={ro} value={change.configurationChanges} onSave={(v) => set({ configurationChanges: v })} />
-                  <BoolField label="Database changes" disabled={ro} value={change.databaseChanges} onSave={(v) => set({ databaseChanges: v })} />
-                  <BoolField label="API changes" disabled={ro} value={change.apiChanges} onSave={(v) => set({ apiChanges: v })} />
-                  <BoolField label="Infrastructure changes" disabled={ro} value={change.infrastructureChanges} onSave={(v) => set({ infrastructureChanges: v })} />
-                </div>
-              </div>
-            </TabsContent>
-
-            <TabsContent value="schedule">
-              {/* The window is part of what is approved; the override reason is not — it is the
-                  record of why a window went ahead despite a conflict, asked for when the change is
-                  scheduled or started, so the requester and implementer can write it after approval. */}
-              <ScheduleSection
-                change={change}
-                disabled={roPlan("plannedStart")}
-                reasonDisabled={change.state === "CLOSED" || !(change.canEdit || isParty)}
-                onSave={set}
-              />
-            </TabsContent>
-
-            <TabsContent value="comms">
-              <div className="grid gap-4">
-                <RichField
-                  label="Communication plan"
-                  required={changeNeedsCommunicationPlan(change)}
-                  hint={changeNeedsCommunicationPlan(change) ? "Required to submit — this change takes something down. Who gets told, and when?" : undefined}
-                  disabled={roPlan("communicationPlan")}
-                  value={change.communicationPlan}
-                  onSave={(v) => set({ communicationPlan: v })}
-                />
-                <FieldAssist changeId={change.id} field="communicationPlan" value={change.communicationPlan} disabled={roPlan("communicationPlan")} onUse={(v) => set({ communicationPlan: v })} />
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <BoolField label="Internal communication required" disabled={ro} value={change.internalCommRequired} onSave={(v) => set({ internalCommRequired: v })} />
-                  <BoolField label="Stakeholder notification required" disabled={ro} value={change.stakeholderNotifyRequired} onSave={(v) => set({ stakeholderNotifyRequired: v })} />
-                  <TextField label="Channel" hint="Email, SMS, Teams, portal, service desk" disabled={ro} value={change.communicationChannel} onSave={(v) => set({ communicationChannel: v })} />
-                  <PeoplePicker label="Communication owner" disabled={ro} value={change.communicationOwnerId} onSave={(v) => set({ communicationOwnerId: v || null })} />
-                  <TextField label="Notification date" type="datetime-local" disabled={ro} value={toLocalInput(change.notificationDate)} onSave={(v) => set({ notificationDate: v ? new Date(v).toISOString() : null })} />
-                </div>
-                <TextField label="Notification audience" multiline disabled={ro} value={change.notificationAudience} onSave={(v) => set({ notificationAudience: v })} />
-              </div>
-            </TabsContent>
-
-            <TabsContent value="context">
-              <ChangeContextTab changeId={change.id} />
-            </TabsContent>
-
-            <TabsContent value="runbook">
-              <ChangeRunbook
-                changeId={change.id}
-                steps={change.implementationSteps ?? []}
-                tests={change.testCases ?? []}
-                dependencies={change.dependencies ?? []}
-                /* Deliberately NOT gated on the post-approval freeze: recording that a step failed is
-                   the work that happens after approval. The API applies the same rule. */
-                disabled={!canWorkRunbook(change, isParty)}
-              />
-            </TabsContent>
-
-            <TabsContent value="tagging">
-              <TaggingSection change={change} disabled={ro} onChanged={invalidate} />
-            </TabsContent>
-
-            <TabsContent value="outcome">
-              <div className="grid gap-4">
-                <PickField
-                  label="Outcome"
-                  disabled={change.state === "CLOSED"}
-                  value={change.outcome}
-                  options={changeOutcomes.map(band)}
-                  onSave={(v) => set({ outcome: v })}
-                  hint="Recording what happened stays possible after approval — amending the plan does not."
-                />
-                <RichField
-                  label="Post-implementation review"
-                  hint={change.outcome !== "SUCCESSFUL" ? "Required to close — this change did not go cleanly, or is major." : "Optional for a clean routine change."}
-                  disabled={change.state === "CLOSED"}
-                  value={change.pirNotes}
-                  onSave={(v) => set({ pirNotes: v })}
-                />
-                {/* Offered only while the field is empty and the change has actually run. It drafts
-                    from what was recorded — failed steps, failed tests, the outcome — and writes
-                    nothing: a review nobody stood behind is worse than no review, because it looks
-                    like one. */}
-                {!change.pirNotes && change.state !== "CLOSED" && <PirAssistButton changeId={change.id} />}
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <TextField label="Actual result" multiline disabled={change.state === "CLOSED"} value={change.actualResult} onSave={(v) => set({ actualResult: v })} />
-                  <TextField label="Issues encountered" multiline disabled={change.state === "CLOSED"} value={change.issuesEncountered} onSave={(v) => set({ issuesEncountered: v })} />
-                  <TextField label="Lessons learned" multiline disabled={change.state === "CLOSED"} value={change.lessonsLearned} onSave={(v) => set({ lessonsLearned: v })} />
-                  <TextField label="Recommendations" multiline disabled={change.state === "CLOSED"} value={change.recommendations} onSave={(v) => set({ recommendations: v })} />
-                  <TextField label="Follow-up actions" multiline disabled={change.state === "CLOSED"} value={change.followUpActions} onSave={(v) => set({ followUpActions: v })} />
-                  <PeoplePicker label="Follow-up owner" disabled={change.state === "CLOSED"} value={change.followUpOwnerId} onSave={(v) => set({ followUpOwnerId: v || null })} />
-                  <TextField label="Actual downtime (minutes)" type="number" disabled={change.state === "CLOSED"} value={change.actualDowntimeMinutes} onSave={(v) => set({ actualDowntimeMinutes: v ? Number(v) : null })} />
-                  <TextField label="Incident reference" disabled={change.state === "CLOSED"} value={change.incidentReference} onSave={(v) => set({ incidentReference: v })} />
-                  <BoolField label="Incident created" disabled={change.state === "CLOSED"} value={change.incidentCreated} onSave={(v) => set({ incidentCreated: v })} />
-                  <BoolField label="Documentation updated" disabled={change.state === "CLOSED"} value={change.documentationUpdated} onSave={(v) => set({ documentationUpdated: v })} />
-                  <BoolField label="Monitoring completed" disabled={change.state === "CLOSED"} value={change.monitoringCompleted} onSave={(v) => set({ monitoringCompleted: v })} />
-                </div>
-              </div>
-            </TabsContent>
-          </Tabs>
+          {sections("basics")}
         </CardContent>
       </Card>
 
@@ -964,17 +1040,8 @@ const DECISION_TONE: Record<string, "success" | "destructive" | "muted"> = {
   WITHDRAWN: "muted"
 };
 
-function ApprovalCard({ change, onDecided }: { change: ChangeDetailRow; onDecided: () => void }) {
-  const [comments, setComments] = useState("");
-  const decide = useMutation({
-    mutationFn: (approved: boolean) => changeApi.decide(change.id, approved ? "APPROVED" : "REJECTED", comments || undefined),
-    onSuccess: () => {
-      toast.success("Decision recorded");
-      setComments("");
-      onDecided();
-    },
-    onError: (err: any) => toast.error("Could not record that", { description: serverMessage(err, "Try again.") })
-  });
+function ApprovalCard({ change, decision }: Readonly<{ change: ChangeDetailRow; decision: ReturnType<typeof useChangeDecision> }>) {
+  const { comments, setComments, decide } = decision;
 
   if (change.approvals.length === 0) return null;
   const rounds = [...new Set(change.approvals.map((a) => a.round))].sort((a, b) => b - a);

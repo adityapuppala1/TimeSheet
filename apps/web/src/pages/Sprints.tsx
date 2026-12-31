@@ -34,6 +34,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Skeleton } from "../components/ui/skeleton";
 import { Textarea } from "../components/ui/textarea";
 import { toast } from "../components/ui/toaster";
+import { PhoneSprints } from "../components/phone/plan/PhoneSprints";
+import { usePhoneFrame } from "../lib/phone-look";
 import { nextSprintAction, SPRINT_STATUS_LABEL, sprintProgress, sprintRange } from "../lib/sprints";
 import { usePlanningFeatures } from "../lib/use-planning";
 import { cn } from "../lib/utils";
@@ -100,6 +102,7 @@ function useAddressedProject(projectId: string, enabled: boolean) {
 
 export function SprintsPage() {
   const { features } = usePlanningFeatures();
+  const phone = usePhoneFrame();
   const user = useAuthStore((s) => s.user);
   const mayManage = Boolean(user?.permissions.includes(permissions.PLAN_WRITE));
   const queryClient = useQueryClient();
@@ -193,45 +196,70 @@ export function SprintsPage() {
 
   const carryTargets = completing ? rows.filter((r) => r.id !== completing.id && r.status !== "COMPLETED") : [];
 
+  const completeDialog = (
+    <CompleteDialog
+      completing={completing}
+      targets={carryTargets}
+      carryTo={carryTo}
+      onCarryTo={setCarryTo}
+      busy={transition.isPending}
+      onClose={() => setCompleting(null)}
+      onComplete={(id) => transition.mutate({ id, to: "COMPLETED", carryOverTo: carryTo })}
+    />
+  );
+  const sprintDialog = editing && effectiveProjectId && (
+    <SprintDialog projectId={effectiveProjectId} sprint={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={invalidate} />
+  );
+  // Both layouts end with these, at the same place under the root: turning the phone keeps what was typed.
+  const dialogs = (
+    <>
+      {completeDialog}
+      {sprintDialog}
+    </>
+  );
+  // Completing is final and moves tickets, so it is reviewed first; starting is not.
+  const startCompleting = (s: SprintRow) => {
+    setCarryTo("backlog");
+    setCompleting(s);
+  };
+
+  if (phone) {
+    return (
+      <>
+        <PhoneSprints
+          projects={offered}
+          archived={archived}
+          projectId={effectiveProjectId}
+          onProject={(v) => choose(v, null)}
+          rows={rows}
+          selected={selected}
+          onSelect={(id) => choose(effectiveProjectId, id)}
+          notice={notice}
+          waiting={waiting}
+          found={found}
+          sprints={sprints.data}
+          canManage={canManage}
+          progress={progress}
+          chart={chartData}
+          chartLoading={burndown.isLoading}
+          chartFailed={burndown.isError}
+          onChartRetry={() => runInBackground(burndown.refetch())}
+          busy={transition.isPending}
+          onStart={(s) => transition.mutate({ id: s.id, to: "ACTIVE" })}
+          onComplete={startCompleting}
+          onEdit={setEditing}
+          onDelete={(s) => remove.mutate(s.id)}
+          removing={remove.isPending}
+          onNew={() => setEditing("new")}
+        />
+        {dialogs}
+      </>
+    );
+  }
+
   return (
+    <>
     <div className="space-y-4">
-      <Dialog open={completing !== null} onOpenChange={(open) => !open && setCompleting(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Complete {completing?.name}?</DialogTitle>
-            <DialogDescription>
-              A completed sprint can't be reopened. Its tickets that aren't resolved or closed move to the place you pick here.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-1.5">
-            <Label htmlFor="carry-to">Move unfinished tickets to</Label>
-            <Select value={carryTo} onValueChange={setCarryTo}>
-              <SelectTrigger id="carry-to">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="backlog">The backlog (no sprint)</SelectItem>
-                {carryTargets.map((r) => (
-                  <SelectItem key={r.id} value={r.id}>
-                    {r.name} ({SPRINT_STATUS_LABEL[r.status].toLowerCase()})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setCompleting(null)}>
-              Keep it running
-            </Button>
-            <Button
-              disabled={transition.isPending || !completing}
-              onClick={() => completing && transition.mutate({ id: completing.id, to: "COMPLETED", carryOverTo: carryTo })}
-            >
-              {transition.isPending ? "Completing…" : "Complete sprint"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       <PageHeader
         title="Sprints"
         description="Time-boxed iterations per project, with a burndown that is replayed from what actually happened."
@@ -300,10 +328,8 @@ export function SprintsPage() {
                           className="h-[44px]"
                           disabled={transition.isPending}
                           onClick={() => {
-                            // Completing is final and moves tickets, so it is reviewed first; starting is not.
                             if (action.to === "COMPLETED") {
-                              setCarryTo("backlog");
-                              setCompleting(s);
+                              startCompleting(s);
                             } else transition.mutate({ id: s.id, to: action.to });
                           }}
                         >
@@ -349,11 +375,52 @@ export function SprintsPage() {
           </CardContent>
         </Card>
       </div>
-
-      {editing && effectiveProjectId && (
-        <SprintDialog projectId={effectiveProjectId} sprint={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={invalidate} />
-      )}
     </div>
+    {dialogs}
+    </>
+  );
+}
+
+/** Completing is final, so where the unfinished tickets go is chosen here first. */
+function CompleteDialog({ completing, targets, carryTo, onCarryTo, busy, onClose, onComplete }: Readonly<{ completing: SprintRow | null; targets: SprintRow[]; carryTo: string; onCarryTo: (to: string) => void; busy: boolean; onClose: () => void; onComplete: (id: string) => void }>) {
+  return (
+    <Dialog open={completing !== null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Complete {completing?.name}?</DialogTitle>
+          <DialogDescription>
+            A completed sprint can't be reopened. Its tickets that aren't resolved or closed move to the place you pick here.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-1.5">
+          <Label htmlFor="carry-to">Move unfinished tickets to</Label>
+          <Select value={carryTo} onValueChange={onCarryTo}>
+            <SelectTrigger id="carry-to">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="backlog">The backlog (no sprint)</SelectItem>
+              {targets.map((r) => (
+                <SelectItem key={r.id} value={r.id}>
+                  {r.name} ({SPRINT_STATUS_LABEL[r.status].toLowerCase()})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Keep it running
+          </Button>
+          <Button
+            disabled={busy || !completing}
+            onClick={() => completing && onComplete(completing.id)}
+          >
+            {busy ? "Completing…" : "Complete sprint"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

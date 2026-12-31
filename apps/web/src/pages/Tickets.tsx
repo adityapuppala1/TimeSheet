@@ -68,7 +68,7 @@ import {
   Waypoints,
   X
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { AiRefinePanel, AiRefineTrigger, useAiRefine } from "../components/AiRefine";
 import { PlanCalendar, type CalendarPeriod } from "../components/PlanCalendar";
@@ -163,9 +163,14 @@ export function iconForType(type: string) {
  *  circular import. TicketKanban.tsx still imports both from this module. */
 import { PRIORITY_VARIANT, STATUS_VARIANT, TONE_ACCENT_CLASS, TONE_BORDER_CLASS } from "../lib/ticket-visuals";
 import { usePhoneFrame } from "../lib/phone-look";
+import { useTicketDrafts, type TicketDrafts } from "../components/phone/ticket/drafts";
 import { runInBackground } from "../lib/run-in-background";
 import { IfModule } from "../components/access/IfModule";
 export { PRIORITY_VARIANT, STATUS_VARIANT };
+
+const PhoneTickets = lazy(() => import("../components/phone/work/PhoneTickets").then((m) => ({ default: m.PhoneTickets })));
+const PhoneTicket = lazy(() => import("../components/phone/ticket/PhoneTicket").then((m) => ({ default: m.PhoneTicket })));
+const PhoneNewTicket = lazy(() => import("../components/phone/ticket/PhoneNewTicket").then((m) => ({ default: m.PhoneNewTicket })));
 
 export function serverMessage(err: any, fallback: string) {
   return err?.response?.data?.message ?? fallback;
@@ -176,9 +181,31 @@ export function initialsFor(name?: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase() ?? "").join("");
 }
 
-function formatDate(value?: string | null) {
+export function formatDate(value?: string | null) {
   if (!value) return "—";
   return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+/** "Undo" only where the workflow leads straight back. */
+function undoTarget(was: TicketStatus | undefined, status: TicketStatus): TicketStatus | undefined {
+  return was && status !== "CLOSED" && ticketStatusTransitions[status].includes(was) ? was : undefined;
+}
+
+/** The statuses a ticket may go to from here; reopening a closed one is not for everybody. */
+export function nextStatuses(from: TicketStatus, canReopen: boolean): TicketStatus[] {
+  return ticketStatusTransitions[from].filter((s) => canReopen || from !== "CLOSED" || s !== "REOPENED");
+}
+
+function watches(ticket: TicketDetail | undefined, userId: string | undefined): boolean {
+  return Boolean(ticket && userId && ticket.watchers.some((w) => w.userId === userId));
+}
+
+export function mayReopen(user: { permissions: string[]; role: string } | null | undefined): boolean {
+  return (
+    Boolean(user?.permissions.includes(permissions.TICKETS_ASSIGN) || user?.permissions.includes(permissions.TICKETS_MANAGE)) ||
+    user?.role === "SUPER_ADMIN" ||
+    user?.role === "ADMIN"
+  );
 }
 
 /** Column defs for the desktop list view's DataTable — module-level since these don't depend on
@@ -555,7 +582,7 @@ const CARD_PAGE_SIZE = 20;
 /** The phone card list, optionally grouped: rows sorted by group label so each run is contiguous,
  *  then a header item before every run. Pure, and outside the component on purpose — the
  *  component is already the page's busiest function. */
-function buildTicketCardItems(rows: readonly TicketRow[], grouping: (typeof TICKET_GROUPINGS)[number] | undefined): TicketCardItem[] {
+export function buildTicketCardItems(rows: readonly TicketRow[], grouping: (typeof TICKET_GROUPINGS)[number] | undefined): TicketCardItem[] {
   if (!grouping) return rows.map((row) => ({ kind: "row" as const, row }));
   const sorted = [...rows].sort((a, b) => formatGroupLabel(grouping.keyOf(a)).localeCompare(formatGroupLabel(grouping.keyOf(b))));
   return groupRuns(sorted, grouping.keyOf).flatMap((run) => [
@@ -592,6 +619,155 @@ function useCalendarView(canEditPlan: boolean, setCalendarMonth: (m: { year: num
     },
     onReschedule: canEditPlan ? (id: string, patch: { startDate: string; endDate: string }) => reschedule.mutate({ id, patch }) : undefined
   };
+}
+
+interface FilterFieldsProps {
+  viewMode: string;
+  filters: TicketFilters;
+  setFilters: (change: (f: TicketFilters) => TicketFilters) => void;
+  chooseProject: (projectId: string, moduleId?: string) => void;
+  projects: any[] | undefined;
+  types: Array<{ id: string; name: string }> | undefined;
+  reporters: Array<{ userId: string; name: string; count: number }> | undefined;
+  sprintsEnabled: boolean;
+}
+
+/** The filters of the page: in the card above the list on a desktop, in a sheet on a phone. */
+function TicketFilterFields({ viewMode, filters, setFilters, chooseProject, projects, types, reporters, sprintsEnabled }: Readonly<FilterFieldsProps>) {
+  return (
+    <>
+          {/* Grouping is a List-view property, so it lives with the filters a saved view carries and
+              is hidden in the views that already group in their own way (Board by status). */}
+          {viewMode === "list" && (
+            <div className="grid w-full gap-1.5 sm:w-auto">
+              <Label htmlFor="ticket-group-by">Group by</Label>
+              <Select value={filters.groupBy} onValueChange={(v) => setFilters((f) => ({ ...f, groupBy: v }))}>
+                <SelectTrigger id="ticket-group-by" className="w-full sm:w-[150px]">
+                  <SelectValue placeholder="No grouping" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No grouping</SelectItem>
+                  {TICKET_GROUPINGS.map((g) => <SelectItem key={g.id} value={g.id}>{g.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          <div className="grid w-full gap-1.5 sm:w-auto">
+            <Label htmlFor="ticket-filter-project">Project</Label>
+            {/* Changing the project resets the module: a module belongs to exactly one project, so
+                the old one could not be shown selected in the list that follows. */}
+            <Select value={filters.projectId} onValueChange={(v) => chooseProject(v)}>
+              <SelectTrigger id="ticket-filter-project" className="w-full sm:w-[180px]">
+                <SelectValue placeholder="All projects" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All projects</SelectItem>
+                {projects?.map((p: any) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          {/* Sprint filter (V12): only with the feature on and a project chosen — sprints are per project. */}
+          <SprintFilter enabled={sprintsEnabled} projectId={filters.projectId} value={filters.sprintId} onChange={(v) => setFilters((f) => ({ ...f, sprintId: v }))} />
+          {/* Second tier of the same hierarchy the sidebar tree navigates. Only offered once a project
+              is chosen — a module list across every project would be a list of duplicate names. */}
+          {filters.projectId !== "all" && (projects?.find((p: any) => p.id === filters.projectId)?.modules?.length ?? 0) > 0 && (
+            <div className="grid w-full gap-1.5 sm:w-auto">
+              <Label htmlFor="ticket-filter-module">Module</Label>
+              <Select value={filters.moduleId} onValueChange={(v) => chooseProject(filters.projectId, v)}>
+                <SelectTrigger id="ticket-filter-module" className="w-full sm:w-[180px]">
+                  <SelectValue placeholder="All modules" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All modules</SelectItem>
+                  {projects
+                    ?.find((p: any) => p.id === filters.projectId)
+                    ?.modules?.map((m: any) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          <div className="grid w-full gap-1.5 sm:w-auto">
+            <Label htmlFor="ticket-filter-status">Status</Label>
+            <Select value={filters.status} onValueChange={(v) => setFilters((f) => ({ ...f, status: v }))}>
+              <SelectTrigger id="ticket-filter-status" className="w-full sm:w-[160px]">
+                <SelectValue placeholder="All statuses" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All statuses</SelectItem>
+                {ticketStatuses.map((s) => <SelectItem key={s} value={s}>{s.replace("_", " ")}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid w-full gap-1.5 sm:w-auto">
+            <Label htmlFor="ticket-filter-priority">Priority</Label>
+            <Select value={filters.priority} onValueChange={(v) => setFilters((f) => ({ ...f, priority: v }))}>
+              <SelectTrigger id="ticket-filter-priority" className="w-full sm:w-[150px]">
+                <SelectValue placeholder="All priorities" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All priorities</SelectItem>
+                {ticketPriorities.map((p) => <SelectItem key={p} value={p}>{p}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid w-full gap-1.5 sm:w-auto">
+            <Label htmlFor="ticket-filter-type">Type</Label>
+            {/* Reads the admin-editable TicketType rows rather than a hard-coded list, so a
+                workspace that added "Spike" can filter by it the day it exists. */}
+            <Select value={filters.type} onValueChange={(v) => setFilters((f) => ({ ...f, type: v }))}>
+              <SelectTrigger id="ticket-filter-type" className="w-full sm:w-[150px]">
+                <SelectValue placeholder="All types" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All types</SelectItem>
+                {(types ?? []).map((t) => {
+                  const TypeIcon = iconForType(t.name);
+                  return (
+                    <SelectItem key={t.id} value={t.name}>
+                      <span className="inline-flex items-center gap-1.5">
+                        <TypeIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                        {t.name}
+                      </span>
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid w-full gap-1.5 sm:w-auto">
+            <Label htmlFor="ticket-filter-reporter">Raised by</Label>
+            {/* Options come from the metrics endpoint — the people who have actually raised a
+                ticket in this scope, with their counts — not the user directory, most of whom have
+                never filed one. */}
+            <Select value={filters.reporterId} onValueChange={(v) => setFilters((f) => ({ ...f, reporterId: v }))}>
+              <SelectTrigger id="ticket-filter-reporter" className="w-full sm:w-[170px]">
+                <SelectValue placeholder="Anyone" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Anyone</SelectItem>
+                {(reporters ?? []).map((r) => (
+                  <SelectItem key={r.userId} value={r.userId}>
+                    <span className="inline-flex items-center gap-1.5">
+                      {r.name}
+                      <span className="text-xs text-muted-foreground">({r.count})</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {/* No label of its own — it is a toggle, not a field, and the button's own text already
+              names it. `h-10` matches SelectTrigger so the row keeps one baseline. */}
+          <Button
+            variant={filters.onlyMine ? "default" : "outline"}
+            size="sm"
+            className="h-10"
+            onClick={() => setFilters((f) => ({ ...f, onlyMine: !f.onlyMine }))}
+          >
+            Assigned to me
+          </Button>
+    </>
+  );
 }
 
 export function Tickets() {
@@ -753,226 +929,50 @@ export function Tickets() {
     });
   }
 
-  return (
-    <div className="grid gap-5">
-      {/* The switcher's `min-w-0` + `flex-wrap` containment is load-bearing at 390px (see the
-          history in git for the header this replaced): four view buttons once dragged the header
-          off-screen while `overflow-x: clip` hid it. PageHeader's `actions` slot carries the same
-          classes, so the guarantee moved with the markup rather than being re-derived. */}
-      <PageHeader
-        title="Tickets"
-        icon={TicketIcon}
-        description="Bugs, tasks, and improvements — assign, track, and resolve."
-        actions={
-          <>
-          {/* Seeded from the active filters (V12 3.17): a ticket created from a filtered list
-              lands inside the filter — the same rule the "Add ticket" row under a group follows. */}
-          <Button
-            className="shrink-0"
-            onClick={() => {
-              setCreateInitial(draftFromFilters(filters));
-              setCreateOpen(true);
-            }}
-          >
-            <Plus className="h-4 w-4" />New ticket
-          </Button>
-          </>
-        }
-      />
-
-      {/* The Views Bar: same tickets, different lens — List, Board, Timeline, Calendar — as tabs
-          directly under the header, with this page's saved views after them. Planning-gated views
-          appear only once the workspace has the capability, exactly as the old button group did. */}
-      <ViewsBar
-        views={[
-          { id: "list" as const, label: "List", icon: ListChecks },
-          { id: "board" as const, label: "Board", icon: LayoutGrid },
-          ...(planFeatures.timeline ? [{ id: "timeline" as const, label: "Timeline", icon: GanttChartSquare }] : []),
-          ...(planFeatures.planning ? [{ id: "calendar" as const, label: "Calendar", icon: CalendarRange }] : [])
-        ]}
-        active={viewMode}
-        onChange={setViewMode}
-        trailing={
-          <SavedViewsBar
-            viewMode={viewMode}
-            filters={filters}
-            columns={savedColumns}
-            onApply={(saved, columns) => {
-              setFilters({ ...DEFAULT_TICKET_FILTERS, ...saved });
-              setSavedColumns(columns);
-            }}
-          />
-        }
-      />
-
-      {/* Above the filter row rather than below it: the tiles ARE filters, and a summary that sits
-          under the controls it drives reads as a result rather than a starting point. Hidden on the
-          two planning views, which answer a scheduling question that a status tally does not. */}
-      {showMetrics && (
-        <TicketMetricsPanel
-          metrics={metrics.data}
-          loading={metrics.isLoading}
-          filters={{
-            projectId: filters.projectId,
-            status: filters.status,
-            priority: filters.priority,
-            type: filters.type,
-            reporterId: filters.reporterId
-          }}
-          onFilterChange={(patch) => setFilters((f) => ({ ...f, ...patch }))}
-        />
-      )}
-
-      <Card data-tour="tickets-workspace">
-        {/* `items-end` rather than `items-center`: the selects now carry a label above them, so
-            centring would float the "Assigned to me" button halfway up the row instead of sitting
-            it on the same baseline as the controls it belongs with. */}
-        <CardContent className="flex flex-wrap items-end gap-3 pt-6">
-          {/* Grouping is a List-view property, so it lives with the filters a saved view carries and
-              is hidden in the views that already group in their own way (Board by status). */}
-          {viewMode === "list" && (
-            <div className="grid w-full gap-1.5 sm:w-auto">
-              <Label htmlFor="ticket-group-by">Group by</Label>
-              <Select value={filters.groupBy} onValueChange={(v) => setFilters((f) => ({ ...f, groupBy: v }))}>
-                <SelectTrigger id="ticket-group-by" className="w-full sm:w-[150px]">
-                  <SelectValue placeholder="No grouping" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">No grouping</SelectItem>
-                  {TICKET_GROUPINGS.map((g) => <SelectItem key={g.id} value={g.id}>{g.label}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-          <div className="grid w-full gap-1.5 sm:w-auto">
-            <Label htmlFor="ticket-filter-project">Project</Label>
-            {/* Changing the project resets the module: a module belongs to exactly one project, so
-                the old one could not be shown selected in the list that follows. */}
-            <Select value={filters.projectId} onValueChange={(v) => chooseProject(v)}>
-              <SelectTrigger id="ticket-filter-project" className="w-full sm:w-[180px]">
-                <SelectValue placeholder="All projects" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All projects</SelectItem>
-                {projects.data?.map((p: any) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          {/* Sprint filter (V12): only with the feature on and a project chosen — sprints are per project. */}
-          <SprintFilter enabled={planFeatures.sprints} projectId={filters.projectId} value={filters.sprintId} onChange={(v) => setFilters((f) => ({ ...f, sprintId: v }))} />
-          {/* Second tier of the same hierarchy the sidebar tree navigates. Only offered once a project
-              is chosen — a module list across every project would be a list of duplicate names. */}
-          {filters.projectId !== "all" && (projects.data?.find((p: any) => p.id === filters.projectId)?.modules?.length ?? 0) > 0 && (
-            <div className="grid w-full gap-1.5 sm:w-auto">
-              <Label htmlFor="ticket-filter-module">Module</Label>
-              <Select value={filters.moduleId} onValueChange={(v) => chooseProject(filters.projectId, v)}>
-                <SelectTrigger id="ticket-filter-module" className="w-full sm:w-[180px]">
-                  <SelectValue placeholder="All modules" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All modules</SelectItem>
-                  {projects.data
-                    ?.find((p: any) => p.id === filters.projectId)
-                    ?.modules?.map((m: any) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-          <div className="grid w-full gap-1.5 sm:w-auto">
-            <Label htmlFor="ticket-filter-status">Status</Label>
-            <Select value={filters.status} onValueChange={(v) => setFilters((f) => ({ ...f, status: v }))}>
-              <SelectTrigger id="ticket-filter-status" className="w-full sm:w-[160px]">
-                <SelectValue placeholder="All statuses" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All statuses</SelectItem>
-                {ticketStatuses.map((s) => <SelectItem key={s} value={s}>{s.replace("_", " ")}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid w-full gap-1.5 sm:w-auto">
-            <Label htmlFor="ticket-filter-priority">Priority</Label>
-            <Select value={filters.priority} onValueChange={(v) => setFilters((f) => ({ ...f, priority: v }))}>
-              <SelectTrigger id="ticket-filter-priority" className="w-full sm:w-[150px]">
-                <SelectValue placeholder="All priorities" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All priorities</SelectItem>
-                {ticketPriorities.map((p) => <SelectItem key={p} value={p}>{p}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid w-full gap-1.5 sm:w-auto">
-            <Label htmlFor="ticket-filter-type">Type</Label>
-            {/* Reads the admin-editable TicketType rows rather than a hard-coded list, so a
-                workspace that added "Spike" can filter by it the day it exists. */}
-            <Select value={filters.type} onValueChange={(v) => setFilters((f) => ({ ...f, type: v }))}>
-              <SelectTrigger id="ticket-filter-type" className="w-full sm:w-[150px]">
-                <SelectValue placeholder="All types" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All types</SelectItem>
-                {(ticketTypes.data ?? []).map((t) => {
-                  const TypeIcon = iconForType(t.name);
-                  return (
-                    <SelectItem key={t.id} value={t.name}>
-                      <span className="inline-flex items-center gap-1.5">
-                        <TypeIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                        {t.name}
-                      </span>
-                    </SelectItem>
-                  );
-                })}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid w-full gap-1.5 sm:w-auto">
-            <Label htmlFor="ticket-filter-reporter">Raised by</Label>
-            {/* Options come from the metrics endpoint — the people who have actually raised a
-                ticket in this scope, with their counts — not the user directory, most of whom have
-                never filed one. */}
-            <Select value={filters.reporterId} onValueChange={(v) => setFilters((f) => ({ ...f, reporterId: v }))}>
-              <SelectTrigger id="ticket-filter-reporter" className="w-full sm:w-[170px]">
-                <SelectValue placeholder="Anyone" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Anyone</SelectItem>
-                {(metrics.data?.byReporter ?? []).map((r) => (
-                  <SelectItem key={r.userId} value={r.userId}>
-                    <span className="inline-flex items-center gap-1.5">
-                      {r.name}
-                      <span className="text-xs text-muted-foreground">({r.count})</span>
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          {/* No label of its own — it is a toggle, not a field, and the button's own text already
-              names it. `h-10` matches SelectTrigger so the row keeps one baseline. */}
-          <Button
-            variant={filters.onlyMine ? "default" : "outline"}
-            size="sm"
-            className="h-10"
-            onClick={() => setFilters((f) => ({ ...f, onlyMine: !f.onlyMine }))}
-          >
-            Assigned to me
-          </Button>
-        </CardContent>
-      </Card>
-
-      {viewMode === "board" && (
-        <Card key="board" className="motion-safe:animate-fade-in">
-          <CardContent className="p-3">
-            {tickets.isLoading ? (
-              <Skeleton className="h-64 w-full" />
-            ) : (
-              <TicketKanban tickets={tickets.data ?? []} onOpenTicket={openTicket} />
-            )}
-          </CardContent>
-        </Card>
-      )}
-
+  const phone = usePhoneFrame();
+  const filterFieldProps: FilterFieldsProps = {
+    viewMode,
+    filters,
+    setFilters,
+    chooseProject,
+    projects: projects.data,
+    types: ticketTypes.data,
+    reporters: metrics.data?.byReporter,
+    sprintsEnabled: planFeatures.sprints
+  };
+  const savedViews = (
+    <SavedViewsBar
+      viewMode={viewMode}
+      filters={filters}
+      columns={savedColumns}
+      onApply={(saved, columns) => {
+        setFilters({ ...DEFAULT_TICKET_FILTERS, ...saved });
+        setSavedColumns(columns);
+      }}
+    />
+  );
+  const views = [
+    { id: "list" as const, label: "List", icon: ListChecks },
+    { id: "board" as const, label: "Board", icon: LayoutGrid },
+    ...(planFeatures.timeline ? [{ id: "timeline" as const, label: "Timeline", icon: GanttChartSquare }] : []),
+    ...(planFeatures.planning ? [{ id: "calendar" as const, label: "Calendar", icon: CalendarRange }] : [])
+  ];
+  const metricsPanel = showMetrics && (
+    <TicketMetricsPanel
+      metrics={metrics.data}
+      loading={metrics.isLoading}
+      filters={{
+        projectId: filters.projectId,
+        status: filters.status,
+        priority: filters.priority,
+        type: filters.type,
+        reporterId: filters.reporterId
+      }}
+      onFilterChange={(patch) => setFilters((f) => ({ ...f, ...patch }))}
+    />
+  );
+  const planningViews = (
+    <>
       {viewMode === "timeline" && (
         <Card key="timeline" className="motion-safe:animate-fade-in">
           <CardContent className="grid gap-3 p-3">
@@ -1026,6 +1026,100 @@ export function Tickets() {
           </CardContent>
         </Card>
       )}
+    </>
+  );
+
+  return (
+    <div className={phone ? "min-w-0" : "grid gap-5"}>
+      {phone && (
+        <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+          <PhoneTickets
+            tickets={tickets}
+            userId={user?.id}
+            views={views}
+            viewMode={viewMode}
+            onViewMode={setViewMode}
+            filters={filters}
+            setFilters={setFilters}
+            onClear={() => setFilters((f) => ({ ...DEFAULT_TICKET_FILTERS, groupBy: f.groupBy }))}
+            filterFields={<TicketFilterFields {...filterFieldProps} />}
+            savedViews={savedViews}
+            metrics={metricsPanel}
+            planning={planningViews}
+            grouping={grouping}
+            groupLabel={groupHeading(grouping?.id, projects.data ?? [])}
+            emptyCopy={emptyCopy}
+            onOpen={openTicket}
+            onNew={() => {
+              setCreateInitial(draftFromFilters(filters));
+              setCreateOpen(true);
+            }}
+            onAddToGroup={(value) => {
+              setCreateInitial(draftFor(grouping?.id, value, filters, projects.data ?? [], projectSprints.data ?? []));
+              setCreateOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+      {!phone && (
+      <>
+      {/* The switcher's `min-w-0` + `flex-wrap` containment is load-bearing at 390px (see the
+          history in git for the header this replaced): four view buttons once dragged the header
+          off-screen while `overflow-x: clip` hid it. PageHeader's `actions` slot carries the same
+          classes, so the guarantee moved with the markup rather than being re-derived. */}
+      <PageHeader
+        title="Tickets"
+        icon={TicketIcon}
+        description="Bugs, tasks, and improvements — assign, track, and resolve."
+        actions={
+          <>
+          {/* Seeded from the active filters (V12 3.17): a ticket created from a filtered list
+              lands inside the filter — the same rule the "Add ticket" row under a group follows. */}
+          <Button
+            className="shrink-0"
+            onClick={() => {
+              setCreateInitial(draftFromFilters(filters));
+              setCreateOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" />New ticket
+          </Button>
+          </>
+        }
+      />
+
+      {/* The Views Bar: same tickets, different lens — List, Board, Timeline, Calendar — as tabs
+          directly under the header, with this page's saved views after them. Planning-gated views
+          appear only once the workspace has the capability, exactly as the old button group did. */}
+      <ViewsBar views={views} active={viewMode} onChange={setViewMode} trailing={savedViews} />
+
+      {/* Above the filter row rather than below it: the tiles ARE filters, and a summary that sits
+          under the controls it drives reads as a result rather than a starting point. Hidden on the
+          two planning views, which answer a scheduling question that a status tally does not. */}
+      {metricsPanel}
+
+      <Card data-tour="tickets-workspace">
+        {/* `items-end` rather than `items-center`: the selects now carry a label above them, so
+            centring would float the "Assigned to me" button halfway up the row instead of sitting
+            it on the same baseline as the controls it belongs with. */}
+        <CardContent className="flex flex-wrap items-end gap-3 pt-6">
+          <TicketFilterFields {...filterFieldProps} />
+        </CardContent>
+      </Card>
+
+      {viewMode === "board" && (
+        <Card key="board" className="motion-safe:animate-fade-in">
+          <CardContent className="p-3">
+            {tickets.isLoading ? (
+              <Skeleton className="h-64 w-full" />
+            ) : (
+              <TicketKanban tickets={tickets.data ?? []} onOpenTicket={openTicket} />
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {planningViews}
 
       {viewMode === "list" && (
       <Card key="list" className="motion-safe:animate-fade-in">
@@ -1174,6 +1268,9 @@ export function Tickets() {
           )}
         </CardContent>
       </Card>
+      )}
+
+      </>
       )}
 
       <CreateTicketDialog
@@ -1388,6 +1485,58 @@ function CreateTicketDialog({
     setDraft((d) => ({ ...d, type: suggestion.type, priority: suggestion.priority, moduleId: suggestion.moduleId ?? d.moduleId }));
     setAiConfidence(suggestion.confidence);
     setSuggestion(null);
+  }
+
+  const phone = usePhoneFrame();
+  const canCreate = Boolean(draft.projectId) && draft.title.trim().length >= 3 && !create.isPending;
+  const faceDialog = (
+    <FaceVerificationDialog
+      open={faceDialogOpen}
+      onOpenChange={setFaceDialogOpen}
+      context="TICKET"
+      actionLabel="create this ticket"
+      onVerified={(verificationId) => create.mutate(verificationId)}
+    />
+  );
+  const discard = () => {
+    resetDraft();
+    onOpenChange(false);
+  };
+
+  if (phone) {
+    return (
+      <Suspense fallback={null}>
+        {open && (
+          <PhoneNewTicket
+            open={open}
+            draft={draft}
+            set={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+            projects={projects}
+            members={members.data ?? []}
+            sprints={planFeatures.sprints && draft.projectId ? (draftSprints.data ?? []) : []}
+            types={pickableTicketTypes(ticketTypesQuery.data ?? [])}
+            files={pendingFiles}
+            setFiles={setPendingFiles}
+            suggestedPeople={assigneeSuggestions.data?.suggestions ?? []}
+            narrative={assigneeSuggestions.data?.narrative}
+            refineTitle={refineTitle}
+            refineDescription={refineDescription}
+            assist={{ run: () => aiAssist.mutate(), pending: aiAssist.isPending }}
+            suggestion={suggestion}
+            accept={acceptSuggestion}
+            dismiss={() => setSuggestion(null)}
+            autoApplied={autoApplied ? aiConfidence : null}
+            duplicates={duplicates}
+            canCreate={canCreate}
+            creating={create.isPending}
+            create={requestCreate}
+            discard={discard}
+            close={() => onOpenChange(false)}
+          />
+        )}
+        {faceDialog}
+      </Suspense>
+    );
   }
 
   return (
@@ -1615,13 +1764,7 @@ function CreateTicketDialog({
           )}
         </div>
         <DialogFooter className="shrink-0 border-t border-border pt-3">
-          <Button
-            variant="ghost"
-            onClick={() => {
-              resetDraft();
-              onOpenChange(false);
-            }}
-          >
+          <Button variant="ghost" onClick={discard}>
             Cancel
           </Button>
           <Button onClick={requestCreate} disabled={!draft.projectId || draft.title.trim().length < 3 || create.isPending}>
@@ -1631,13 +1774,7 @@ function CreateTicketDialog({
         </DialogFooter>
       </DialogContent>
 
-      <FaceVerificationDialog
-        open={faceDialogOpen}
-        onOpenChange={setFaceDialogOpen}
-        context="TICKET"
-        actionLabel="create this ticket"
-        onVerified={(verificationId) => create.mutate(verificationId)}
-      />
+      {faceDialog}
     </Dialog>
   );
 }
@@ -1652,14 +1789,14 @@ function ticketStatusOf(error: unknown): number | undefined {
   return (error as { response?: { status?: number } } | null)?.response?.status;
 }
 
-function ticketErrorTitle(error: unknown): string {
+export function ticketErrorTitle(error: unknown): string {
   const status = ticketStatusOf(error);
   if (status === 404) return "There is no ticket here";
   if (status === 403) return "You don't have access to this ticket";
   return "This ticket couldn't be loaded";
 }
 
-function ticketErrorHint(error: unknown): string {
+export function ticketErrorHint(error: unknown): string {
   const status = ticketStatusOf(error);
   if (status === 404) {
     return "The link points at something that isn't a ticket, or at one that has since been deleted. If you followed it from somewhere else in the app, that link is wrong — worth reporting.";
@@ -1717,10 +1854,7 @@ function TicketDetailSheet({
   // about which tabs the workspace actually has.
   const { features: planFeatures } = usePlanningFeatures();
   // Reopening is still a permission question, not a relationship one — unchanged from before.
-  const canReopen =
-    Boolean(user?.permissions.includes(permissions.TICKETS_ASSIGN) || user?.permissions.includes(permissions.TICKETS_MANAGE)) ||
-    user?.role === "SUPER_ADMIN" ||
-    user?.role === "ADMIN";
+  const canReopen = mayReopen(user);
 
   const detail = useQuery({
     queryKey: ["ticket", ticketId],
@@ -1754,6 +1888,7 @@ function TicketDetailSheet({
   }
 
   const phone = usePhoneFrame();
+  const drafts = useTicketDrafts(ticketId);
   const statusMutation = useMutation({
     mutationFn: ({ id = ticketId as string, status, faceVerificationId }: { id?: string; status: TicketStatus; faceVerificationId?: string; was?: TicketStatus; back?: boolean }) =>
       ticketApi.updateStatus(id, status, faceVerificationId),
@@ -1778,9 +1913,7 @@ function TicketDetailSheet({
       setPendingStatus(status);
       return;
     }
-    // "Undo" only where the workflow leads straight back.
-    const was = detail.data?.status;
-    statusMutation.mutate({ id: phone ? (ticketId as string) : undefined, status, was: phone && was && status !== "CLOSED" && ticketStatusTransitions[status].includes(was) ? was : undefined });
+    statusMutation.mutate(phone ? { id: ticketId as string, status, was: undoTarget(detail.data?.status, status) } : { status });
   };
 
   const assignMutation = useMutation({
@@ -1897,10 +2030,53 @@ function TicketDetailSheet({
   if (!ticketId) return null;
   const ticket = detail.data;
   const TypeIcon = ticket ? iconForType(ticket.type) : TicketIcon;
-  const isWatching = Boolean(ticket && user && ticket.watchers.some((w) => w.userId === user.id));
-  const allowedNext = ticket
-    ? ticketStatusTransitions[ticket.status].filter((s) => !(ticket.status === "CLOSED" && s === "REOPENED" && !canReopen))
-    : [];
+  const isWatching = watches(ticket, user?.id);
+  const allowedNext = ticket ? nextStatuses(ticket.status, canReopen) : [];
+
+  const faceDialog = (
+    <FaceVerificationDialog
+      open={pendingStatus !== null}
+      onOpenChange={(open) => !open && setPendingStatus(null)}
+      context="TICKET"
+      actionLabel="change this ticket's status"
+      onVerified={(verificationId) => {
+        const status = pendingStatus;
+        setPendingStatus(null);
+        if (status) statusMutation.mutate({ status, faceVerificationId: verificationId });
+      }}
+    />
+  );
+
+  if (phone) {
+    return (
+      <Suspense fallback={null}>
+        <PhoneTicket
+          ticketId={ticketId}
+          detail={detail}
+          members={members.data ?? []}
+          allLabels={allLabels.data ?? []}
+          features={planFeatures}
+          canWork={canWork}
+          canAssign={canAssign}
+          allowedNext={allowedNext}
+          isWatching={isWatching}
+          busy={{ status: statusMutation.isPending, assign: assignMutation.isPending, watch: watchMutation.isPending, collaborator: removeCollaboratorMutation.isPending }}
+          drafts={drafts}
+          onStatus={requestStatusChange}
+          onAssign={(id) => assignMutation.mutate(id)}
+          onWatch={() => watchMutation.mutate(isWatching)}
+          onAddCollaborator={(id) => addCollaboratorMutation.mutate(id)}
+          onRemoveCollaborator={(id) => removeCollaboratorMutation.mutate(id)}
+          onAddLabel={(id) => addLabelMutation.mutate(id)}
+          onRemoveLabel={(id) => removeLabelMutation.mutate(id)}
+          onChanged={invalidate}
+          onOpenTicket={onOpenTicket}
+          onClose={onClose}
+        />
+        {faceDialog}
+      </Suspense>
+    );
+  }
 
   return (
     <Sheet open={Boolean(ticketId)} onOpenChange={(open) => !open && onClose()}>
@@ -2188,7 +2364,7 @@ function TicketDetailSheet({
               <IfModule module="planning.sprints"><TicketSprintFields ticketId={ticket.id} projectId={ticket.project.id} sprintId={ticket.sprintId} storyPoints={ticket.storyPoints} canEdit={canWork} /></IfModule>
 
               {/* Admin-defined fields for this ticket type. Renders nothing when none apply. */}
-              <TicketCustomFields ticketId={ticket.id} ticketType={ticket.type} canEdit={canWork} />
+              <TicketCustomFields ticketId={ticket.id} ticketType={ticket.type} canEdit={canWork} drafts={drafts} />
             </div>
 
             {/* The activity column. In the split layout it keeps its own scroll so a long thread
@@ -2229,7 +2405,7 @@ function TicketDetailSheet({
                   <TabsTrigger value="activity"><ScrollText className="h-3.5 w-3.5" />Activity</TabsTrigger>
                 </TabsList>
                 <TabsContent value="comments">
-                  <CommentsPanel ticketId={ticket.id} projectId={ticket.project.id} comments={ticket.comments} onPosted={invalidate} />
+                  <CommentsPanel ticketId={ticket.id} projectId={ticket.project.id} comments={ticket.comments} onPosted={invalidate} drafts={drafts} />
                 </TabsContent>
                 <TabsContent value="attachments">
                   <AttachmentsPanel
@@ -2238,10 +2414,11 @@ function TicketDetailSheet({
                     currentUserId={user?.id}
                     canManage={Boolean(user?.permissions.includes(permissions.TICKETS_MANAGE))}
                     onChanged={invalidate}
+                    drafts={drafts}
                   />
                 </TabsContent>
                 <TabsContent value="checklist">
-                  <ChecklistPanel ticketId={ticket.id} items={ticket.checklistItems} onChanged={invalidate} />
+                  <ChecklistPanel ticketId={ticket.id} items={ticket.checklistItems} onChanged={invalidate} drafts={drafts} />
                 </TabsContent>
                 <TabsContent value="plan">
                   <TicketPlanningPanel ticket={ticket} />
@@ -2256,15 +2433,15 @@ function TicketDetailSheet({
                 </TabsContent>
 
                 <TabsContent value="links">
-                  <LinksPanel ticketId={ticket.id} links={ticket.links} onChanged={invalidate} onOpenTicket={onOpenTicket} />
+                  <LinksPanel ticketId={ticket.id} links={ticket.links} onChanged={invalidate} onOpenTicket={onOpenTicket} drafts={drafts} />
                   {/* V12 8.4: related documents live on the same tab — "Relate a doc with a task, right from the task". */}
-                  <RelatedDocumentsPanel ticketId={ticket.id} documents={ticket.documents} onChanged={invalidate} />
+                  <RelatedDocumentsPanel ticketId={ticket.id} documents={ticket.documents} onChanged={invalidate} drafts={drafts} />
                 </TabsContent>
                 <TabsContent value="time">
                   <TimeLoggedPanel timesheets={ticket.timesheets} />
                 </TabsContent>
                 <TabsContent value="dev">
-                  <BranchesPanel ticketId={ticket.id} branches={ticket.branches} onChanged={invalidate} />
+                  <BranchesPanel ticketId={ticket.id} branches={ticket.branches} onChanged={invalidate} drafts={drafts} />
                 </TabsContent>
                 <TabsContent value="security">
                   <SecurityPanel ticketId={ticket.id} />
@@ -2283,34 +2460,26 @@ function TicketDetailSheet({
         )}
       </SheetContent>
 
-      <FaceVerificationDialog
-        open={pendingStatus !== null}
-        onOpenChange={(open) => !open && setPendingStatus(null)}
-        context="TICKET"
-        actionLabel="change this ticket's status"
-        onVerified={(verificationId) => {
-          const status = pendingStatus;
-          setPendingStatus(null);
-          if (status) statusMutation.mutate({ status, faceVerificationId: verificationId });
-        }}
-      />
+      {faceDialog}
     </Sheet>
   );
 }
 
-function CommentsPanel({
+export function CommentsPanel({
   ticketId,
   projectId,
   comments,
-  onPosted
+  onPosted,
+  drafts
 }: {
   ticketId: string;
   projectId: string;
   comments: TicketComment[];
   onPosted: () => void;
+  drafts: TicketDrafts;
 }) {
-  const [body, setBody] = useState("");
-  const [assignTo, setAssignTo] = useState<string>("");
+  const [body, setBody] = drafts.field("body");
+  const [assignTo, setAssignTo] = drafts.field("assignTo");
   const queryClientForComments = useQueryClient();
   const patchComment = useMutation({
     mutationFn: (args: { commentId: string; payload: { assigneeId?: string | null; resolved?: boolean } }) => ticketApi.comments.patch(ticketId, args.commentId, args.payload),
@@ -2468,16 +2637,18 @@ function CommentsPanel({
   );
 }
 
-function ChecklistPanel({
+export function ChecklistPanel({
   ticketId,
   items,
-  onChanged
+  onChanged,
+  drafts
 }: {
   ticketId: string;
   items: TicketChecklistItemRow[];
   onChanged: () => void;
+  drafts: TicketDrafts;
 }) {
-  const [newLabel, setNewLabel] = useState("");
+  const [newLabel, setNewLabel] = drafts.field("newStep");
   const doneCount = items.filter((i) => i.done).length;
 
   const add = useMutation({
@@ -2538,17 +2709,17 @@ function ChecklistPanel({
       )}
       <div className="grid gap-1.5">
         {items.map((item, index) => (
-          <div key={item.id} className="flex items-center gap-2 rounded-md border border-border px-2 py-1.5">
-            <Checkbox checked={item.done} onCheckedChange={(v) => toggle.mutate({ itemId: item.id, done: Boolean(v) })} />
+          <div key={item.id} data-step className="flex items-center gap-2 rounded-md border border-border px-2 py-1.5">
+            <Checkbox aria-label={item.label} checked={item.done} onCheckedChange={(v) => toggle.mutate({ itemId: item.id, done: Boolean(v) })} />
             <span className={`flex-1 text-sm ${item.done ? "text-muted-foreground line-through" : ""}`}>{item.label}</span>
-            <div className="flex items-center">
-              <Button variant="ghost" size="icon" className="h-9 w-9" disabled={index === 0} onClick={() => move(index, -1)}>
+            <div data-step-acts className="flex items-center">
+              <Button variant="ghost" size="icon" className="h-9 w-9" aria-label={`Move ${item.label} up`} disabled={index === 0} onClick={() => move(index, -1)}>
                 <ChevronUp className="h-3.5 w-3.5" />
               </Button>
-              <Button variant="ghost" size="icon" className="h-9 w-9" disabled={index === items.length - 1} onClick={() => move(index, 1)}>
+              <Button variant="ghost" size="icon" className="h-9 w-9" aria-label={`Move ${item.label} down`} disabled={index === items.length - 1} onClick={() => move(index, 1)}>
                 <ChevronDown className="h-3.5 w-3.5" />
               </Button>
-              <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" onClick={() => remove.mutate(item.id)}>
+              <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" aria-label={`Remove ${item.label}`} onClick={() => remove.mutate(item.id)}>
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
             </div>
@@ -2575,18 +2746,20 @@ function ChecklistPanel({
 
 const LINK_TYPE_LABEL: Record<TicketLinkType, string> = { BLOCKS: "Blocks", DUPLICATE: "Duplicate of", RELATES: "Relates to" };
 
-function LinksPanel({
+export function LinksPanel({
   ticketId,
   links,
   onChanged,
-  onOpenTicket
+  onOpenTicket,
+  drafts
 }: {
   ticketId: string;
   links: TicketLinkRow[];
   onChanged: () => void;
   onOpenTicket: (id: string) => void;
+  drafts: TicketDrafts;
 }) {
-  const [draft, setDraft] = useState<{ targetKey: string; type: TicketLinkType }>({ targetKey: "", type: "RELATES" });
+  const [draft, setDraft] = drafts.field("link");
 
   const add = useMutation({
     mutationFn: () => ticketApi.links.add(ticketId, draft.targetKey.trim(), draft.type),
@@ -2651,9 +2824,9 @@ function LinksPanel({
 }
 
 /** V12 8.4: the ticket's related requirements documents, with a picker over the Studio's list. */
-function RelatedDocumentsPanel({ ticketId, documents, onChanged }: { ticketId: string; documents: TicketDocumentLinkRow[]; onChanged: () => void }) {
+export function RelatedDocumentsPanel({ ticketId, documents, onChanged, drafts }: { ticketId: string; documents: TicketDocumentLinkRow[]; onChanged: () => void; drafts: TicketDrafts }) {
   const navigate = useNavigate();
-  const [pick, setPick] = useState("");
+  const [pick, setPick] = drafts.field("document");
   const all = useQuery({ queryKey: ["requirements-docs"], queryFn: () => requirementsDocApi.list() });
   const linked = new Set(documents.map((d) => d.document.id));
   const candidates = (all.data ?? []).filter((d) => d.status !== "ARCHIVED" && !linked.has(d.id));
@@ -2721,18 +2894,20 @@ const BRANCH_PR_STATUS_VARIANT: Record<TicketBranchPrStatus, BadgeProps["variant
  *  GitHub (Workspace Settings -> Security & DevOps -> Git provider), a "Pick from GitHub"
  *  section fetches live repos/branches/PRs instead, still writing into the same TicketBranch
  *  row — see docs/ROADMAP.md's "Live git-provider App integration" item. */
-function BranchesPanel({
+export function BranchesPanel({
   ticketId,
   branches,
-  onChanged
+  onChanged,
+  drafts
 }: {
   ticketId: string;
   branches: TicketBranchRow[];
   onChanged: () => void;
+  drafts: TicketDrafts;
 }) {
-  const [draft, setDraft] = useState({ repository: "", branch: "", prUrl: "" });
+  const [draft, setDraft] = drafts.field("branch");
   const gitStatus = useQuery({ queryKey: ["settings", "git"], queryFn: settingsApi.getGitConnection });
-  const [pickerRepo, setPickerRepo] = useState<string>("");
+  const [pickerRepo, setPickerRepo] = drafts.field("pickerRepo");
   const repos = useQuery({
     queryKey: ["git", "repos"],
     queryFn: settingsApi.listGitRepos,
@@ -2902,20 +3077,22 @@ function BranchesPanel({
   );
 }
 
-function AttachmentsPanel({
+export function AttachmentsPanel({
   ticketId,
   attachments,
   currentUserId,
   canManage,
-  onChanged
+  onChanged,
+  drafts
 }: {
   ticketId: string;
   attachments: TicketAttachmentRow[];
   currentUserId?: string;
   canManage: boolean;
   onChanged: () => void;
+  drafts: TicketDrafts;
 }) {
-  const [pending, setPending] = useState<File[]>([]);
+  const [pending, setPending] = drafts.field("files");
   const [removing, setRemoving] = useState<TicketAttachmentRow | null>(null);
   const [viewing, setViewing] = useState<ViewableDocument | null>(null);
   const upload = useMutation({
@@ -2991,7 +3168,7 @@ function AttachmentsPanel({
   );
 }
 
-function TimeLoggedPanel({ timesheets }: { timesheets: TicketTimesheetRow[] }) {
+export function TimeLoggedPanel({ timesheets }: { timesheets: TicketTimesheetRow[] }) {
   const total = timesheets.reduce((sum, t) => sum + Number(t.totalHours ?? 0), 0);
   return (
     <div className="grid gap-2">
@@ -3118,7 +3295,7 @@ function VerificationEvidence({ finding }: { finding: SecurityFindingRow }) {
 /** Ingest-only — see docs/ROADMAP.md's "Security assessment suite". Every finding/test-run row
  *  here was POSTed by an external CI/security tool via /api/devops/:orgSlug/*, never generated
  *  by TimeSphere itself; this panel just renders services/security-report.service.ts's output. */
-function SecurityPanel({ ticketId }: { ticketId: string }) {
+export function SecurityPanel({ ticketId }: { ticketId: string }) {
   const report = useQuery({ queryKey: ["ticket", ticketId, "security-report"], queryFn: () => ticketApi.securityReport.get(ticketId) });
   const [downloading, setDownloading] = useState(false);
 
@@ -3262,7 +3439,7 @@ const LINEAGE_TONE_CLASS: Record<TicketLineageEvent["tone"], string> = {
 /** One merged timeline across branches/PRs, CI runs, and security findings — the same data the
  *  Dev and Security tabs already show, cross-referenced by hand today. Read-only aggregation;
  *  see ticket-lineage.service.ts for why nothing here is a new data source. */
-function LineagePanel({ ticketId }: { ticketId: string }) {
+export function LineagePanel({ ticketId }: { ticketId: string }) {
   const lineage = useQuery({ queryKey: ["ticket", ticketId, "lineage"], queryFn: () => ticketApi.lineage(ticketId) });
 
   if (lineage.isLoading) return <Skeleton className="h-32 w-full" />;
@@ -3296,7 +3473,7 @@ function LineagePanel({ ticketId }: { ticketId: string }) {
   );
 }
 
-function ActivityPanel({ ticketId }: { ticketId: string }) {
+export function ActivityPanel({ ticketId }: { ticketId: string }) {
   const activity = useQuery({ queryKey: ["ticket", ticketId, "activity"], queryFn: () => ticketApi.activity(ticketId) });
   return (
     <div className="grid gap-2">

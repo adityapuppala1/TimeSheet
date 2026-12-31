@@ -10,6 +10,8 @@ import { Load } from "../components/joining/joining-ui";
 import { useHrWrite } from "../components/joining/use-hr-write";
 import { download, lessonMeta, ShareBar, StateIcon } from "../components/learning/LearnParts";
 import { Lesson } from "../components/learning/LessonView";
+import { CourseFoot } from "../components/phone/self/CourseFoot";
+import { usePhoneFrame } from "../lib/phone-look";
 import { HR_CARD_CLASS } from "../components/people/hr-org-ui";
 import { HrEmptyState, HrPageHeader } from "../components/people/ui";
 import { TrainingStateBadge } from "../components/training/TrainingParts";
@@ -34,10 +36,13 @@ export function LearningCoursePage() {
   );
 }
 
+const goOnWords = (course: HrLearningCoursePage, next: { state: string } | undefined) => (course.share.done > 0 || next?.state === "STARTED" ? "Continue" : "Begin");
+
 function Course({ course }: Readonly<{ course: HrLearningCoursePage }>) {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const write = useHrWrite<HrLearningCoursePage>();
+  const phone = usePhoneFrame();
   const reader = useRef<HTMLDivElement>(null);
   const lessons = course.sections.flatMap((s) => s.lessons);
   const open = lessons.find((l) => l.id === params.get("lesson") && l.state !== "LOCKED");
@@ -68,6 +73,10 @@ function Course({ course }: Readonly<{ course: HrLearningCoursePage }>) {
     reader.current?.scrollIntoView?.({ block: "nearest" });
   }, [open?.id]);
   const nextAfter = open ? lessons.slice(lessons.indexOf(open) + 1).find((l) => l.state !== "LOCKED") : undefined;
+  const start = () => write.run(() => hrLearningApi.start(course.id), keep("The course is yours."));
+  const startWords = finished ? "Take it again" : "Start the course";
+  const nextWords = goOnWords(course, next);
+  const offered = next && open?.id !== next.id ? next : undefined;
   return (
     <>
       <HrPageHeader
@@ -77,8 +86,8 @@ function Course({ course }: Readonly<{ course: HrLearningCoursePage }>) {
         actions={
           <>
             {record && <TrainingStateBadge state={record.state} />}
-            {course.can.start && <Button className="min-h-[44px]" disabled={write.pending} onClick={() => write.run(() => hrLearningApi.start(course.id), keep("The course is yours."))}>{finished ? "Take it again" : "Start the course"}</Button>}
-            {next && open?.id !== next.id && <Button className="min-h-[44px]" onClick={() => go(next.id)}>{course.share.done > 0 || next.state === "STARTED" ? "Continue" : "Begin"}</Button>}
+            {!phone && course.can.start && <Button className="min-h-[44px]" disabled={write.pending} onClick={start}>{startWords}</Button>}
+            {!phone && offered && <Button className="min-h-[44px]" onClick={() => go(offered.id)}>{nextWords}</Button>}
             {course.certificateId && <Button variant="outline" className="min-h-[44px]" onClick={() => download(() => hrLearningApi.myCertificate(course.certificateId!, course.title))}><Download className="mr-1.5 h-4 w-4" aria-hidden="true" />Certificate</Button>}
           </>
         }
@@ -124,7 +133,7 @@ function Course({ course }: Readonly<{ course: HrLearningCoursePage }>) {
           {open ? (
             <>
               <Lesson key={open.id} id={open.id} course={course} />
-              {nextAfter && <Button variant="outline" className="min-h-[44px] justify-self-end" onClick={() => go(nextAfter.id)}>Next lesson</Button>}
+              {!phone && nextAfter && <Button variant="outline" className="min-h-[44px] justify-self-end" onClick={() => go(nextAfter.id)}>Next lesson</Button>}
             </>
           ) : (
             <div className={`${HR_CARD_CLASS} content-start`}>
@@ -135,6 +144,13 @@ function Course({ course }: Readonly<{ course: HrLearningCoursePage }>) {
           )}
         </div>
       </div>
+      {phone && (
+        <CourseFoot
+          start={course.can.start ? { words: startWords, run: start, busy: write.pending } : undefined}
+          after={nextAfter ? () => go(nextAfter.id) : undefined}
+          offered={offered ? { words: nextWords, run: () => go(offered.id) } : undefined}
+        />
+      )}
     </>
   );
 }

@@ -1,0 +1,40 @@
+/* My work, the list of tickets and the board. Only drawn inside the frame of the phone design. */
+@media screen and (max-width: 1023.98px) {
+  .pw-tickets, .pw-work { min-width: 0; }
+  .pw-tickets > * { min-width: 0; }
+  .pw-tickets input[type="search"] { min-height: 44px; }
+  .pw-row { position: relative; display: grid; gap: 6px; padding: 12px 14px; min-width: 0; }
+  .pw-row-link:active { background: hsl(var(--muted)); }
+  .pw-key { min-width: 0; font-size: 13px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+  .pw-meta { min-width: 0; font-size: 13.5px; line-height: 1.35; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+  .pw-meta.text-warning { color: hsl(var(--warning-ink)); }
+  .pw-labels { display: flex; flex-wrap: wrap; column-gap: 12px; }
+  .pw-labels > span { display: inline-flex; min-width: 0; align-items: center; gap: 5px; }
+  .pw-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+  .pw-open { display: block; width: 100%; min-height: 44px; margin-block: -4px; padding-block: 4px; border-radius: 8px; text-align: left; font-size: 15.5px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  /* The whole row opens the ticket; the status pill stays above it. */
+  .pw-row-link .pw-open::after { content: ""; position: absolute; inset: 0; }
+  .pw-row-link [data-status-pill] { position: relative; z-index: 1; }
+  .pw-move { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding-inline: 16px; border: 1px solid hsl(var(--border)); border-radius: 12px; font-size: 14.5px; font-weight: 700; }
+  .pw-move svg, .pw-toggle svg, .pw-add svg { width: 16px; height: 16px; }
+  .pw-toggle { display: inline-flex; align-items: center; gap: 8px; justify-self: end; min-height: 44px; padding-inline: 10px; border-radius: 10px; font-size: 14px; font-weight: 600; color: hsl(var(--muted-foreground)); }
+  .pw-toggle[aria-pressed="true"] { background: hsl(var(--primary) / 0.12); color: hsl(var(--primary)); }
+  .pw-group { padding: 10px 14px; font-size: 14px; font-weight: 700; background: hsl(var(--muted) / 0.6); }
+  .phone-list > .pw-group span { margin-left: 6px; color: hsl(var(--muted-foreground)); }
+  h2.pw-group { background: none; padding: 8px 2px 4px; }
+  .pw-add { display: flex; width: 100%; min-height: 48px; align-items: center; gap: 8px; padding-inline: 14px; font-weight: 600; color: hsl(var(--primary)); }
+  .pw-count { display: grid; min-width: 20px; height: 20px; place-items: center; border-radius: 10px; background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); font-size: 12.5px; font-weight: 700; }
+
+  html[data-look] .pw-filters { overflow-x: hidden; }
+  .pw-fields { display: grid; gap: 12px; margin-top: 8px; }
+  .pw-fields > * { width: 100%; min-width: 0; }
+  .pw-fields [role="combobox"] { width: 100%; min-height: 44px; }
+  .pw-fields > button { min-height: 44px; }
+  .pw-saved { margin-top: 8px; }
+  .pw-saved button { min-height: 44px; min-width: 44px; }
+  .pw-filters > .grid, .pw-filters [data-ticket-metrics] { margin-top: 12px; }
+  .pw-filter-foot { position: sticky; bottom: -24px; display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 16px; padding-block: 10px; background: hsl(var(--popover)); }
+  .pw-planning { display: grid; gap: 12px; min-width: 0; }
+  .pw-planning > * { min-width: 0; overflow-x: auto; }
+  .pw-planning button { min-height: 44px; min-width: 44px; }
+}

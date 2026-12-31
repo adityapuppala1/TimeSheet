@@ -24,6 +24,7 @@
  * the Workspace Settings About card, and the `release.published` bell notification raised after an
  * upgrade (api/src/services/release-announce.service.ts), which arrives with `?release=X.Y.Z`.
  */
+import "../components/phone/self/tap.css";
 import { useQuery } from "@tanstack/react-query";
 import { marked } from "marked";
 import {
@@ -574,7 +575,7 @@ function ReleaseCard({
             href={release.url}
             target="_blank"
             rel="noreferrer noopener"
-            className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+            className="phone-tap mt-3 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
           >
             View on GitHub <ExternalLink className="h-3 w-3" />
           </a>

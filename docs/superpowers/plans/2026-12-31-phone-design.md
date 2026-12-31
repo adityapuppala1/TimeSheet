@@ -2,7 +2,7 @@
 
 > **Audience:** the owner, who approves it, and whoever builds it · **Type:** plan
 
-**State.** Approved on 2026-12-31. Steps 1 (foundation), 2 (frame) and 3 (every day) are built and are off in every workspace. The owner tries step 3 on a real phone; step 4 is next. It follows the approved choice of 2026-12-31: the design of mock-up version 3, and a
+**State.** Approved on 2026-12-31. Steps 1 to 6 are built, and so is step 7 except the try on a real phone. The design is off in every workspace. Next: the owner tries it on a real phone and decides about turning it on. It follows the approved choice of 2026-12-31: the design of mock-up version 3, and a
 switch that gives it the look of version 1. The mock-ups are kept outside git, in `.superpowers/tracker/mobile-app-v3-kept/` and `mobile-app-v1-kept/`.
 
 ## Goal
@@ -86,6 +86,24 @@ Left by step 3, because the app has no such feature or no such data today. Each 
 - Inbox: the chips "Mentions" and "Approvals", and its own settings.
 - Before sign-in: welcome, permission and language screens, an invitation by scan, and signing in with a face. The app has no passkeys.
 - In the old dashboard, which Home opens as "figures", the squares of the heat map are 32 px wide and 44 px high.
+
+Left by steps 4 to 6, for the same reason (no such feature or no such data today; each would need its own yes):
+
+- My work, board, ticket: the chips "Assigned", "Watching" and "Done", the sprint block, faces and step counts on cards, a timer in the
+  ticket's head, a voice note.
+- Sprint, change request, Ask AI: "ahead of plan", "Remind", and the microphone.
+- Chat: calls, video, local time, and how many of the team are at work.
+- Team and approvals: country, place and local time of a person, the current task, moving a booking to somebody by a finger. The foot of an
+  approval says "Reject", as everywhere in the app: a rejected timesheet can't be sent in again. Approvals have no Undo and no swipe.
+- Pay and expenses: "Last pay" on Me and the breakdown in the salary list are left out on purpose, because every look at a salary is recorded.
+  There is no six-month chart, no money total on Expenses, no scan, and no fields for merchant or guests.
+- Goals, learning, HR help: course pictures, "For your role", "In short" on a policy, likes and thanks.
+- People: counts on the chips, who is online, the history of a record, a page for a department by city, "Remind" and "Send welcome message",
+  the average answer time of requests.
+- Payroll and reports: a money total and a trend for the payroll month (the month holds only days).
+- Hiring: a count for each stage on the job cards; ratings, résumé and messages as rows on the candidate page.
+- Users, roles, projects: devices, two-step state, several invitations at once, access requests, time used and "at risk" on a project.
+- Security, AI use, audit log: a security score, a spend limit, category chips, and an export of the audit log.
 
 ## What the mock-ups show and this plan does not build
 

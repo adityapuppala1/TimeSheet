@@ -1,0 +1,47 @@
+/*
+ * The phone design's screens for "nothing here", "no connection", "something failed" and "loading". The parts are the app's own (EmptyState,
+ * BackendHealthGate, RouteError, ErrorBoundary, AppLoader); only their look changes here. Imported by main.tsx after phone-pages.css.
+ */
+@media screen and (max-width: 1023.98px) {
+  html[data-look] .phone-empty { justify-items: center; gap: 8px; border: 0; padding: 40px 24px; background: none; }
+  html[data-look] .phone-empty[data-compact] { padding: 20px 16px; }
+  html[data-look] .phone-empty > span { width: 72px; height: 72px; background: hsl(var(--primary) / 0.12); color: hsl(var(--primary)); }
+  html[data-look] .phone-empty > span > svg { width: 30px; height: 30px; }
+  html[data-look] .phone-empty[data-compact] > span { width: 48px; height: 48px; }
+  html[data-look] .phone-empty[data-compact] > span > svg { width: 22px; height: 22px; }
+  html[data-look] .phone-empty > p:first-of-type { margin-top: 6px; font-family: var(--look-heading), sans-serif; font-size: 19px; line-height: 1.3; }
+  html[data-look] .phone-empty[data-compact] > p:first-of-type { margin-top: 0; font-size: 16px; }
+  html[data-look] .phone-empty > p + p { font-size: 15px; line-height: 1.45; }
+
+  /* A whole screen: the sign, what happened, and what to press. */
+  html[data-look] .phone-state { min-height: 100dvh; padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); overflow-y: auto; background: hsl(var(--background)); backdrop-filter: none; }
+  html[data-look] .phone-state > div { max-width: 26rem; padding: 0; border: 0; background: none; box-shadow: none; }
+  html[data-look] .phone-state > div > div { flex-direction: column; align-items: center; gap: 18px; text-align: center; }
+  html[data-look] .phone-state > div > div > div:first-child { width: 80px; height: 80px; border-radius: 999px; }
+  html[data-look] .phone-state > div > div > div:first-child > svg { width: 34px; height: 34px; }
+  html[data-look] .phone-state[data-tone="offline"] > div > div > div:first-child { background: hsl(var(--warning) / 0.16); color: hsl(var(--foreground)); }
+  html[data-look] .phone-state > div > div > div:last-child { width: 100%; }
+  html[data-look] .phone-state :is(h1, h2) { font-family: var(--look-heading), sans-serif; font-size: 23px; line-height: 1.25; }
+  html[data-look] .phone-state p { font-size: 15.5px; line-height: 1.5; }
+  html[data-look] .phone-state p.font-mono { font-size: 13.5px; text-align: left; }
+  html[data-look] .phone-state p:last-of-type + div { display: grid; justify-items: center; gap: 10px; margin-top: 24px; }
+  html[data-look] .phone-state button { width: 100%; min-height: 50px; font-size: 16px; }
+
+  /* "The app was updated" stands on the bottom menu, not over it. */
+  html[data-look] .phone-update { inset: auto 12px calc(var(--phone-nav, 0px) + 12px); translate: none; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--popover)); box-shadow: 0 8px 24px rgb(0 0 0 / 0.14); }
+  html[data-look] .phone-update button { min-width: 44px; min-height: 44px; }
+
+  div:has(> .phone-loading) { padding: 0; }
+  .phone-loading { display: grid; gap: 14px; padding: 8px 0; }
+  .phone-loading i { display: block; border-radius: 8px; background: hsl(var(--foreground) / 0.08); }
+  .phone-loading > i { width: 46%; height: 28px; }
+  .phone-loading > div { display: grid; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+  .phone-loading > div > div { display: grid; gap: 9px; padding: 16px; }
+  .phone-loading > div > div + div { border-top: 1px solid hsl(var(--border)); }
+  .phone-loading > div i { width: 42%; height: 13px; }
+  .phone-loading > div i + i { width: 78%; height: 10px; }
+}
+@media screen and (max-width: 1023.98px) and (prefers-reduced-motion: no-preference) {
+  .phone-loading { animation: phone-loading 1.4s ease-in-out infinite alternate; }
+  @keyframes phone-loading { to { opacity: 0.55; } }
+}

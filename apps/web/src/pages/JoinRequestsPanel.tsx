@@ -33,10 +33,10 @@ import { useHrmsStatus } from "../lib/use-hrms";
 
 export const PENDING_JOIN_REQUESTS_KEY = ["join-requests", "pending"] as const;
 
-const formatDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+export const formatDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const roleLabel = (role: string) => role.replace("_", " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
-const decidedByLabel = (row: JoinRequestRow) => (row.status === "EXPIRED" ? "Nobody in time" : (row.decidedBy?.name ?? "—"));
+export const decidedByLabel = (row: JoinRequestRow) => (row.status === "EXPIRED" ? "Nobody in time" : (row.decidedBy?.name ?? "—"));
 
 const STATUS_VARIANT: Record<JoinRequestRow["status"], "success" | "secondary" | "outline"> = {
   PENDING: "outline",
@@ -258,9 +258,20 @@ function DecidedTable({ rows }: { rows: JoinRequestRow[] }) {
   );
 }
 
-export function JoinRequestsPanel() {
+/** The two questions and their windows. The Users page holds them, so that turning a phone keeps what was typed. */
+export function useJoinDecisions() {
   const [approving, setApproving] = useState<JoinRequestRow | null>(null);
   const [declining, setDeclining] = useState<JoinRequestRow | null>(null);
+  const dialogs = (
+    <>
+      <ApproveDialog request={approving} onClose={() => setApproving(null)} />
+      <DeclineDialog request={declining} onClose={() => setDeclining(null)} />
+    </>
+  );
+  return { onApprove: setApproving, onDecline: setDeclining, dialogs };
+}
+
+export function JoinRequestsPanel({ onApprove, onDecline }: Readonly<{ onApprove: (row: JoinRequestRow) => void; onDecline: (row: JoinRequestRow) => void }>) {
   const pending = useQuery({ queryKey: PENDING_JOIN_REQUESTS_KEY, queryFn: () => joinRequestApi.list("pending"), refetchInterval: 60_000 });
   const decided = useQuery({ queryKey: ["join-requests", "decided"], queryFn: () => joinRequestApi.list("decided") });
 
@@ -276,7 +287,7 @@ export function JoinRequestsPanel() {
         </CardHeader>
         <CardContent>
           {pending.data && pending.data.length > 0 ? (
-            <PendingTable rows={pending.data} onApprove={setApproving} onDecline={setDeclining} />
+            <PendingTable rows={pending.data} onApprove={onApprove} onDecline={onDecline} />
           ) : (
             <EmptyState
               compact
@@ -299,9 +310,6 @@ export function JoinRequestsPanel() {
           </CardContent>
         </Card>
       )}
-
-      <ApproveDialog request={approving} onClose={() => setApproving(null)} />
-      <DeclineDialog request={declining} onClose={() => setDeclining(null)} />
     </div>
   );
 }

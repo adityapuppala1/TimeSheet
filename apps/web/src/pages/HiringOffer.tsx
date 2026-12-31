@@ -49,6 +49,8 @@ import { serverMessage } from "../lib/payroll";
 import { refreshRecruiting } from "../services/hr-hiring-api";
 import { HR_OFFERS_KEY, hrOffersApi } from "../services/hr-offers-api";
 import { useAuthStore } from "../store/auth";
+import { ActionBar, MoreActs } from "../components/phone/hire/HireActs";
+import { usePhoneFrame } from "../lib/phone-look";
 
 const braced = (name: string) => `{{${name}}}`;
 const emptyValuesText = (names: string[]) => `The letter uses values that are empty: ${names.map(braced).join(", ")}.`;
@@ -107,6 +109,7 @@ function Offer({ o, reload }: Readonly<{ o: HrOfferView; reload: () => Promise<u
   const [asking, setAsking] = useState<HrOfferAction | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
+  const phone = usePhoneFrame();
   const act = useMutation({
     mutationFn: (action: HrOfferAction) => hrOffersApi.offerAction(o.id, action, o.seen),
     onMutate: () => {
@@ -126,9 +129,13 @@ function Offer({ o, reload }: Readonly<{ o: HrOfferView; reload: () => Promise<u
   const busy = act.isPending;
   const version = o.version > 1 ? ` · Version ${o.version}` : "";
   const description = `${o.job.title} · ${o.code}${version}`;
-  const actions = (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <Badge variant={OFFER_STATUS_VARIANTS[o.status]}>{statusTag(o)}</Badge>
+  const status = <Badge variant={OFFER_STATUS_VARIANTS[o.status]}>{statusTag(o)}</Badge>;
+  const offered = BUTTONS.filter((b) => o.can[b.can]);
+  const button = (b: (typeof BUTTONS)[number]) => (
+    <Button key={b.action} variant={b.primary ? "default" : "outline"} className="min-h-[44px]" disabled={busy} onClick={() => setAsking(b.action)}>{b.label}</Button>
+  );
+  const rest = (
+    <>
       {o.can.extend && <Button variant="outline" className="min-h-[44px]" onClick={() => setSheet("extend")}>Extend expiry</Button>}
       {o.can.recordAnswer && <Button variant="outline" className="min-h-[44px]" onClick={() => setSheet("answer")}>Record the answer</Button>}
       {o.can.edit && (
@@ -137,15 +144,22 @@ function Offer({ o, reload }: Readonly<{ o: HrOfferView; reload: () => Promise<u
         </Button>
       )}
       {o.can.withdraw && <Button variant="outline" className="min-h-[44px] text-destructive" onClick={() => setSheet("withdraw")}>{o.status === "PENDING" ? "Withdraw offer" : "Withdraw"}</Button>}
-      {BUTTONS.filter((b) => o.can[b.can]).map((b) => (
-        <Button key={b.action} variant={b.primary ? "default" : "outline"} className="min-h-[44px]" disabled={busy} onClick={() => setAsking(b.action)}>{b.label}</Button>
-      ))}
+    </>
+  );
+  const actions = (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {status}
+      {rest}
+      {offered.map(button)}
     </div>
   );
+  const main = offered.filter((b) => b.primary);
+  const others = offered.filter((b) => !b.primary);
+  const hasRest = o.can.extend || o.can.recordAnswer || o.can.edit || o.can.withdraw || others.length > 0;
   return (
     <>
       <Enter>
-        <HrPageHeader title={`Offer for ${o.candidateName}`} icon={FileText} description={description} crumbLabel={o.code} actions={actions} />
+        <HrPageHeader title={`Offer for ${o.candidateName}`} icon={FileText} description={description} crumbLabel={o.code} actions={phone ? status : actions} />
       </Enter>
       <HrProblem text={problem} onReload={stale ? () => { setProblem(null); void reload(); } : undefined} />
       <Enter delay={0.05}>
@@ -171,6 +185,17 @@ function Offer({ o, reload }: Readonly<{ o: HrOfferView; reload: () => Promise<u
       {sheet === "extend" && <ExtendSheet o={o} onClose={() => setSheet(null)} reload={reload} />}
       {sheet === "withdraw" && <WithdrawSheet o={o} onClose={() => setSheet(null)} reload={reload} />}
       {sheet === "answer" && <AnswerSheet o={o} onClose={() => setSheet(null)} reload={reload} />}
+      {phone && (hasRest || main.length > 0) && (
+        <ActionBar className="">
+          {hasRest && (
+            <MoreActs title={o.code}>
+              {rest}
+              {others.map(button)}
+            </MoreActs>
+          )}
+          {main.map(button)}
+        </ActionBar>
+      )}
     </>
   );
 }

@@ -59,17 +59,17 @@ export function StatCard({
   const toneClass =
     tone === "success" ? "text-success" : tone === "warning" ? "text-warning" : tone === "destructive" ? "text-destructive" : "";
   return (
-    <div className="rounded-lg border border-border bg-card p-2.5 sm:p-3.5" title={hint}>
+    <div className="phone-stat rounded-lg border border-border bg-card p-2.5 sm:p-3.5" title={hint}>
       <div className="flex items-center justify-between gap-1.5 text-muted-foreground">
-        <p className="truncate text-[10px] font-semibold uppercase tracking-wide sm:text-xs">{label}</p>
+        <p className="phone-stat-label truncate text-[10px] font-semibold uppercase tracking-wide sm:text-xs">{label}</p>
         {icon && <span className={cn("shrink-0 opacity-80", toneClass)}>{icon}</span>}
       </div>
       <div className="mt-1 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 sm:mt-1.5">
-        <p className={cn("text-lg font-black tracking-tight sm:text-2xl", toneClass)}>{value}</p>
+        <p className={cn("phone-stat-value text-lg font-black tracking-tight sm:text-2xl", toneClass)}>{value}</p>
         {trend && <TrendBadge trend={trend} label={trendLabel} />}
-        {trend && trendLabel && <span className="text-[10px] text-muted-foreground sm:text-[11px]">{trendLabel}</span>}
+        {trend && trendLabel && <span className="phone-stat-note text-[10px] text-muted-foreground sm:text-[11px]">{trendLabel}</span>}
       </div>
-      {hint && <p className="mt-1 text-[10px] leading-snug text-muted-foreground sm:text-[11px]">{hint}</p>}
+      {hint && <p className="phone-stat-note mt-1 text-[10px] leading-snug text-muted-foreground sm:text-[11px]">{hint}</p>}
     </div>
   );
 }

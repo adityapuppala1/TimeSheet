@@ -28,6 +28,7 @@ import { refusalCode } from "../lib/hr-interviews";
 import { serverMessage } from "../lib/payroll";
 import { HR_REQUISITIONS_KEY, hrRequisitionsApi, refreshHiring } from "../services/hr-positions-api";
 import { useAuthStore } from "../store/auth";
+import { ActionBar } from "../components/phone/hire/HireActs";
 
 const LIST = "/app/hiring/requisitions";
 const search = async (q: string) => (await hrRequisitionsApi.people(q)).map((p) => ({ id: p.id, name: p.name }));
@@ -254,13 +255,13 @@ function RequisitionForm({ id, start, options, existingPosition, existingRecruit
         )}
         <HrJobDescription value={d.description} onChange={(description) => set({ description })} aiDraft={options.aiDraft} draftInput={jobDraftInput(d)} error={errors.description} />
         {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
-        <div className="flex min-w-0 flex-wrap justify-end gap-2 border-t border-border pt-3">
+        <ActionBar className="flex min-w-0 flex-wrap justify-end gap-2 border-t border-border pt-3">
           <Button asChild variant="ghost" className="min-h-[44px]">
             <Link to={LIST}>Cancel</Link>
           </Button>
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={send.isPending} onClick={() => go(false)}>Save draft</Button>
           <Button type="submit" className="min-h-[44px]" disabled={send.isPending || blocked}>{send.isPending ? "Saving..." : "Submit for approval"}</Button>
-        </div>
+        </ActionBar>
       </form>
       <HrApprovalPathCard ready={wanted !== null} path={path} />
       <HrConfirmDialog

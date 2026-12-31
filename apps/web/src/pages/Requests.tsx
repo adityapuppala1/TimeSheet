@@ -15,6 +15,7 @@
  *
  * WHO renders this: `App.tsx` at `/app/requests`.
  */
+import "../components/phone/plan/rest.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -172,7 +173,7 @@ export function RequestsPage() {
   const emptySubmissions = SUBMISSION_EMPTY_STATES[statusFilter] ?? SUBMISSION_EMPTY_STATES.ALL;
 
   return (
-    <div className="grid min-w-0 gap-4 p-4 sm:p-6">
+    <div data-phone-flush className="grid min-w-0 gap-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-semibold">

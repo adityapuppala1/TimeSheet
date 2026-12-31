@@ -5,6 +5,8 @@ import { Briefcase, CalendarClock, Clock, ClipboardList, FileText, Gauge, Messag
 import { Link } from "react-router";
 import type { HrHiringDashboard, HrStageKind } from "@timesheet/shared";
 import { HrHiringGate } from "../components/hiring/HrHiringGate";
+import { PhoneHiring } from "../components/phone/hire/PhoneHiring";
+import { usePhoneFrame } from "../lib/phone-look";
 import { HrCard } from "../components/hiring/HrCandidateCards";
 import { HrLoadError } from "../components/people/hr-org-ui";
 import { HrPageHeader, HrStatTile, revealProps } from "../components/people/ui";
@@ -63,6 +65,11 @@ function Bars({ label, rows }: Readonly<{ label: string; rows: Array<{ id: strin
 function Body({ d }: Readonly<{ d: HrHiringDashboard }>) {
   const recruits = Boolean(useHiringAccess().data?.recruits);
   const toOpen = useQuery({ queryKey: [...HR_HIRING_KEY, "options"], queryFn: hrHiringApi.options, enabled: recruits && d.toOpen > 0, retry: false });
+  const phone = usePhoneFrame();
+  if (phone) {
+    const open = recruits && d.toOpen > 0 ? { list: toOpen.data?.requisitions ?? [], loading: toOpen.isLoading, failed: toOpen.error, retry: () => toOpen.refetch() } : null;
+    return <PhoneHiring d={d} toOpen={open} />;
+  }
   const limit = d.maxOpenJobs === null ? undefined : `Your plan allows ${d.maxOpenJobs}.`;
   const io = d.interviewsAndOffers;
   // A rate from fewer than 5 answers says nothing.

@@ -13,6 +13,7 @@
  *
  * WHO calls the backing API: `controllers/planning.controller.ts`.
  */
+import { askOnPhone } from "../../components/phone/settings/phone-ask";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -447,7 +448,7 @@ function CustomFieldsCard({ readOnly, config }: { readOnly: boolean; config: Pla
                   )}
                 </div>
                 {!readOnly && (
-                  <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate(f.id)}>
+                  <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => askOnPhone(`Remove the field ${f.label}?`, () => remove.mutate(f.id))}>
                     <Trash2 className="h-4 w-4" />
                   </Button>
                 )}
@@ -670,7 +671,7 @@ function WorkflowsCard({ readOnly, config }: { readOnly: boolean; config: Planni
                         Duplicate
                       </Button>
                       {!wf.isSystem && (
-                        <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate(wf.id)}>
+                        <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => askOnPhone(`Remove the workflow ${wf.name}?`, () => remove.mutate(wf.id))}>
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       )}

@@ -31,6 +31,8 @@ import { HR_FNF_FILE_LABEL, fnfMonthOf, payrollServerMessage } from "../../lib/h
 import { hrChecklistRunKey, hrChecklistsApi, hrExitsApi, hrPayrollApi } from "../../services/hr-api";
 import { hrExitWorkApi, hrExitWorkKey } from "../../services/hr-exit-work-api";
 import { leaverLine, longDay } from "../../lib/hr-exit-work";
+import { cn } from "../../lib/utils";
+import { usePhoneWrap } from "../phone/people/use-phone-wrap";
 import { useAuthStore } from "../../store/auth";
 import { PersonAvatar } from "../attendance/attendance-ui";
 import { Badge } from "../ui/badge";
@@ -96,6 +98,7 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
   // Radix returns focus to the button that opened a dialog when it closes.
   const open = (d: Dlg) => setDialog(d);
   const [tab, setTab] = useState<ExitTab>("exit");
+  const wrap = usePhoneWrap();
   const accepted = exit.status === "ACCEPTED" || exit.status === "COMPLETED";
   // The same read as the cards below: the server's day, the job and the settlement for the person card.
   const work = useQuery({ queryKey: hrExitWorkKey(exit.id), queryFn: () => hrExitWorkApi.work(exit.id), retry: false, enabled: accepted }).data;
@@ -210,7 +213,7 @@ export function HrExitDetail({ exit }: Readonly<{ exit: HrExitView }>) {
       <TabsContent value="exit" className="mt-0 grid min-w-0 gap-4 data-[state=inactive]:hidden">
         <Card className="min-w-0 rounded-xl shadow-xs">
           <CardContent className="grid min-w-0 gap-4 p-4">
-            <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <div className={cn("flex min-w-0 flex-wrap items-center gap-3", wrap)}>
               <PersonAvatar name={name} avatarUrl={exit.subject.avatarUrl} className="h-12 w-12" />
               <div className="min-w-0 flex-1">
                 <h2 className="min-w-0 break-words font-semibold">{name}</h2>

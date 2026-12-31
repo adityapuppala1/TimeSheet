@@ -50,6 +50,7 @@ import {
   type TemplateSort,
   type TemplateStatusFilter
 } from "../../lib/email-template-categories";
+import { usePhoneFrame } from "../../lib/phone-look";
 import { cn } from "../../lib/utils";
 import type { EmailTemplateRow, EmailTemplateVolumeRow } from "../../services/api";
 import { Badge } from "../ui/badge";
@@ -91,7 +92,9 @@ export function EmailTemplateBrowser({ templates, loading, volumeByKey, volumeLo
   const [category, setCategory] = useState<EmailTemplateCategoryId | "all">("all");
   const [status, setStatus] = useState<TemplateStatusFilter>("all");
   const [sort, setSort] = useState<TemplateSort>("category");
-  const [collapsed, setCollapsed] = useState<Set<EmailTemplateCategoryId>>(new Set());
+  const phone = usePhoneFrame();
+  // On the phone the areas start folded: a hundred templates in one column is nothing to look through.
+  const [collapsed, setCollapsed] = useState<Set<EmailTemplateCategoryId>>(() => new Set(phone ? EMAIL_TEMPLATE_CATEGORIES.map((c) => c.id) : []));
   const searchRef = useRef<HTMLInputElement>(null);
   const deferredSearch = useDeferredValue(search);
 

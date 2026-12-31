@@ -2,6 +2,7 @@
  * /app/people/salary/settlements/:id: one person's final settlement. The two amounts with their last days come first. What may be done
  * comes from the server (`can`, `blockers`); nothing is decided or worked out here. Each opening is recorded.
  */
+import { ActsBar } from "../../phone/money/parts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LogOut } from "lucide-react";
 import { useState } from "react";
@@ -148,14 +149,14 @@ function Settlement({ view, access, reload }: Readonly<{ view: HrSalarySettlemen
           )}
           {run.state === "DISCARDED" && <p className="text-sm">This settlement was thrown away. It can be started again from the exit.</p>}
           <Refusal text={asking ? null : write.problem} />
-          <div className="flex flex-wrap gap-2">
+          <ActsBar className="flex flex-wrap gap-2">
             {view.can.decide && <Button className="min-h-[44px]" variant={decisions ? "outline" : "default"} onClick={() => open({ kind: "decide" })}>{decisions ? "Change decisions" : "Enter decisions"}</Button>}
             {run.can.calculate && decisions && <Button className="min-h-[44px]" variant={workedOut ? "outline" : "default"} aria-disabled={write.pending || undefined} onClick={() => act(() => hrSalaryApi.calculate(run.id, run.seen))}>{workedOut ? "Work out again" : "Work out"}</Button>}
             {run.can.send && <Button className="min-h-[44px]" onClick={() => open({ kind: "send" })}>Send for approval</Button>}
             {run.can.approve && <Button className="min-h-[44px]" onClick={() => open({ kind: "approve" })}>Approve…</Button>}
             {run.can.sendBack && <Button variant="outline" className="min-h-[44px]" onClick={() => open({ kind: "back" })}>Send back</Button>}
             {run.can.discard && <Button variant="ghost" className="min-h-[44px]" onClick={() => open({ kind: "discard" })}>Throw away</Button>}
-          </div>
+          </ActsBar>
         </WorkCard>
       </section>
 

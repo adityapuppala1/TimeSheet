@@ -4,6 +4,7 @@
  * dialog Who's in uses. The unexplained dates are the guard list for the selected period; the late
  * count and the repeated short days (worked hours on) come from the period's overview.
  */
+import "../../phone/team/team.css";
 import { Activity, CalendarRange, CalendarSearch, ChevronDown, Clock, Hourglass, PartyPopper, Scale, UserRound } from "lucide-react";
 import { bandVariant, patternDateLines } from "../../../lib/absence-insights";
 import { useState } from "react";

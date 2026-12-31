@@ -51,7 +51,17 @@ function measure(box: HTMLElement, over: boolean): Room {
   });
 }
 
-function useRoom(ref: RefObject<HTMLElement | null>, over = false): Room | null {
+/** A banner that comes or goes above the box moves it, and the window says nothing of that. */
+function watchAround(box: HTMLElement | null, update: () => void): () => void {
+  const main = box?.closest("main");
+  if (!main || typeof ResizeObserver === "undefined") return () => {};
+  const observer = new ResizeObserver(update);
+  [main, ...main.children].forEach((el) => observer.observe(el));
+  return () => observer.disconnect();
+}
+
+/** `again`: changes when what stands above the box does, without the window changing. */
+function useRoom(ref: RefObject<HTMLElement | null>, over = false, again = false): Room | null {
   const [room, setRoom] = useState<Room | null>(null);
   useEffect(() => {
     const update = () => {
@@ -69,7 +79,9 @@ function useRoom(ref: RefObject<HTMLElement | null>, over = false): Room | null 
     document.addEventListener("focusout", soon);
     viewport?.addEventListener("resize", update);
     viewport?.addEventListener("scroll", update);
+    const stopWatching = watchAround(ref.current, update);
     return () => {
+      stopWatching();
       later.forEach(clearTimeout);
       window.removeEventListener("resize", update);
       document.removeEventListener("focusin", soon);
@@ -77,7 +89,7 @@ function useRoom(ref: RefObject<HTMLElement | null>, over = false): Room | null 
       viewport?.removeEventListener("resize", update);
       viewport?.removeEventListener("scroll", update);
     };
-  }, [ref, over]);
+  }, [ref, over, again]);
   return room;
 }
 
@@ -88,8 +100,8 @@ const boxOf = (room: Room, zIndex: number): Box => ({
 });
 
 /** For the chat page: spread it on the box. */
-export function useFillHeight(ref: RefObject<HTMLElement | null>): Box {
-  const room = useRoom(ref);
+export function useFillHeight(ref: RefObject<HTMLElement | null>, again = false): Box {
+  const room = useRoom(ref, false, again);
   return room ? boxOf(room, 40) : { style: undefined, "data-short": undefined };
 }
 

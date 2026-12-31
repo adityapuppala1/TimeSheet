@@ -57,9 +57,12 @@ import {
   Workflow,
   Zap
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { FlowCanvas, type CanvasStep } from "../components/FlowCanvas";
+import { usePhoneFrame } from "../lib/phone-look";
+import { PhoneEntities, PhoneFailed } from "../components/phone/settings/PhoneEntities";
+import { askOnPhone, PhoneAskHost } from "../components/phone/settings/phone-ask";
 import { FlowDraftAssistant } from "../components/FlowDraftAssistant";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -151,6 +154,13 @@ export function StudioPage() {
   const [editing, setEditing] = useState<FlowRow | null>(null);
   const [creating, setCreating] = useState(false);
   const [simulating, setSimulating] = useState<FlowRow | null>(null);
+  const phone = usePhoneFrame();
+  const [phoneOpen, setPhoneOpen] = useState<string | null>(null);
+  // On the phone the flow's sheet makes way for the one it opens.
+  const openFrom = (next: (flow: FlowRow) => void, flow: FlowRow) => {
+    setPhoneOpen(null);
+    next(flow);
+  };
 
   const flows = useQuery({ queryKey: ["flows"], queryFn: flowApi.list, retry: false });
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["flows"] });
@@ -239,7 +249,9 @@ export function StudioPage() {
         </div>
       )}
 
-      {!gateMessage && !flows.isLoading && (
+      {phone && flows.isError && !flows.data && !gateMessage && <PhoneFailed what="The flows" onRetry={() => flows.refetch()} />}
+
+      {!gateMessage && !flows.isLoading && !(phone && flows.isError && !flows.data) && (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
             <StatCard label="Flows" value={`${live} of ${rows.length} live`} icon={<Workflow className="h-4 w-4" />} />
@@ -274,24 +286,28 @@ export function StudioPage() {
               </CardContent>
             </Card>
           ) : (
-            <div className="space-y-3" data-tour="flow-list">
-              {rows.map((flow) => (
+            <FlowList
+              flows={rows}
+              phone={phone}
+              openId={phoneOpen}
+              onOpen={setPhoneOpen}
+              card={(flow) => (
                 <FlowCard
                   key={flow.id}
                   flow={flow}
                   canManage={isSuperAdmin}
                   busy={toggle.isPending || retire.isPending || runNow.isPending}
                   onToggle={(enabled) => {
-                    if (enabled) setSimulating(flow);
+                    if (enabled) openFrom(setSimulating, flow);
                     else toggle.mutate({ id: flow.id, enabled });
                   }}
-                  onEdit={() => setEditing(flow)}
-                  onSimulate={() => setSimulating(flow)}
-                  onRetire={() => retire.mutate(flow.id)}
-                  onRunNow={() => runNow.mutate(flow.id)}
+                  onEdit={() => openFrom(setEditing, flow)}
+                  onSimulate={() => openFrom(setSimulating, flow)}
+                  onRetire={() => askOnPhone(`Retire ${flow.name}?`, () => retire.mutate(flow.id), { text: "It will not fire again.", yes: "Retire" })}
+                  onRunNow={() => askOnPhone(`Run ${flow.name} now?`, () => runNow.mutate(flow.id), { text: "It starts straight away.", yes: "Run now" })}
                 />
-              ))}
-            </div>
+              )}
+            />
           )}
         </>
       )}
@@ -319,6 +335,25 @@ export function StudioPage() {
           )}
         />
       )}
+      <PhoneAskHost />
+    </div>
+  );
+}
+
+/** The flows: cards on the desktop; on the phone rows, each opening its card in a sheet. */
+function FlowList({ flows, phone, openId, onOpen, card }: Readonly<{ flows: FlowRow[]; phone: boolean; openId: string | null; onOpen: (id: string | null) => void; card: (flow: FlowRow) => ReactNode }>) {
+  if (!phone) return <div className="space-y-3" data-tour="flow-list">{flows.map(card)}</div>;
+  const rows = flows.map((f) => ({
+    id: f.id,
+    mark: f.emoji,
+    title: f.name,
+    text: `${TRIGGERS.find((t) => t.value === f.trigger)?.label ?? f.trigger}, ${f.steps.length} steps`,
+    state: f.enabled ? "Live" : "Draft",
+    tone: f.enabled ? ("good" as const) : ("plain" as const)
+  }));
+  return (
+    <div data-tour="flow-list">
+      <PhoneEntities label="Flows" rows={rows} openId={openId} onOpen={onOpen} card={(id) => flows.filter((f) => f.id === id).map(card)} />
     </div>
   );
 }
@@ -362,6 +397,8 @@ function RunFeed({ currentUserId, flows }: Readonly<{ currentUserId: string | nu
   });
 
   const rows = runs.data ?? [];
+  const phone = usePhoneFrame();
+  const unread = phone && runs.isError && !runs.data;
 
   return (
     <Card className="animate-fade-in">
@@ -418,7 +455,8 @@ function RunFeed({ currentUserId, flows }: Readonly<{ currentUserId: string | nu
           )}
         </div>
         {runs.isLoading && <Skeleton className="h-20" />}
-        {!runs.isLoading && rows.length === 0 && (
+        {unread && <PhoneFailed what="The runs" onRetry={() => runs.refetch()} />}
+        {!unread && !runs.isLoading && rows.length === 0 && (
           <p className="rounded-md border border-dashed px-3 py-4 text-center text-xs text-muted-foreground" data-flow-runs-empty>
             {filtered
               ? "No run matches those filters. Clear them to see everything these flows have done."
@@ -440,7 +478,7 @@ function RunFeed({ currentUserId, flows }: Readonly<{ currentUserId: string | nu
                 onToggle={() => setExpanded(expanded === run.id ? null : run.id)}
                 canDecide={run.status === "WAITING" && run.awaitingUser?.id === currentUserId}
                 busy={decide.isPending}
-                onDecide={(approved) => decide.mutate({ runId: run.id, approved })}
+                onDecide={(approved) => askDecision({ runId: run.id, approved }, decide.mutate)}
               />
             ))}
           </div>
@@ -448,6 +486,12 @@ function RunFeed({ currentUserId, flows }: Readonly<{ currentUserId: string | nu
       </CardContent>
     </Card>
   );
+}
+
+function askDecision(decision: { runId: string; approved: boolean }, decide: (d: { runId: string; approved: boolean }) => void) {
+  const action = () => decide(decision);
+  if (decision.approved) askOnPhone("Approve this step?", action, { text: "The rest of the flow runs straight away.", yes: "Approve" });
+  else askOnPhone("Decline this step?", action, { text: "Nothing after the approval will happen.", yes: "Decline" });
 }
 
 function RunRow({
@@ -1042,8 +1086,16 @@ function FlowDialog({ flow, onClose, onSaved }: Readonly<{ flow: FlowRow | null;
 
   const selectedIndex = selectedId ? indexOfNode(selectedId) : -1;
 
+  // The phone's sheet closes with a swipe: changes are not dropped without asking.
+  const draftText = JSON.stringify([name, description, emoji, trigger, event, cron, agentProfileId, steps]);
+  const [openedWith] = useState(draftText);
+  const close = () => {
+    if (draftText !== openedWith) askOnPhone("Leave without saving?", onClose, { text: "What you changed in this flow is lost.", yes: "Leave" });
+    else onClose();
+  };
+
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent className={cn("max-h-[90vh] overflow-y-auto sm:max-w-2xl", view === "canvas" && "lg:max-w-6xl")}>
         <DialogHeader>
           <DialogTitle>{flow ? "Edit flow" : "New flow"}</DialogTitle>
@@ -1324,7 +1376,7 @@ function FlowDialog({ flow, onClose, onSaved }: Readonly<{ flow: FlowRow | null;
         </div>
 
         <DialogFooter>
-          <Button variant="outline" className="min-h-[44px] sm:min-h-0" onClick={onClose} disabled={save.isPending}>
+          <Button variant="outline" className="min-h-[44px] sm:min-h-0" onClick={close} disabled={save.isPending}>
             Cancel
           </Button>
           <Button className="min-h-[44px] sm:min-h-0" onClick={() => save.mutate()} disabled={save.isPending || name.trim().length === 0}>

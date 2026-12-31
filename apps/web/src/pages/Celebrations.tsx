@@ -62,6 +62,8 @@ import {
 } from "../components/attendance/Celebrations";
 import { Segmented } from "../components/attendance/attendance-ui";
 import { PageHeader } from "../components/PageHeader";
+import { PhoneCelebrations } from "../components/phone/self/PhoneCelebrations";
+import { usePhoneFrame } from "../lib/phone-look";
 import { QueryState } from "../components/QueryState";
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
 import { Button } from "../components/ui/button";
@@ -134,6 +136,7 @@ interface FocusTarget {
 
 export function CelebrationsPage() {
   const reduced = usePrefersReducedMotion();
+  const phone = usePhoneFrame();
   const role = useAuthStore((s) => s.user?.role);
   const viewerId = useAuthStore((s) => s.user?.id);
   const [tab, setTab] = useState<CelebrationTab>("ALL");
@@ -145,6 +148,11 @@ export function CelebrationsPage() {
   // A notification lands on the cards (where the wishes open) until the reader picks a view.
   const [linkOverride, setLinkOverride] = useState(Boolean(focus));
   const view = linkOverride ? "cards" : storedView;
+  // Whose sheet is open on a phone. A notification opens on the person it is about, once: up here, a change of tab or view does not open it again.
+  const [openKey, setOpenKey] = useState<string | null>(focus?.key ?? null);
+  useEffect(() => {
+    if (focus?.key) setOpenKey(focus.key);
+  }, [focus?.key]);
   const query = useQuery({
     queryKey: CELEBRATIONS_PAGE_KEY,
     queryFn: celebrationsApi.page,
@@ -162,7 +170,7 @@ export function CelebrationsPage() {
             <Tabs value={tab} onValueChange={(v) => setTab(v as CelebrationTab)} className="grid min-w-0 gap-6">
               <div className="flex min-w-0 flex-wrap items-center gap-3">
                 <TabsList className="w-fit max-w-full flex-wrap">
-                  <TabsTrigger value="ALL">All</TabsTrigger>
+                  <TabsTrigger value="ALL" className={phone ? "min-w-[44px]" : undefined}>All</TabsTrigger>
                   <TabsTrigger value="BIRTHDAY">Birthdays</TabsTrigger>
                   <TabsTrigger value="ANNIVERSARY">Work anniversaries</TabsTrigger>
                 </TabsList>
@@ -186,7 +194,8 @@ export function CelebrationsPage() {
                 <TabsContent key={t} value={t} className="mt-0 min-w-0">
                   {view === "calendar" && <CelebrationsCalendar today={data.today ?? ""} month={calendarMonth ?? monthOf(data.today ?? "")} onMonth={setCalendarMonth} tab={t} />}
                   {view === "table" && <CelebrationsTable data={data} tab={t} />}
-                  {view === "cards" && <Sections data={data} tab={t} reduced={reduced} focusKey={focus?.key} />}
+                  {view === "cards" && phone && <PhoneSections data={data} tab={t} openKey={openKey} onOpenKey={setOpenKey} />}
+                  {view === "cards" && !phone && <Sections data={data} tab={t} reduced={reduced} focusKey={focus?.key} />}
                 </TabsContent>
               ))}
             </Tabs>
@@ -295,6 +304,17 @@ function Sections({ data, tab, reduced, focusKey }: Readonly<{ data: PageData; t
         </section>
       )}
     </div>
+  );
+}
+
+function PhoneSections({ data, tab, openKey, onOpenKey }: Readonly<{ data: PageData; tab: CelebrationTab; openKey: string | null; onOpenKey: (key: string | null) => void }>) {
+  const items = filterByTab(data.items, tab);
+  const open = items.find((i) => keyOf(i) === openKey) ?? null;
+  return (
+    <>
+      <PhoneCelebrations items={items} today={data.today ?? ""} onOpen={(i) => onOpenKey(keyOf(i))} />
+      <OccasionDialog item={open} today={data.today ?? ""} wishes={open?.section !== "COMING_UP"} onClose={() => onOpenKey(null)} />
+    </>
   );
 }
 

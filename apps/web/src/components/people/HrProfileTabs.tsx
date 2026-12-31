@@ -19,7 +19,11 @@ import {
   type HrProfileUpdate,
   type HrProfileView
 } from "@timesheet/shared";
-import { EMPTY_ADDRESS, HR_PROFILE_TABS, addressOrNull, pendingByTab, profileUpdateDiff } from "../../lib/hr-profile";
+import { HR_PROFILE_TABS, addressOrNull, pendingByTab, profileUpdateDiff } from "../../lib/hr-profile";
+import { usePhoneFrame } from "../../lib/phone-look";
+import { PhoneEditSheet } from "../phone/people/PhoneEditSheet";
+import { PhoneFacts } from "../phone/people/PhoneFacts";
+import { contactFacts, formatAddress, personalFacts } from "../phone/people/record-facts";
 import { serverMessage } from "../../lib/payroll";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrProfileApi } from "../../services/hr-api";
@@ -35,6 +39,7 @@ import { HrDocumentsTab } from "./HrDocumentsTab";
 import { HrPoliciesTab } from "./HrPoliciesTab";
 import { HrProfileChangeDialog } from "./HrProfileChangeDialog";
 import { HrSensitiveFieldRow } from "./HrSensitiveFieldRow";
+import { NONE, holdsEdits, profileSeed, stripRid, useProfileForm, withRid } from "./use-profile-form";
 
 export interface HrProfileTabsProps {
   userId: "me" | string;
@@ -44,7 +49,6 @@ export interface HrProfileTabsProps {
   extraTabs?: ReadonlyArray<{ id: string; label: string; content: ReactNode }>;
 }
 
-const NONE = "none";
 const selectClass = "focus-ring min-h-[44px] w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm";
 
 function LabeledInput({ label, value, onChange, type = "text", autoComplete }: Readonly<{ label: string; value: string; onChange: (v: string) => void; type?: string; autoComplete?: string }>) {
@@ -112,10 +116,11 @@ function AddressFields({ legend, value, onChange, disabled }: Readonly<{ legend:
   );
 }
 
-type ContactRow = HrEmergencyContact & { rid: string };
-let contactSeq = 0;
-const withRid = (c: HrEmergencyContact): ContactRow => ({ ...c, rid: `c${++contactSeq}` });
-const stripRid = ({ rid: _rid, ...c }: ContactRow): HrEmergencyContact => c;
+const Unsaved = () => (
+  <p role="status" className="text-sm font-medium">
+    Unsaved changes
+  </p>
+);
 
 export function HrProfileTabs({ userId, view, mode, extraTabs = [] }: Readonly<HrProfileTabsProps>) {
   const qc = useQueryClient();
@@ -137,35 +142,22 @@ export function HrProfileTabs({ userId, view, mode, extraTabs = [] }: Readonly<H
   const opener = useRef<HTMLElement | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // HR reads someone's record as rows on a phone; the fields open in a sheet.
+  const rows = usePhoneFrame() && mode === "hr";
+  const [sheet, setSheet] = useState<"personal" | "contact" | null>(null);
+  const sheetFor = (which: "personal" | "contact") => (open: boolean) => {
+    // A sheet closed while saving would hide a failure, and a late success would close another one.
+    if (saving) return;
+    setSheet(open ? which : null);
+    setProblem(null);
+  };
 
-  // Form state, seeded from the view. After a save only the saved tab is reseeded (effect below), so the active tab
-  // and the other tab's unsaved edits survive.
-  const [personalEmail, setPersonalEmail] = useState(view.personalEmail ?? "");
-  const [bloodGroup, setBloodGroup] = useState<string>(view.bloodGroup ?? NONE);
-  const [maritalStatus, setMaritalStatus] = useState<string>(view.maritalStatus ?? NONE);
-  const [nationality, setNationality] = useState(view.nationality ?? "");
-  const [notice, setNotice] = useState(view.noticePeriodDays === null ? "" : String(view.noticePeriodDays));
-  const [current, setCurrent] = useState<HrAddress>(view.currentAddress ?? EMPTY_ADDRESS);
-  const [permanent, setPermanent] = useState<HrAddress>(view.permanentAddress ?? EMPTY_ADDRESS);
+  const { form, set, markSaved } = useProfileForm(userId, view);
+  const { personalEmail, bloodGroup, maritalStatus, nationality, notice, current, permanent, contacts } = form;
   const [same, setSame] = useState(false);
-  const [contacts, setContacts] = useState<ContactRow[]>(() => view.emergencyContacts.map(withRid));
-  const savedTab = useRef<"personal" | "contact" | null>(null);
-  useEffect(() => {
-    const which = savedTab.current;
-    if (!which) return;
-    savedTab.current = null;
-    if (which === "personal") {
-      setPersonalEmail(view.personalEmail ?? "");
-      setBloodGroup(view.bloodGroup ?? NONE);
-      setMaritalStatus(view.maritalStatus ?? NONE);
-      setNationality(view.nationality ?? "");
-      setNotice(view.noticePeriodDays === null ? "" : String(view.noticePeriodDays));
-    } else {
-      setCurrent(view.currentAddress ?? EMPTY_ADDRESS);
-      setPermanent(view.permanentAddress ?? EMPTY_ADDRESS);
-      setContacts(view.emergencyContacts.map(withRid));
-    }
-  }, [view]);
+  const setContacts = set("contacts");
+  const held = (which: "personal" | "contact") =>
+    sheet !== which && holdsEdits(which === "contact" && same ? { ...form, permanent: current } : form, profileSeed(view), which);
 
   const editable = view.moduleEnabled && view.can.edit;
   const requestable = view.moduleEnabled && view.can.requestChange;
@@ -179,6 +171,7 @@ export function HrProfileTabs({ userId, view, mode, extraTabs = [] }: Readonly<H
     const diff = profileUpdateDiff(view, form);
     if (Object.keys(diff).length === 0) {
       toast.success("Nothing to save");
+      setSheet(null);
       return;
     }
     const parsed = hrProfileUpdateSchema.safeParse(diff);
@@ -191,7 +184,8 @@ export function HrProfileTabs({ userId, view, mode, extraTabs = [] }: Readonly<H
     try {
       await hrProfileApi.update(userId, parsed.data);
       toast.success("Saved");
-      savedTab.current = which;
+      markSaved(which);
+      setSheet(null);
       await qc.invalidateQueries({ queryKey: ["hr", "profile"] });
     } catch (err) {
       setProblem(serverMessage(err, "Could not save. Try again."));
@@ -248,6 +242,79 @@ export function HrProfileTabs({ userId, view, mode, extraTabs = [] }: Readonly<H
       </div>
     );
 
+  const personalFields = (
+    <>
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+        <TextOrRead editable={editable} label="Personal email" type="email" value={personalEmail} shown={view.personalEmail} onChange={set("personalEmail")} autoComplete="email" />
+        <TextOrRead editable={editable} label="Nationality" value={nationality} shown={view.nationality} onChange={set("nationality")} />
+        <ChoiceOrRead editable={editable} id="hr-blood" label="Blood group" value={bloodGroup} shown={view.bloodGroup} options={hrBloodGroups} onChange={set("bloodGroup")} />
+        <ChoiceOrRead editable={editable} id="hr-marital" label="Marital status" value={maritalStatus} shown={view.maritalStatus} options={hrMaritalStatuses} onChange={set("maritalStatus")} />
+      </div>
+      {view.can.editNoticePeriod && editable ? (
+        <div className="sm:max-w-xs">
+          <LabeledInput label="Notice period (days)" type="number" value={notice} onChange={set("notice")} />
+        </div>
+      ) : (
+        <ReadOnly label="Notice period" value={view.noticePeriodDays === null ? "Not set" : `${view.noticePeriodDays} days`} note="Set by HR" />
+      )}
+      {err}
+      {saveButton(savePersonal)}
+    </>
+  );
+  const contactFields = (
+    <>
+      {editable ? (
+        <>
+          <AddressFields legend="Current address" value={current} onChange={set("current")} />
+          <div className="flex min-h-[44px] items-center gap-2">
+            <Checkbox id="hr-same-address" checked={same} onCheckedChange={(v) => setSame(v === true)} />
+            <Label htmlFor="hr-same-address">Same as current address</Label>
+          </div>
+          {!same && <AddressFields legend="Permanent address" value={permanent} onChange={set("permanent")} />}
+          <fieldset className="grid min-w-0 gap-3">
+            <legend className="mb-1 text-sm font-semibold">{`Emergency contacts (up to ${HR_EMERGENCY_CONTACTS_MAX})`}</legend>
+            {contacts.length === 0 && <p className="text-sm text-muted-foreground">No emergency contacts added.</p>}
+            {contacts.map((c, i) => (
+              <div key={c.rid} className="grid min-w-0 gap-2 rounded-xl border border-border bg-muted/20 p-3 sm:grid-cols-3">
+                <LabeledInput label="Name" value={c.name} onChange={(v) => updateContact(i, { name: v })} />
+                <LabeledInput label="Relationship" value={c.relationship} onChange={(v) => updateContact(i, { relationship: v })} />
+                <LabeledInput label="Phone" type="tel" value={c.phone} onChange={(v) => updateContact(i, { phone: v })} />
+                <div className="sm:col-span-3">
+                  <Button type="button" variant="ghost" className="min-h-[44px]" onClick={() => removeContact(i)}>
+                    <Trash2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                    {`Remove contact ${i + 1}`}
+                  </Button>
+                </div>
+              </div>
+            ))}
+            {contacts.length < HR_EMERGENCY_CONTACTS_MAX && (
+              <div>
+                <Button type="button" variant="outline" className="min-h-[44px]" onClick={() => setContacts((l) => [...l, withRid({ name: "", relationship: "", phone: "" })])}>
+                  <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                  Add a contact
+                </Button>
+              </div>
+            )}
+          </fieldset>
+        </>
+      ) : (
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+          <ReadOnly label="Current address" value={formatAddress(view.currentAddress)} />
+          <ReadOnly label="Permanent address" value={formatAddress(view.permanentAddress)} />
+          <ReadOnly label="Emergency contacts" value={view.emergencyContacts.length === 0 ? "None added" : view.emergencyContacts.map((c) => `${c.name} (${c.relationship}), ${c.phone}`).join("; ")} />
+        </div>
+      )}
+      <ReadOnly label="Work phone" value={view.phoneNumber ?? "Not added"} />
+      {mode === "self" && extraTabs.some((t) => t.id === "account") && (
+        <Link to="/app/profile?tab=account" onClick={() => setTab("account")} className="focus-ring inline-flex min-h-[44px] items-center text-sm font-medium text-primary underline-offset-4 hover:underline">
+          Change it under Account
+        </Link>
+      )}
+      {err}
+      {saveButton(saveContact)}
+    </>
+  );
+
   const pendingTabs = pendingByTab(view);
   return (
     <>
@@ -283,73 +350,31 @@ export function HrProfileTabs({ userId, view, mode, extraTabs = [] }: Readonly<H
             {row("legalName")}
             {row("dateOfBirth")}
           </div>
-          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-            <TextOrRead editable={editable} label="Personal email" type="email" value={personalEmail} shown={view.personalEmail} onChange={setPersonalEmail} autoComplete="email" />
-            <TextOrRead editable={editable} label="Nationality" value={nationality} shown={view.nationality} onChange={setNationality} />
-            <ChoiceOrRead editable={editable} id="hr-blood" label="Blood group" value={bloodGroup} shown={view.bloodGroup} options={hrBloodGroups} onChange={setBloodGroup} />
-            <ChoiceOrRead editable={editable} id="hr-marital" label="Marital status" value={maritalStatus} shown={view.maritalStatus} options={hrMaritalStatuses} onChange={setMaritalStatus} />
-          </div>
-          {view.can.editNoticePeriod && editable ? (
-            <div className="sm:max-w-xs">
-              <LabeledInput label="Notice period (days)" type="number" value={notice} onChange={setNotice} />
-            </div>
-          ) : (
-            <ReadOnly label="Notice period" value={view.noticePeriodDays === null ? "Not set" : `${view.noticePeriodDays} days`} note="Set by HR" />
-          )}
-          {err}
-          {saveButton(savePersonal)}
+          {rows ? (
+            <>
+              <PhoneFacts of={personalFacts(view)} />
+              {editable && (
+                <div className="grid min-w-0 gap-1.5">
+                  {held("personal") && <Unsaved />}
+                  <PhoneEditSheet label="Edit details" open={sheet === "personal"} onOpenChange={sheetFor("personal")}>{personalFields}</PhoneEditSheet>
+                </div>
+              )}
+            </>
+          ) : personalFields}
         </TabsContent>
 
         <TabsContent value="contact" className="grid min-w-0 gap-4 rounded-xl border border-border bg-card p-3 shadow-xs motion-safe:animate-fade-in sm:p-4">
-          {editable ? (
+          {rows ? (
             <>
-              <AddressFields legend="Current address" value={current} onChange={setCurrent} />
-              <div className="flex min-h-[44px] items-center gap-2">
-                <Checkbox id="hr-same-address" checked={same} onCheckedChange={(v) => setSame(v === true)} />
-                <Label htmlFor="hr-same-address">Same as current address</Label>
-              </div>
-              {!same && <AddressFields legend="Permanent address" value={permanent} onChange={setPermanent} />}
-              <fieldset className="grid min-w-0 gap-3">
-                <legend className="mb-1 text-sm font-semibold">{`Emergency contacts (up to ${HR_EMERGENCY_CONTACTS_MAX})`}</legend>
-                {contacts.length === 0 && <p className="text-sm text-muted-foreground">No emergency contacts added.</p>}
-                {contacts.map((c, i) => (
-                  <div key={c.rid} className="grid min-w-0 gap-2 rounded-xl border border-border bg-muted/20 p-3 sm:grid-cols-3">
-                    <LabeledInput label="Name" value={c.name} onChange={(v) => updateContact(i, { name: v })} />
-                    <LabeledInput label="Relationship" value={c.relationship} onChange={(v) => updateContact(i, { relationship: v })} />
-                    <LabeledInput label="Phone" type="tel" value={c.phone} onChange={(v) => updateContact(i, { phone: v })} />
-                    <div className="sm:col-span-3">
-                      <Button type="button" variant="ghost" className="min-h-[44px]" onClick={() => removeContact(i)}>
-                        <Trash2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                        {`Remove contact ${i + 1}`}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-                {contacts.length < HR_EMERGENCY_CONTACTS_MAX && (
-                  <div>
-                    <Button type="button" variant="outline" className="min-h-[44px]" onClick={() => setContacts((l) => [...l, withRid({ name: "", relationship: "", phone: "" })])}>
-                      <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                      Add a contact
-                    </Button>
-                  </div>
-                )}
-              </fieldset>
+              <PhoneFacts of={contactFacts(view)} />
+              {editable && (
+                <div className="grid min-w-0 gap-1.5">
+                  {held("contact") && <Unsaved />}
+                  <PhoneEditSheet label="Edit contact details" open={sheet === "contact"} onOpenChange={sheetFor("contact")}>{contactFields}</PhoneEditSheet>
+                </div>
+              )}
             </>
-          ) : (
-            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-              <ReadOnly label="Current address" value={formatAddress(view.currentAddress)} />
-              <ReadOnly label="Permanent address" value={formatAddress(view.permanentAddress)} />
-              <ReadOnly label="Emergency contacts" value={view.emergencyContacts.length === 0 ? "None added" : view.emergencyContacts.map((c) => `${c.name} (${c.relationship}), ${c.phone}`).join("; ")} />
-            </div>
-          )}
-          <ReadOnly label="Work phone" value={view.phoneNumber ?? "Not added"} />
-          {mode === "self" && extraTabs.some((t) => t.id === "account") && (
-            <Link to="/app/profile?tab=account" onClick={() => setTab("account")} className="focus-ring inline-flex min-h-[44px] items-center text-sm font-medium text-primary underline-offset-4 hover:underline">
-              Change it under Account
-            </Link>
-          )}
-          {err}
-          {saveButton(saveContact)}
+          ) : contactFields}
         </TabsContent>
 
         <TabsContent value="bank-ids" className="grid min-w-0 gap-3 rounded-xl border border-border bg-card p-3 shadow-xs motion-safe:animate-fade-in sm:grid-cols-2 sm:p-4">
@@ -392,9 +417,4 @@ export function HrProfileTabs({ userId, view, mode, extraTabs = [] }: Readonly<H
       />
     </>
   );
-}
-
-function formatAddress(a: HrAddress | null): string {
-  if (!a) return "Not added";
-  return [a.line1, a.line2, a.city, a.state, a.postalCode, a.country].filter((p) => p && p.trim() !== "").join(", ");
 }

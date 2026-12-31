@@ -1,0 +1,74 @@
+/* The team pages of the phone design. Only used inside the phone branch. */
+@media screen {
+  .tm-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+  .tm-rows { overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+  .tm-rows > li + li { border-top: 1px solid hsl(var(--border)); }
+  .tm-row { display: flex; align-items: flex-start; min-width: 0; }
+  .tm-pick { flex: none; display: grid; place-items: start center; width: 48px; min-height: 64px; padding-top: 18px; cursor: pointer; }
+  .tm-pick > span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; border: 2px solid hsl(var(--muted-foreground)); }
+  .tm-pick > input:checked + span { background: hsl(var(--primary)); border-color: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+  .tm-pick > input:focus-visible + span { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+  .tm-pick > input:disabled + span { opacity: 0.5; }
+  .tm-pick svg { width: 16px; height: 16px; }
+  .tm-open { flex: 1; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; min-width: 0; min-height: 64px; padding: 12px 14px 12px 0; text-align: left; touch-action: manipulation; }
+  .tm-open[data-bare] { padding-left: 14px; }
+  .tm-open:focus-visible { outline-offset: -2px; }
+  .tm-open:active { background: hsl(var(--muted)); }
+  .tm-open > span.min-w-0 { flex-basis: 9rem; }
+  .tm-end { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-left: auto; }
+
+  .tm-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid hsl(var(--border)); }
+  .tm-facts dt { color: hsl(var(--muted-foreground)); font-size: 14px; }
+  .tm-facts dd { min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  .tm-lines > li { padding: 9px 0; border-bottom: 1px solid hsl(var(--border)); font-size: 15px; overflow-wrap: anywhere; }
+
+  .tm-sheet { max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain; }
+  .tm-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tm-foot { display: grid; gap: 6px; min-width: 0; }
+  .tm-foot-say { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; font-size: 14px; }
+  .tm-foot-say > p { margin-right: auto; }
+  .tm-foot-say > button { min-width: 44px; min-height: 44px; padding: 0 4px; font-weight: 600; color: hsl(var(--primary)); }
+  .tm-foot-say > button:disabled { opacity: 0.5; }
+  /* Messages stand above the taller bar. */
+  html:has([data-phone-page] .phone-foot .tm-foot) { --phone-over: 96px; }
+  html:has([data-phone-page] .phone-foot .tm-foot-say) { --phone-over: 128px; }
+  .tm-acts > :is(button, a) { flex: 1 1 8rem; min-height: 48px; height: auto; white-space: normal; }
+
+  /* Hours per day, or a person's weeks: bars that stand on one line. */
+  .tm-bars { display: flex; align-items: flex-end; gap: 6px; padding: 12px 10px 8px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+  .tm-bars > li { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; font-size: 12.5px; color: hsl(var(--muted-foreground)); }
+  .tm-bars i { display: block; width: 100%; max-width: 34px; border-radius: 5px 5px 2px 2px; background: hsl(var(--primary)); }
+  .tm-bars b { color: hsl(var(--foreground)); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* Booked against capacity. */
+  .tm-load { display: block; width: 100%; padding: 12px 14px; text-align: left; }
+  .tm-load-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  .tm-load-head > span:first-of-type + span { min-width: 0; }
+  .tm-load-figure { margin-left: auto; font-variant-numeric: tabular-nums; font-size: 14.5px; }
+  .tm-load-figure[data-over] { color: hsl(var(--warning-ink)); font-weight: 700; }
+  .tm-track { position: relative; display: block; height: 8px; margin-top: 8px; border-radius: 4px; background: hsl(var(--muted)); }
+  .tm-track > i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 4px; background: hsl(var(--primary)); }
+  .tm-track > i[data-over] { background: hsl(var(--warning-ink)); border-radius: 0 4px 4px 0; }
+  .tm-track > s { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: hsl(var(--foreground)); }
+  .tm-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+  .tm-key span::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 50%; background: hsl(var(--primary)); }
+  .tm-key span + span::before { background: hsl(var(--warning-ink)); }
+  .tm-key span + span + span::before { width: 2px; border-radius: 0; background: hsl(var(--foreground)); }
+
+  .tm-search { position: relative; }
+  .tm-search svg { position: absolute; left: 12px; top: 50%; width: 18px; height: 18px; translate: 0 -50%; color: hsl(var(--muted-foreground)); pointer-events: none; }
+  .tm-search input { padding-left: 38px; min-height: 44px; }
+}
+
+/* Pages that keep their own markup and only need room on a phone. */
+@media screen and (max-width: 1023.98px) {
+  /* A person's marks go under the name instead of squeezing it to one letter a line. */
+  html[data-look] [data-testid="needs-attention"] li > div:first-child > :first-child { flex-wrap: wrap; }
+  html[data-look] [data-testid="needs-attention"] li > div:first-child > :first-child > span.grid { flex-basis: 8rem; }
+  html[data-look] [data-testid="needs-attention"] li > div:first-child > :first-child > span:last-child { flex-shrink: 1; min-width: 0; margin-left: auto; }
+  /* With large text the four team views take their own widths and the row is pushed sideways. */
+  html[data-look] [role="radiogroup"][aria-label="Team view"] > button { flex: 1 0 auto; padding-inline: 8px; }
+  /* Long ticket titles wrap inside their card. */
+  html[data-look] .tm-insights { grid-template-columns: minmax(0, 1fr); }
+  html[data-look] .tm-insights .truncate { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+}

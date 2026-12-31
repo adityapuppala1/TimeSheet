@@ -12,6 +12,8 @@ import { checklistRunMonth } from "../../lib/hr-payroll";
 import { subjectDocumentsPath } from "../../lib/hr-pre-joiners";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { useChecklistTaskActions, type ChecklistNoteMode, type ChecklistRowAction } from "../../lib/use-checklist-actions";
+import { usePhoneFrame } from "../../lib/phone-look";
+import { PhoneSteps } from "../phone/people/PhoneSteps";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrChecklistsApi } from "../../services/hr-api";
 import { useAuthStore } from "../../store/auth";
@@ -32,7 +34,8 @@ import { HrProgressBar } from "./HrProgressRing";
 const NOTE_ACTION = { done: "complete", block: "block", skip: "skip" } as const;
 const RUN_BADGE = { OPEN: "default", DONE: "success", CANCELLED: "muted" } as const;
 
-export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
+export function HrChecklistRunView({ run, bare = false }: Readonly<{ run: RunView; /** Without the card about whose it is, where the page has said that. */ bare?: boolean }>) {
+  const phone = usePhoneFrame();
   const status = useHrmsStatus();
   const selfId = useAuthStore((s) => s.user?.id);
   const month = checklistRunMonth(run.subject);
@@ -64,8 +67,13 @@ export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
     </Link>
   );
 
+  const row = (t: HrChecklistTaskView) => (
+    <HrChecklistTaskRow key={t.id} task={t} mode="hr" busy={busyTaskId !== null} readOnly={!writable} onAction={onAction} documentLink={t.documentRequirement ? docsLink : undefined} actionLink={t.action ? <ChecklistActionLink action={t.action} subject={run.subject} mode="hr" /> : undefined} />
+  );
+
   return (
     <div className="grid min-w-0 gap-4">
+      {!bare && (
       <section aria-label="Checklist" className="grid min-w-0 gap-2 rounded-xl border border-border bg-card p-4 shadow-xs motion-safe:animate-fade-in">
         <div className="flex min-w-0 items-center gap-3">
           <HrChecklistSubject subject={run.subject} className="h-10 w-10" linkClassName="text-base font-semibold" />
@@ -88,11 +96,14 @@ export function HrChecklistRunView({ run }: Readonly<{ run: RunView }>) {
           </div>
         )}
       </section>
-      <ul className="grid min-w-0 gap-2" aria-label="Tasks">
-        {run.tasks.map((t) => (
-          <HrChecklistTaskRow key={t.id} task={t} mode="hr" busy={busyTaskId !== null} readOnly={!writable} onAction={onAction} documentLink={t.documentRequirement ? docsLink : undefined} actionLink={t.action ? <ChecklistActionLink action={t.action} subject={run.subject} mode="hr" /> : undefined} />
-        ))}
-      </ul>
+      )}
+      {phone ? (
+        <PhoneSteps run={run} render={row} />
+      ) : (
+        <ul className="grid min-w-0 gap-2" aria-label="Tasks">
+          {run.tasks.map(row)}
+        </ul>
+      )}
       <HrChecklistNoteDialog mode={note?.mode ?? null} taskTitle={note?.task.title ?? ""} onClose={() => setNote(null)} onSubmit={submitNote} />
       <HrChecklistAssignDialog task={assign} subjectId={run.subject.id} onClose={() => setAssign(null)} onSaved={refresh} />
       <HrChecklistDueDialog task={due} anchorDate={run.anchorDate} onClose={() => setDue(null)} onSaved={refresh} />

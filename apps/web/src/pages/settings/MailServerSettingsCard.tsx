@@ -22,6 +22,7 @@ import { Label } from "../../components/ui/label";
 import { Skeleton } from "../../components/ui/skeleton";
 import { Switch } from "../../components/ui/switch";
 import { toast } from "../../components/ui/toaster";
+import { useAreaPoll } from "../../components/settings/settings-area";
 import { settingsApi } from "../../services/api";
 import { runInBackground } from "../../lib/run-in-background";
 
@@ -40,7 +41,8 @@ interface Draft {
 export function MailServerSettingsCard({ readOnly }: { readOnly: boolean }) {
   const queryClient = useQueryClient();
   const settings = useQuery({ queryKey: ["settings", "mail"], queryFn: settingsApi.getMail });
-  const status = useQuery({ queryKey: ["settings", "mail", "transport-status"], queryFn: settingsApi.getMailTransportStatus, refetchInterval: 30_000 });
+  const refetchInterval = useAreaPoll(30_000);
+  const status = useQuery({ queryKey: ["settings", "mail", "transport-status"], queryFn: settingsApi.getMailTransportStatus, refetchInterval });
 
   const [draft, setDraft] = useState<Draft | null>(null);
 

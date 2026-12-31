@@ -1,0 +1,25 @@
+/* A person's own pages in the phone design. Everything stands inside a phone-only branch. */
+.self-ring { flex: none; display: grid; place-items: center; width: 48px; height: 48px; position: relative; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.self-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; rotate: -90deg; }
+.self-ring circle { fill: none; stroke-width: 4; }
+.self-ring circle:first-child { stroke: hsl(var(--muted)); }
+.self-ring circle + circle { stroke: hsl(var(--primary)); stroke-linecap: round; }
+.self-key-result { padding-left: 30px; }
+.self-switch { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 14px; cursor: pointer; }
+.self-switch > span:first-child { flex: 1; min-width: 0; }
+.self-switch button { position: relative; }
+/* The switch is 24px high; what can be pressed is 44. */
+.self-switch button::after { content: ""; position: absolute; inset: -12px -4px; }
+.self-sheet { max-height: 88dvh; overflow-y: auto; padding-inline: 4px; }
+/* The card in a sheet is the sheet: no second frame, and its head stays clear of the close button. */
+.self-sheet > :not(button, h2, p, .self-grabber) { border: 0; box-shadow: none; background: none; }
+.self-sheet > div > div:first-child { padding-right: 52px; }
+.self-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr)); gap: 8px; }
+.self-tiles button { display: grid; justify-items: center; align-content: start; gap: 6px; min-height: 84px; padding: 12px 6px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); font-size: 13.5px; font-weight: 600; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
+.self-bar { height: 6px; border-radius: 3px; background: hsl(var(--muted)); overflow: hidden; }
+.self-bar > i { display: block; height: 100%; background: hsl(var(--primary)); }
+.self-main { display: grid; gap: 10px; }
+.self-main h3 { font-size: 18px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.self-wide { width: 100%; min-height: 48px; font-size: 16px; }
+.self-face { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; overflow: hidden; background: hsl(var(--primary) / 0.12); color: hsl(var(--primary)); font-size: 13.5px; font-weight: 700; }
+.self-face img { width: 100%; height: 100%; object-fit: cover; }

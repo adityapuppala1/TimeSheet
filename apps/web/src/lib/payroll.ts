@@ -230,3 +230,27 @@ export function lockActions(state: PayrollLockStateDto | null | undefined, canPa
   if (!state.lockable) return { show: true, canLock: false, canUnlock: false, why: "A month can be locked once it is over in every timezone." };
   return { show: true, canLock: true, canUnlock: false, why: null };
 }
+
+export type PayrollNum = (r: PayrollRowDto) => number | undefined;
+
+/** The preview's columns, in the order of the table. */
+export function previewColumns(opt: ReturnType<typeof optionalColumns>): Array<[string, PayrollNum]> {
+  return [
+    ["Working", (r) => r.workingDays],
+    ["Present", (r) => r.present],
+    ["Leave", (r) => r.leaveDays],
+    ["Unpaid leave", (r) => r.unpaidLeave],
+    ["Holidays", (r) => r.holidays],
+    ["Weekly offs", (r) => r.weeklyOffs],
+    ["Absent", (r) => r.absent],
+    ...(opt.late ? ([["Late", (r) => r.lateCount]] as Array<[string, PayrollNum]>) : []),
+    ...(opt.lateMarks ? ([["Late-mark unpaid", (r) => r.lateMarkUnpaidDays]] as Array<[string, PayrollNum]>) : []),
+    ...(opt.workHours ? ([["Overtime h", (r) => r.workOvertimeHours], ["Short h", (r) => r.workShortHours]] as Array<[string, PayrollNum]>) : []),
+    ["Auto-closed", (r) => r.autoClosedDays],
+    ["Loss of pay", (r) => r.lossOfPayDays],
+    ["Payable", (r) => r.payableDays],
+    ["Pending", (r) => r.pendingTotal]
+  ];
+}
+
+export const previewTotal = (report: PayrollReportDto, pick: PayrollNum): number => Math.round(report.rows.reduce((s, r) => s + (pick(r) ?? 0), 0) * 100) / 100;

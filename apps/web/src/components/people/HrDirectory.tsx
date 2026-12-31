@@ -10,6 +10,8 @@ import { ArrowRight, IdCard, LayoutGrid, List, Search, SearchX, Users } from "lu
 import { useId, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useDebouncedValue } from "../../hooks/use-debounced-value";
+import { usePhoneFrame } from "../../lib/phone-look";
+import { PhonePeopleRows, PhonePeopleTop } from "../phone/people/PhonePeople";
 import { serverMessage } from "../../lib/payroll";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrDirectoryKey, hrProfileApi } from "../../services/hr-api";
@@ -89,7 +91,8 @@ function PersonCard({ p }: Readonly<{ p: HrDirectoryEntry }>) {
   );
 }
 
-export function HrDirectory() {
+export function HrDirectory({ showProbation = false }: Readonly<{ showProbation?: boolean }>) {
+  const phone = usePhoneFrame();
   const [text, setText] = useState("");
   const [includeInactive, setIncludeInactive] = useState(false);
   const [others, setOthers] = useState(false);
@@ -110,9 +113,11 @@ export function HrDirectory() {
   const stale = list.isPlaceholderData;
   const items = useMemo(() => list.data?.pages.flatMap((p) => p.items) ?? [], [list.data]);
   const searching = search !== "";
+  const phoneProps = { text, onText: setText, includeInactive, onIncludeInactive: setIncludeInactive, others, onOthers: setOthers, items, stale, showProbation, statusText: (s: HrDirectoryEntry["status"]) => STATUS_TEXT[s] };
 
   return (
     <div className="grid min-w-0 gap-4">
+      {phone ? <PhonePeopleTop {...phoneProps} /> : (
       <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3 shadow-xs sm:flex-row sm:items-end">
         <div className="grid min-w-0 flex-1 gap-1.5">
           <Label htmlFor={searchId}>Search people</Label>
@@ -152,6 +157,7 @@ export function HrDirectory() {
           ))}
         </div>
       </div>
+      )}
 
       {stale && (
         <p role="status" className="text-sm text-muted-foreground">
@@ -180,7 +186,9 @@ export function HrDirectory() {
 
       {!list.isLoading && !list.isError && items.length === 0 && <HrEmptyState icon={searching ? SearchX : Users} title={searching ? "No people match your search." : "No people yet."} description={others ? undefined : "Only employees are listed. External and system accounts have their own choice above."} />}
 
-      {items.length > 0 && (
+      {items.length > 0 && phone && <PhonePeopleRows {...phoneProps} />}
+
+      {items.length > 0 && !phone && (
         <>
           <ul className={cn(CARD_GRID, table && "md:hidden", stale && "opacity-50")} aria-label="People">
             {items.map((p, i) => (

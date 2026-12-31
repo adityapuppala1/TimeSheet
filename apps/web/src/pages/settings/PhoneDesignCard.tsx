@@ -52,7 +52,7 @@ export function PhoneDesignCard() {
           <Palette className="h-4 w-4 text-primary" aria-hidden="true" />
           Phone design
         </CardTitle>
-        <CardDescription>The new design for phones and tablets. It is still being built: so far it changes colours, letters, corners and icons. Computers stay as they are.</CardDescription>
+        <CardDescription>The new design for phones and tablets, in two looks. Computers stay as they are.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-5">
         {query.isLoading && <Skeleton className="h-11 w-full" />}

@@ -19,6 +19,8 @@ import {
 import { HrApprovalPanel } from "../components/people/HrApprovalPanel";
 import { HrConfirmDialog, HrField, HrLoadError, HR_SELECT_CLASS } from "../components/people/hr-org-ui";
 import { HrPageHeader, revealProps } from "../components/people/ui";
+import { PhoneFoot } from "../components/phone/kit";
+import { OnDesk, OnPhone } from "../components/phone/me/when";
 import { HrExpenseLineSheet } from "../components/support/HrExpenseLineSheet";
 import { ReceiptFill, SupportAiCard, SupportCard, SupportProblem } from "../components/support/support-ui";
 import { Badge } from "../components/ui/badge";
@@ -252,12 +254,27 @@ function Editor({ view, options, reload }: Readonly<{ view: HrExpenseClaimView |
   const whole = view?.checks.filter((c) => c.lineId === null) ?? [];
   const rates = view?.rates ?? [];
 
+  const total = <Total total={view?.total ?? null} currency={currency} receipts={receiptCount(lines)} missing={Boolean(view) && view!.total === null} />;
+  const problems = <SupportProblem message={problem} conflict={conflict} onReload={reload} />;
+  const sending = (
+    <>
+      <Button type="button" variant="outline" className="min-h-[44px]" disabled={busy} onClick={saveDraft}>Save draft</Button>
+      {(!view || view.can.submit) && (
+        <Button type="button" className="min-h-[44px]" disabled={busy} onClick={send}>
+          <Send className="mr-1.5 h-4 w-4" aria-hidden="true" />
+          Send for approval
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <div className="grid min-w-0 gap-5">
       {receiptViewer}
       <HrPageHeader title={view ? "Expense claim" : "New expense claim"} icon={Receipt} crumbLabel={view?.code} description="Add receipts and send them for approval." />
       {view?.returned && <p role="status" className="break-words rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">{returnedLine(view.returned)}</p>}
       {view?.status === "REJECTED" && !view.returned && <p role="status" className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">Sent back. Correct it and send it again.</p>}
+      <OnPhone>{total}</OnPhone>
       <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <section aria-label="Claim" {...revealProps(0, "grid min-w-0 content-start gap-4 rounded-xl border border-border bg-card p-3 shadow-xs sm:p-4")}>
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
@@ -330,20 +347,14 @@ function Editor({ view, options, reload }: Readonly<{ view: HrExpenseClaimView |
               {whole.map((c) => <li key={c.code} className="break-words">{c.message}</li>)}
             </ul>
           )}
-          <SupportProblem message={problem} conflict={conflict} onReload={reload} />
-          <div className="flex min-w-0 flex-wrap justify-end gap-2 border-t border-border pt-4">
+          <OnDesk>{problems}</OnDesk>
+          <div className="flex min-w-0 flex-wrap justify-end gap-2 border-t border-border pt-4 empty:hidden">
             {view?.can.remove && <Button type="button" variant="ghost" className="mr-auto min-h-[44px] text-destructive" disabled={busy} onClick={() => setConfirm({ kind: "claim" })}>Delete draft</Button>}
-            <Button type="button" variant="outline" className="min-h-[44px]" disabled={busy} onClick={saveDraft}>Save draft</Button>
-            {(!view || view.can.submit) && (
-              <Button type="button" className="min-h-[44px]" disabled={busy} onClick={send}>
-                <Send className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                Send for approval
-              </Button>
-            )}
+            <OnDesk>{sending}</OnDesk>
           </div>
         </section>
         <div className="grid min-w-0 content-start gap-4">
-          <Total total={view?.total ?? null} currency={currency} receipts={receiptCount(lines)} missing={Boolean(view) && view!.total === null} />
+          <OnDesk>{total}</OnDesk>
           {fill && (
             <SupportAiCard
               title="Read from your receipt"
@@ -365,6 +376,10 @@ function Editor({ view, options, reload }: Readonly<{ view: HrExpenseClaimView |
           {view && lines.length > 0 && <Path view={view} />}
         </div>
       </div>
+      <OnPhone>
+        {problems}
+        <PhoneFoot>{sending}</PhoneFoot>
+      </OnPhone>
       {editing && (
         <HrExpenseLineSheet
           key={editing.line?.id ?? "new"}
@@ -519,6 +534,7 @@ function Sent({ view, reload }: Readonly<{ view: HrExpenseClaimView; reload: () 
       />
       {receiptViewer}
       <SupportProblem message={problem} conflict={conflict} onReload={reload} />
+      <OnPhone><Total total={view.total} currency={view.currency} receipts={receiptCount(view.items)} missing={view.total === null} /></OnPhone>
       <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <SupportCard title="Receipts">
           <Lines lines={view.items} checks={view.checks} currency={view.currency}>
@@ -529,7 +545,7 @@ function Sent({ view, reload }: Readonly<{ view: HrExpenseClaimView; reload: () 
           {view.checks.filter((c) => c.lineId === null).map((c) => <p key={c.code} className="break-words text-sm">{c.message}</p>)}
         </SupportCard>
         <div className="grid min-w-0 content-start gap-4">
-          <Total total={view.total} currency={view.currency} receipts={receiptCount(view.items)} missing={view.total === null} />
+          <OnDesk><Total total={view.total} currency={view.currency} receipts={receiptCount(view.items)} missing={view.total === null} /></OnDesk>
           {view.billableTotal && /[1-9]/.test(view.billableTotal) && <p className="text-sm text-muted-foreground">{`${money(view.billableTotal, view.currency)} is billed to the client.`}</p>}
           {view.returned && <p className="break-words text-sm">{returnedLine(view.returned)}</p>}
           {view.payment && <p className="break-words text-sm">{paymentLine(view.payment)}</p>}

@@ -15,6 +15,8 @@ import { Skeleton } from "../components/ui/skeleton";
 import { toast } from "../components/ui/toaster";
 import { hrDashboardPeriods, hrInsightFactText, type HrDashboardPeriod, type HrInsightDashboard } from "@timesheet/shared";
 import { HR_INSIGHTS_KEY, hrInsightsApi } from "../lib/hr-insights-api";
+import { usePhoneFrame } from "../lib/phone-look";
+import { PhoneAttention, PhoneDashboardTop } from "../components/phone/people/PhoneDashboard";
 import { runInBackground } from "../lib/run-in-background";
 
 const PERIODS: ReadonlyArray<{ value: HrDashboardPeriod; label: string }> = [
@@ -33,6 +35,7 @@ export function PeopleDashboardPage() {
     onError: () => toast.error("Could not export", { description: "Try again in a moment." })
   });
   const d = dashboard.data;
+  const phone = usePhoneFrame();
   const missing = (dashboard.error as { response?: { status?: number } } | null)?.response?.status === 404;
   if (missing) return <HrEmptyState icon={FileText} title="This page was not found" description="It may have moved, or you may not have access to it." />;
   const change = (value: HrDashboardPeriod) => {
@@ -41,39 +44,39 @@ export function PeopleDashboardPage() {
     else next.set("period", value);
     setParams(next, { replace: true });
   };
+  const tools = (
+    <div className="flex min-w-0 max-w-full flex-wrap gap-2">
+      <Segmented label="Period" value={period} onChange={change} options={PERIODS} />
+      {d?.can.csv && (
+        <Button variant="outline" className="min-h-[44px]" disabled={csv.isPending} onClick={() => csv.mutate()}>
+          <Download className="mr-1.5 h-4 w-4" aria-hidden="true" />
+          Export
+        </Button>
+      )}
+    </div>
+  );
   return (
     <div className="grid min-w-0 gap-5">
-      <HrPageHeader
-        title="HR dashboard"
-        icon={LayoutDashboard}
-        description="What needs HR today, and how the workforce is changing."
-        actions={
-          <div className="flex min-w-0 max-w-full flex-wrap gap-2">
-            <Segmented label="Period" value={period} onChange={change} options={PERIODS} />
-            {d?.can.csv && (
-              <Button variant="outline" className="min-h-[44px]" disabled={csv.isPending} onClick={() => csv.mutate()}>
-                <Download className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                Export
-              </Button>
-            )}
-          </div>
-        }
-      />
+      {phone ? (
+        <PhoneDashboardTop d={d} onRetry={() => runInBackground(dashboard.refetch())} tools={tools} />
+      ) : (
+        <HrPageHeader title="HR dashboard" icon={LayoutDashboard} description="What needs HR today, and how the workforce is changing." actions={tools} />
+      )}
       {dashboard.isLoading && <Skeleton className="h-96 w-full" />}
       {dashboard.isError && <HrLoadError error={dashboard.error} fallback="The dashboard could not be loaded." onRetry={() => dashboard.refetch()} />}
-      {d && <Body d={d} period={period} onRetry={() => runInBackground(dashboard.refetch())} />}
+      {d && <Body d={d} period={period} phone={phone} onRetry={() => runInBackground(dashboard.refetch())} />}
     </div>
   );
 }
 
-function Body({ d, period, onRetry }: Readonly<{ d: HrInsightDashboard; period: HrDashboardPeriod; onRetry: () => void }>) {
+function Body({ d, period, onRetry, phone }: Readonly<{ d: HrInsightDashboard; period: HrDashboardPeriod; onRetry: () => void; phone: boolean }>) {
   const [drafts, setDrafts] = useState<ReminderDraft[] | null>(null);
   // With the briefing on, reminders are drafted from the brief. Without it each row can be reminded by hand.
   const remind = d.can.remind && !d.can.brief ? (f: { code: ReminderDraft["code"]; count: number }) => setDrafts([{ code: f.code, text: `${hrInsightFactText(f)}. Please have a look.` }]) : undefined;
   const lower = d.trend || d.attrition || d.ratings;
   return (
     <>
-      <DashboardTiles d={d} onRetry={onRetry} />
+      {phone ? <PhoneAttention d={d} onRetry={onRetry} onRemind={remind} /> : <DashboardTiles d={d} onRetry={onRetry} />}
       <BriefCard period={period} facts={d.attention} ai={d.can.brief} canRemind={d.can.remind} onDrafts={setDrafts} />
       {(d.positions || d.funnel) && (
         <div className="grid min-w-0 gap-4 md:grid-cols-2">
@@ -82,7 +85,7 @@ function Body({ d, period, onRetry }: Readonly<{ d: HrInsightDashboard; period: 
         </div>
       )}
       <div className="grid min-w-0 gap-4 md:grid-cols-2">
-        <AttentionCard items={d.attention} failed={d.attentionFailed} onRetry={onRetry} onRemind={remind} />
+        {!phone && <AttentionCard items={d.attention} failed={d.attentionFailed} onRetry={onRetry} onRemind={remind} />}
         <PerformanceCard d={d} onRetry={onRetry} />
       </div>
       {lower && (

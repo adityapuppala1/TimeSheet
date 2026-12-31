@@ -63,6 +63,8 @@ import { Textarea } from "../components/ui/textarea";
 import { toast } from "../components/ui/toaster";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import { useCardLayout } from "../lib/use-media-query";
+import { PhoneChanges } from "../components/phone/change/PhoneChanges";
+import { usePhoneFrame } from "../lib/phone-look";
 import { runInBackground } from "../lib/run-in-background";
 import { changeRedirectFor } from "../utils/change-links";
 
@@ -122,6 +124,7 @@ const DEFAULT_CHANGE_FILTERS = { state: "all", changeKind: "all", riskLevel: "al
 export function Changes() {
   // Cards or table — only one of them is rendered. See useCardLayout for the measurement.
   const cardLayout = useCardLayout();
+  const phone = usePhoneFrame();
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -208,6 +211,89 @@ export function Changes() {
   const rows = changes.data ?? [];
   const m = metrics.data;
 
+  const filterFields = (
+    <>
+      <div className="grid w-full gap-1.5 sm:w-auto">
+        <Label htmlFor="change-filter-state">State</Label>
+        <Select value={filters.state} onValueChange={(v) => setFilters((f) => ({ ...f, state: v }))}>
+          <SelectTrigger id="change-filter-state" className="w-full sm:w-[190px]"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All states</SelectItem>
+            {(Object.keys(changeStateTransitions) as ChangeState[]).map((s) => (
+              <SelectItem key={s} value={s}>{humanizeChange(s)}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="grid w-full gap-1.5 sm:w-auto">
+        <Label htmlFor="change-filter-kind">Type</Label>
+        <Select value={filters.changeKind} onValueChange={(v) => setFilters((f) => ({ ...f, changeKind: v }))}>
+          <SelectTrigger id="change-filter-kind" className="w-full sm:w-[160px]"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All types</SelectItem>
+            {changeKinds.map((k) => <SelectItem key={k} value={k}>{humanizeChange(k)}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="grid w-full gap-1.5 sm:w-auto">
+        <Label htmlFor="change-filter-risk">Risk</Label>
+        <Select value={filters.riskLevel} onValueChange={(v) => setFilters((f) => ({ ...f, riskLevel: v }))}>
+          <SelectTrigger id="change-filter-risk" className="w-full sm:w-[150px]"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All risk levels</SelectItem>
+            {changeBands.map((b) => <SelectItem key={b} value={b}>{humanizeChange(b)}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+    </>
+  );
+  const createDialog = createOpen && (
+    <CreateChangeDialog
+      open={createOpen}
+      plannedDate={createPlannedDate}
+      onClose={() => setCreateOpen(false)}
+      onCreated={(id) => {
+        runInBackground(queryClient.invalidateQueries({ queryKey: ["changes"] }));
+        setCreateOpen(false);
+        openChange(id);
+      }}
+    />
+  );
+  const newChange = () => {
+    setCreatePlannedDate(null);
+    setCreateOpen(true);
+  };
+
+  if (phone) {
+    return (
+      <>
+        <PhoneChanges
+          rows={rows}
+          loading={changes.isLoading}
+          failed={changes.isError}
+          onRetry={() => runInBackground(changes.refetch())}
+          metrics={m}
+          mine={filters.mine}
+          onMine={(mine) => setFilters((f) => ({ ...f, mine }))}
+          filtersAtRest={filtersAtRest}
+          onClear={() => setFilters({ ...DEFAULT_CHANGE_FILTERS })}
+          filters={filterFields}
+          numbers={
+            <>
+              <ExportMenu />
+              {m && m.total > 0 && <ChangeAnalytics metrics={m} />}
+              {m && m.total > 0 && <ChangeCharts metrics={m} />}
+            </>
+          }
+          onOpen={openChange}
+          onCalendar={() => navigate("/app/changes/calendar")}
+          onNew={canWrite ? newChange : undefined}
+        />
+        {createDialog}
+      </>
+    );
+  }
+
   return (
     <div className="grid gap-5">
       <PageHeader
@@ -223,12 +309,7 @@ export function Changes() {
           </Button>
           <ExportMenu />
           {canWrite && (
-            <Button
-              onClick={() => {
-                setCreatePlannedDate(null);
-                setCreateOpen(true);
-              }}
-            >
+            <Button onClick={newChange}>
               <Plus className="h-4 w-4" />
               New change
             </Button>
@@ -259,38 +340,7 @@ export function Changes() {
 
       <Card>
         <CardContent className="flex flex-wrap items-end gap-3 pt-6">
-          <div className="grid w-full gap-1.5 sm:w-auto">
-            <Label htmlFor="change-filter-state">State</Label>
-            <Select value={filters.state} onValueChange={(v) => setFilters((f) => ({ ...f, state: v }))}>
-              <SelectTrigger id="change-filter-state" className="w-full sm:w-[190px]"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All states</SelectItem>
-                {(Object.keys(changeStateTransitions) as ChangeState[]).map((s) => (
-                  <SelectItem key={s} value={s}>{humanizeChange(s)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid w-full gap-1.5 sm:w-auto">
-            <Label htmlFor="change-filter-kind">Type</Label>
-            <Select value={filters.changeKind} onValueChange={(v) => setFilters((f) => ({ ...f, changeKind: v }))}>
-              <SelectTrigger id="change-filter-kind" className="w-full sm:w-[160px]"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All types</SelectItem>
-                {changeKinds.map((k) => <SelectItem key={k} value={k}>{humanizeChange(k)}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid w-full gap-1.5 sm:w-auto">
-            <Label htmlFor="change-filter-risk">Risk</Label>
-            <Select value={filters.riskLevel} onValueChange={(v) => setFilters((f) => ({ ...f, riskLevel: v }))}>
-              <SelectTrigger id="change-filter-risk" className="w-full sm:w-[150px]"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All risk levels</SelectItem>
-                {changeBands.map((b) => <SelectItem key={b} value={b}>{humanizeChange(b)}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
+          {filterFields}
           <Button
             variant={filters.mine ? "default" : "outline"}
             size="sm"
@@ -398,18 +448,7 @@ export function Changes() {
         </CardContent>
       </Card>
 
-      {createOpen && (
-        <CreateChangeDialog
-          open={createOpen}
-          plannedDate={createPlannedDate}
-          onClose={() => setCreateOpen(false)}
-          onCreated={(id) => {
-            runInBackground(queryClient.invalidateQueries({ queryKey: ["changes"] }));
-            setCreateOpen(false);
-            openChange(id);
-          }}
-        />
-      )}
+      {createDialog}
 
     </div>
   );

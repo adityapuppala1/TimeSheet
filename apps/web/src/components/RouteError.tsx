@@ -13,6 +13,7 @@
 import { AlertTriangle } from "lucide-react";
 import { useEffect } from "react";
 import { isRouteErrorResponse, useRouteError } from "react-router";
+import { usePhoneSignInKept } from "../lib/phone-look";
 import { Button } from "./ui/button";
 
 const RELOAD_KEY = "ts:chunk-reload-at";
@@ -57,6 +58,7 @@ export function routeErrorWords(error: unknown): { title: string; text: string }
 
 export function RouteError() {
   const error = useRouteError();
+  usePhoneSignInKept();
   const chunk = isChunkLoadError(error);
   const { title, text } = routeErrorWords(error);
   const willReload = chunk && typeof window !== "undefined" && claimChunkReload();
@@ -71,7 +73,7 @@ export function RouteError() {
   }
 
   return (
-    <div className="grid min-h-screen place-items-center bg-background p-4">
+    <div className="phone-state grid min-h-screen place-items-center bg-background p-4">
       <div role="alert" className="w-full max-w-lg rounded-lg border border-destructive/40 bg-card p-6 shadow-lg">
         <div className="flex items-start gap-3">
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive-ink">

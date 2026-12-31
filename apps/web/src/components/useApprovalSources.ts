@@ -14,6 +14,7 @@ import { decidesAsLine } from "../lib/decides-as";
 import { wfhRangeLine } from "../lib/hr-ui";
 import { overlapLine } from "../lib/leave-ui";
 import { approverSources, type ApprovalDecision as Decision, type ApprovalRow as Row, type ApprovalSource as Source, type ApprovalType } from "../lib/my-approvals";
+import { markLabels, reviewMarks } from "../lib/review-marks";
 import { runInBackground } from "../lib/run-in-background";
 import { timesheetApi } from "../services/api";
 import { MY_TODAY_QUERY_KEY, attendanceApi, hrPolicyApi, overtimeApi, regularizationApi } from "../services/attendance-api";
@@ -106,7 +107,9 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
         avatarUrl: t.user?.avatarUrl,
         subject: day(t.workDate.slice(0, 10)),
         since: t.submittedAt,
-        details: [`${Number(t.totalHours)} h`, t.project?.name, t.activityType, ...(t.reviewSignals ?? []).map((s) => s.label)],
+        details: [`${Number(t.totalHours)} h`, t.project?.name, t.activityType, ...markLabels(reviewMarks(t))],
+        flags: reviewMarks(t).flags,
+        flagsUnknown: reviewMarks(t).unknown,
         open: "/app/approvals",
         approve: () => timesheet.requestApprove(t),
         reject: () => timesheet.requestReject(t)
@@ -128,6 +131,7 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
               avatarUrl: r.user?.avatarUrl,
               subject: span(r.startDate, r.endDate),
               since: r.createdAt,
+              flags: [overlapLine(r, team.data ?? []), r.shortNotice && "Short notice"],
               details: [`${r.days} ${r.days === 1 ? "day" : "days"}, ${r.leaveType.name}`, r.reason?.trim() && `“${r.reason.trim()}”`, overlapLine(r, team.data ?? []), r.shortNotice && "Short notice", r.attachment && "Document attached", decidesAsLine(r)],
               open: TEAM_APPROVALS,
               ...actions(r.user?.name ?? "Someone", { what: "Leave", run: (d, note) => leaveApi.decide(r.id, d, note), refresh: [["leave", "inbox"], ["leave", "team"]] })
@@ -201,6 +205,7 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
               avatarUrl: r.user?.avatarUrl,
               subject: span(r.startDate, r.endDate),
               since: r.createdAt,
+              flags: [r.overQuota && "Over quota"],
               details: [wfhRangeLine(r), `${r.quarter}: ${r.quarterUsed} of ${r.quota} approved days used`, r.overQuota && "Over quota", r.reason && `“${r.reason}”`, decidesAsLine(r)],
               open: TEAM_APPROVALS,
               ...actions(r.user?.name ?? "Someone", { what: "Work from home", run: (d, note) => wfhApi.decide(r.id, d, note), refresh: [WFH] })

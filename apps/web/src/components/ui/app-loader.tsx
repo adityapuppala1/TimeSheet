@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 
+import { usePhoneFrame } from "../../lib/phone-look";
 import { cn } from "../../lib/utils";
 
 // Lazy: this loader is on the first-paint path of every page, and Strands brings the whole WebGL
@@ -75,7 +76,33 @@ export interface AppLoaderProps {
  */
 const ANIMATE_AFTER_MS = 250;
 
-export function AppLoader({ label = "Loading…", variant = "page", className }: AppLoaderProps) {
+/** The phone design's page while it loads: its outline, still and light. No animation library is fetched for it. */
+function PhoneLoading({ label }: Readonly<{ label: string }>) {
+  return (
+    <div role="status" aria-live="polite" className="phone-loading">
+      <span className="sr-only">{label}</span>
+      <i />
+      {["first", "second"].map((card) => (
+        <div key={card}>
+          {["a", "b", "c"].map((row) => (
+            <div key={row}>
+              <i />
+              <i />
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function AppLoader(props: AppLoaderProps) {
+  const phone = usePhoneFrame();
+  if (phone && props.variant !== "screen") return <PhoneLoading label={props.label ?? "Loading…"} />;
+  return <StrandsLoader {...props} />;
+}
+
+function StrandsLoader({ label = "Loading…", variant = "page", className }: AppLoaderProps) {
   const theme = useResolvedTheme();
   const [animate, setAnimate] = useState(false);
 

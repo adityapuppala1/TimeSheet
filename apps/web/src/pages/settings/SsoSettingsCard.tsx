@@ -35,6 +35,7 @@ import {
   ShieldOff
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { SecretCopied } from "../../components/phone/settings/SecretCopied";
 import { SectionBoard, SettingsSection, ToggleRow, type BoardEntry, type SectionState } from "../../components/settings/settings-sections";
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
@@ -949,6 +950,7 @@ function ScimProvisioningCard({
                     <Copy className="h-3.5 w-3.5" />
                   </Button>
                 </div>
+                <SecretCopied onDone={() => setRevealedToken(null)} />
               </AlertDescription>
             </Alert>
           )}

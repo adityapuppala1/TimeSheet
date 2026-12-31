@@ -1,0 +1,33 @@
+/* The parts of "Me and money" that the kit does not have. Only drawn inside a usePhoneFrame() branch. */
+.pm-page { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.pm-page .phone-section { margin-top: 4px; }
+.pm-who { display: flex; align-items: center; gap: 12px; min-height: 56px; margin-top: 10px; border-radius: 12px; }
+.pm-who > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pm-who strong { display: block; font-size: 17px; line-height: 1.3; }
+.pm-who small { display: block; color: var(--hero-soft); font-size: 14px; line-height: 1.35; }
+.pm-face { width: 52px; height: 52px; color: hsl(var(--foreground)); }
+.pm-money { display: block; margin-top: 6px; font-family: var(--look-heading), sans-serif; font-size: 34px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pm-hero-line { margin-top: 6px; color: var(--hero-soft); font-size: 14.5px; line-height: 1.4; }
+.pm-state { display: block; margin-top: 4px; }
+.pm-amount { font-weight: 700; font-size: 14.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pm-wide { width: 100%; min-height: 48px; }
+.pm-figures button { min-height: 44px; width: 100%; text-align: left; }
+.pm-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 90px), 1fr)); gap: 8px; }
+.pm-figures button { display: grid; align-content: start; padding: 10px 12px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+.pm-figures button[aria-pressed="true"] { border-color: hsl(var(--primary)); box-shadow: inset 0 0 0 1px hsl(var(--primary)); }
+.pm-figures strong { font-family: var(--look-heading), sans-serif; font-size: 23px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.pm-figures span { font-size: 13.5px; line-height: 1.25; color: hsl(var(--muted-foreground)); }
+.pm-camera { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); font-weight: 600; cursor: pointer; }
+.pm-camera:focus-within { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+.pm-camera input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.pm-amount-field input { height: 58px; font-size: 26px; font-weight: 700; }
+.pm-step-bar { height: 4px; border-radius: 2px; background: hsl(var(--muted)); overflow: hidden; }
+.pm-step-bar i { display: block; height: 100%; background: hsl(var(--primary)); }
+/* One approved month: its net pay is the dark card, as the newest month is on the list. */
+.pm-result section[aria-label^="Net pay"] { border: 0; background: var(--hero); color: var(--hero-ink); }
+.pm-result section[aria-label^="Net pay"] > p { font-size: 34px; line-height: 1.15; }
+.pm-result section[aria-label^="Net pay"] [role] { background: hsl(var(--card)); color: hsl(var(--foreground)); }
+.pm-result section[aria-label^="Net pay"] > div:not([role]):not(:first-child) { background: hsl(var(--card)); color: hsl(var(--foreground)); }
+/* A claim's "Bill to client": the box is small, so its area to press reaches round it. */
+html[data-look] :is([data-phone-page] section[aria-label="Claim"], [data-phone-sheet]) button[role="checkbox"] { position: relative; }
+html[data-look] :is([data-phone-page] section[aria-label="Claim"], [data-phone-sheet]) button[role="checkbox"]::after { content: ""; position: absolute; inset: -14px; }

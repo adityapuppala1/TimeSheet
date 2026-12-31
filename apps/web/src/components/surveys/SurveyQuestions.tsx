@@ -11,14 +11,16 @@ interface Props {
   onChange?: (questionId: string, answer: string) => void;
   anonymous: boolean;
   errors?: Record<string, string>;
+  /** The number of the first one, when they are shown one at a time. */
+  first?: number;
 }
 
-export function SurveyQuestions({ questions, value, onChange, anonymous, errors = {} }: Readonly<Props>) {
+export function SurveyQuestions({ questions, value, onChange, anonymous, errors = {}, first = 1 }: Readonly<Props>) {
   return (
     <ol className="grid min-w-0 gap-5">
       {questions.map((q, i) => (
         <li key={q.id} id={`question-${q.id}`} className="min-w-0 scroll-mt-20">
-          <Question q={q} number={i + 1} value={value[q.id] ?? ""} onChange={onChange && ((answer) => onChange(q.id, answer))} anonymous={anonymous} error={errors[q.id]} />
+          <Question q={q} number={first + i} value={value[q.id] ?? ""} onChange={onChange && ((answer) => onChange(q.id, answer))} anonymous={anonymous} error={errors[q.id]} />
         </li>
       ))}
     </ol>

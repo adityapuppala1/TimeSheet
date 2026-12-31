@@ -39,6 +39,8 @@ import { formatDayMonth, formatHours, formatMoney, formatNumber, formatPercent, 
 import { reportApi, settingsApi, type CostInsights } from "../services/api";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState } from "../components/ui/empty-state";
+import { usePhoneFrame } from "../lib/phone-look";
+import "../components/phone/team/team.css";
 
 const estimateVsActualColumns: ColumnDef<any, any>[] = [
   {
@@ -196,6 +198,7 @@ function CostTotals({ totals }: { totals: CostInsights["totalsByCurrency"] }) {
 }
 
 export function Insights() {
+  const phone = usePhoneFrame();
   const insights = useQuery({ queryKey: ["reports", "ticket-insights"], queryFn: reportApi.ticketInsights });
   const ticketSummary = useQuery({ queryKey: ["reports", "ticket-summary"], queryFn: reportApi.tickets });
   // Reads the auth-safe `/settings/effective-flags` projection, NOT `/settings/ticketing` —
@@ -218,7 +221,7 @@ export function Insights() {
   const maxHeatCell = Math.max(1, ...(data?.workloadHeatmap.rows.flatMap((r) => r.cells.map((c) => c.openCount)) ?? [1]));
 
   return (
-    <div className="grid gap-5">
+    <div className={phone ? "tm-insights grid gap-5" : "grid gap-5"}>
       <PageHeader
         title="Insights"
         icon={BarChart3}

@@ -20,6 +20,9 @@ import { TONE_ACCENT_CLASS, type Tone } from "../lib/ticket-visuals";
 import { cn } from "../lib/utils";
 import { permissions } from "@timesheet/shared";
 import { changeApi } from "../services/api";
+import { runInBackground } from "../lib/run-in-background";
+import { PhoneChangeCalendar } from "../components/phone/change/PhoneChangeCalendar";
+import { usePhoneFrame } from "../lib/phone-look";
 import { useAuthStore } from "../store/auth";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -54,6 +57,7 @@ function barGeometry(start: Date, end: Date, day: Date): { left: number; width: 
 
 export function ChangeCalendarPage() {
   const navigate = useNavigate();
+  const phone = usePhoneFrame();
   const [offset, setOffset] = useState(0);
   const [days] = useState(14);
 
@@ -88,6 +92,24 @@ export function ChangeCalendarPage() {
   const rows = useMemo(() => Array.from({ length: days }, (_, i) => utcDay(offset + i)), [offset, days]);
   const changes = calendar.data?.changes ?? [];
   const blackouts = calendar.data?.blackouts ?? [];
+
+  if (phone) {
+    return (
+      <PhoneChangeCalendar
+        days={rows}
+        changes={changes}
+        blackouts={blackouts}
+        loading={calendar.isLoading}
+        failed={calendar.isError}
+        onRetry={() => runInBackground(calendar.refetch())}
+        atToday={offset === 0}
+        onStep={(step) => setOffset((o) => (step === 0 ? 0 : o + step * days))}
+        onOpen={(id) => navigate(`/app/changes/${id}`)}
+        onBack={() => navigate("/app/changes")}
+        onRaise={canWrite ? raiseFor : undefined}
+      />
+    );
+  }
 
   return (
     <div className="grid gap-4">

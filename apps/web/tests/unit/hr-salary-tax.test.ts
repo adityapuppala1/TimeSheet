@@ -196,6 +196,22 @@ describe("My tax", () => {
     expect(get.mock.calls.map((c) => c[0])).not.toContain("/hr/salary/me/tax/compare");
   });
 
+  it("closes the comparison with a change of year, so coming back does not ask and record again", async () => {
+    const years = ["2027-04", "2026-04"];
+    get.mockImplementation(async (url: string, config?: { params?: { year?: string } }) => {
+      if (url === "/hr/status") return { data: STATUS };
+      if (url.endsWith("/compare")) return { data: { notChecked: HR_SALARY_NOT_CHECKED, noAdvice: HR_SALARY_TAX_NO_ADVICE, basis: [], sides: [] } };
+      return { data: { ...PAGE, years, year: config?.params?.year ?? years[0] } };
+    });
+    mount(createElement(MyTaxPage));
+    await flush();
+    await click("Show the comparison");
+    await set(field("Tax year"), "2026-04");
+    await set(field("Tax year"), "2027-04");
+    expect(named("Show the comparison")).toBeTruthy();
+    expect(get.mock.calls.filter((c) => String(c[0]).endsWith("/compare"))).toHaveLength(1);
+  });
+
   it("compares only when asked, both sides alike, with the sums and no recommendation", async () => {
     const compare = {
       year: "2027-04", notChecked: HR_SALARY_NOT_CHECKED, noAdvice: HR_SALARY_TAX_NO_ADVICE, basis: ["Your agreed pay for every month left.", "Not in it: unpaid days."],

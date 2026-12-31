@@ -1,0 +1,4 @@
+/* A link on its own in shared markup: 44px high in the phone design, unchanged everywhere else. */
+@media screen and (max-width: 1023.98px) {
+  html[data-look] .phone-tap { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; justify-content: center; }
+}

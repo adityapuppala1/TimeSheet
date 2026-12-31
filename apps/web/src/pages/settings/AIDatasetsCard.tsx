@@ -10,6 +10,7 @@
  * Requires content capture: without the recorded inputs there's nothing to replay, so the card
  * says that up front rather than letting someone write out a correction and then hit an error.
  */
+import { askOnPhone } from "../../components/phone/settings/phone-ask";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, Database, Play, Plus, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -294,7 +295,7 @@ function DatasetDetailDialog({
                           variant="ghost"
                           className="ml-auto h-7 text-destructive hover:bg-destructive/10 hover:text-destructive"
                           disabled={removeItem.isPending}
-                          onClick={() => removeItem.mutate(item.id)}
+                          onClick={() => askOnPhone("Remove this example?", () => removeItem.mutate(item.id))}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>

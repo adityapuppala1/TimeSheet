@@ -7,6 +7,7 @@
  * theme disappears entirely in the dark one — better to show that here, at upload time, than to
  * let someone discover it from a screenshot a week later.
  */
+import { askOnPhone } from "../../components/phone/settings/phone-ask";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, Loader2, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -132,7 +133,7 @@ export function BrandingSettingsCard() {
               />
               <div className="flex flex-wrap items-center gap-2">
                 {branding.data?.hasLogo && (
-                  <Button variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate()}>
+                  <Button variant="ghost" disabled={remove.isPending} onClick={() => askOnPhone("Remove the logo?", () => remove.mutate())}>
                     <Trash2 className="h-4 w-4" />
                     Remove
                   </Button>

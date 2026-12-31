@@ -16,6 +16,8 @@
  * Every card is the card it was, rendered without its frame inside its section; the tiles read
  * their figures from the same queries the cards run.
  */
+import { askOnPhone } from "../../components/phone/settings/phone-ask";
+import { SecretCopied } from "../../components/phone/settings/SecretCopied";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, FileUp, GitBranch, KeyRound, Mail, ShieldAlert, ShieldCheck, ShieldOff, ShieldQuestion, Sparkles, Ticket, Unlink, Webhook, Wrench } from "lucide-react";
 import { useState } from "react";
@@ -270,7 +272,7 @@ export function SecurityDevOpsSettingsCard({ readOnly }: { readOnly: boolean }) 
   ];
   const shell = (id: string) => {
     const e = board.find((b) => b.id === id)!;
-    return { id, prefix: PREFIX, name: e.name, blurb: e.blurb, state: e.state, stateLabel: e.stateLabel, Icon: e.Icon, open: sections.isOpen(id), onToggle: () => sections.toggle(id) };
+    return { id, prefix: PREFIX, name: e.name, blurb: e.blurb, state: e.state, stateLabel: e.stateLabel, Icon: e.Icon, value: e.value, open: sections.isOpen(id), onToggle: () => sections.toggle(id) };
   };
 
   return (
@@ -401,6 +403,7 @@ export function SecurityDevOpsSettingsCard({ readOnly }: { readOnly: boolean }) 
                         <Copy className="h-3.5 w-3.5" />
                       </Button>
                     </div>
+                    <SecretCopied onDone={() => setRevealedToken(null)} />
                   </AlertDescription>
                 </Alert>
               )}
@@ -798,7 +801,7 @@ export function SecurityDevOpsSettingsCard({ readOnly }: { readOnly: boolean }) 
                   </p>
                 </div>
                 {!readOnly && (
-                  <Button variant="outline" size="sm" onClick={() => disconnectGit.mutate()} disabled={disconnectGit.isPending}>
+                  <Button variant="outline" size="sm" onClick={() => askOnPhone(`Disconnect ${git.data.accountLogin ?? "this code host"}?`, () => disconnectGit.mutate(), { text: "To use it again it has to be connected again.", yes: "Disconnect" })} disabled={disconnectGit.isPending}>
                     <Unlink className="h-3.5 w-3.5" />Disconnect
                   </Button>
                 )}
@@ -819,6 +822,7 @@ export function SecurityDevOpsSettingsCard({ readOnly }: { readOnly: boolean }) 
                     <div className="flex min-w-0 items-center gap-2 rounded-md border border-warning/40 bg-warning/5 px-3 py-2">
                       <code className="min-w-0 flex-1 truncate text-xs">{revealedWebhookSecret}</code>
                     </div>
+                    <SecretCopied onDone={() => setRevealedWebhookSecret(null)} />
                   </div>
                 )}
                 {!readOnly && (
@@ -929,6 +933,7 @@ export function SecurityDevOpsSettingsCard({ readOnly }: { readOnly: boolean }) 
                   <div className="flex min-w-0 items-center gap-2 rounded-md border border-warning/40 bg-warning/5 px-3 py-2">
                     <code className="min-w-0 flex-1 truncate text-xs">{revealedWebhookSecret}</code>
                   </div>
+                  <SecretCopied onDone={() => setRevealedWebhookSecret(null)} />
                 </div>
               )}
               <p className="text-xs text-muted-foreground">

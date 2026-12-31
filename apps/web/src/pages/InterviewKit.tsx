@@ -36,6 +36,7 @@ import { dayText, instantDay, parseScoreDraft, parseScoreSubmit, scoreDraft, whe
 import { serverMessage } from "../lib/payroll";
 import { refreshRecruiting } from "../services/hr-hiring-api";
 import { HR_INTERVIEWS_KEY, hrOffersApi } from "../services/hr-offers-api";
+import { ActionBar } from "../components/phone/hire/HireActs";
 
 const AI_CARD = "grid min-w-0 gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3 sm:p-4";
 
@@ -255,10 +256,10 @@ function Scorecard({ p }: Readonly<{ p: HrInterviewPack }>) {
         </div>
         {!p.can.submit && <p className="text-xs text-muted-foreground">You can submit from the time the interview starts.</p>}
         <HrProblem text={problem} />
-        <div className="flex min-w-0 flex-wrap justify-end gap-2 border-t border-border pt-3">
+        <ActionBar className="flex min-w-0 flex-wrap justify-end gap-2 border-t border-border pt-3">
           {p.can.save && <Button type="button" variant="outline" className="min-h-[44px]" disabled={busy} onClick={saveDraft}>{save.isPending ? "Saving..." : "Save draft"}</Button>}
           {p.can.submit && <Button type="submit" className="min-h-[44px]" disabled={busy}>{send.isPending ? "Submitting..." : "Submit feedback"}</Button>}
-        </div>
+        </ActionBar>
         <HrConfirmDialog
           open={confirming}
           title="Submit your feedback?"

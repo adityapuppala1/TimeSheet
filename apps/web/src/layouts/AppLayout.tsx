@@ -33,6 +33,7 @@ import { loginUrlFor } from "../utils/return-to";
 import { PhonePage } from "../components/phone/PhonePage";
 import { usePhoneFrame, usePhoneLook } from "../lib/phone-look";
 import { barePath } from "../lib/phone-nav";
+import { useRefusalsInView } from "../lib/phone-refusal";
 import { BuddyHost } from "../components/buddy/BuddyShell";
 
 /** The chat list and conversations; the Buddies page is an ordinary page. */
@@ -50,6 +51,7 @@ export function AppLayout() {
   const setUser = useAuthStore((s) => s.setUser);
   usePhoneLook(user);
   const phone = usePhoneFrame();
+  useRefusalsInView(phone);
   // Punch-in holds the face-model prompt (and, in Topbar, the tour) while it is asking — see
   // lib/punch-in-gate.ts for the whole first-load order.
   const punchInHolds = usePunchInGate((s) => s.holdsOthers);

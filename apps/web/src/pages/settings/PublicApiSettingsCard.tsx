@@ -8,6 +8,8 @@
  * generated credential in this app (security-ingestion token, BYOK AI key, IMAP password) —
  * copy it now, or revoke/regenerate if you lose it.
  */
+import { askOnPhone } from "../../components/phone/settings/phone-ask";
+import { SecretCopied } from "../../components/phone/settings/SecretCopied";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, KeyRound, Plus, RotateCcw, Trash2, Webhook } from "lucide-react";
 import { useState } from "react";
@@ -291,6 +293,7 @@ export function PublicApiSettingsCard({ readOnly }: { readOnly: boolean }) {
                     Copy this key now — it won't be shown again.
                   </p>
                   <CopyableSecret value={revealedKey} />
+                  <SecretCopied onDone={() => setRevealedKey(null)} />
                 </div>
               )}
               <div className="grid gap-1.5">
@@ -307,7 +310,7 @@ export function PublicApiSettingsCard({ readOnly }: { readOnly: boolean }) {
                       {k.lastUsedAt ? `Last used ${new Date(k.lastUsedAt).toLocaleDateString()}` : "Never used"}
                     </span>
                     {!readOnly && (
-                      <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" onClick={() => revokeKey.mutate(k.id)}>
+                      <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" onClick={() => askOnPhone(`Revoke the key ${k.name}?`, () => revokeKey.mutate(k.id), { yes: "Revoke" })}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     )}
@@ -394,6 +397,7 @@ export function PublicApiSettingsCard({ readOnly }: { readOnly: boolean }) {
                     Copy this signing secret now — it won't be shown again.
                   </p>
                   <CopyableSecret value={revealedSecret} />
+                  <SecretCopied onDone={() => setRevealedSecret(null)} />
                 </div>
               )}
               <div className="grid gap-1.5">
@@ -412,7 +416,7 @@ export function PublicApiSettingsCard({ readOnly }: { readOnly: boolean }) {
                           <Button variant="ghost" size="sm" onClick={() => toggleWebhook.mutate({ id: hook.id, isActive: !hook.isActive })}>
                             {hook.isActive ? "Pause" : "Resume"}
                           </Button>
-                          <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" onClick={() => deleteWebhook.mutate(hook.id)}>
+                          <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" onClick={() => askOnPhone(`Delete the webhook ${hook.name}?`, () => deleteWebhook.mutate(hook.id), { yes: "Delete" })}>
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </>

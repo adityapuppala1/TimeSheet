@@ -25,7 +25,9 @@ import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, matchPath, useLocation } from "react-router";
 import { nav, type NavItem } from "./Sidebar";
+import { usePhoneFrame } from "../lib/phone-look";
 import { cn } from "../lib/utils";
+import { PageHead } from "./phone/PageHead";
 
 /** The sidebar entry for a path, using the sidebar's own `end` rule; longest match wins so that
  *  `/app/tickets/123` resolves to Tickets, not Home. */
@@ -74,6 +76,8 @@ export interface PageHeaderProps {
 
 export function PageHeader({ title, description, icon: Icon, actions, breadcrumb = true, crumbLabel, className }: Readonly<PageHeaderProps>) {
   const { pathname } = useLocation();
+  const phone = usePhoneFrame();
+  if (phone) return <PageHead title={title} description={description} actions={actions} className={className} />;
   const crumbs = breadcrumb ? crumbsFor(pathname) : [];
   if (crumbLabel && crumbs.length > 0) crumbs[crumbs.length - 1] = { ...crumbs[crumbs.length - 1], label: crumbLabel };
 

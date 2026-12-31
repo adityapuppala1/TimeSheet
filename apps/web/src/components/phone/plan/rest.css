@@ -1,0 +1,24 @@
+/* Mends for planning pages that keep their own layout. html[data-look] is only set in the phone frame. */
+@media screen and (max-width: 1023.98px) {
+  /* The frame has its margin already. */
+  html[data-look] [data-phone-page] [data-phone-flush] { padding: 0; }
+  /* The documents' filters two by two, not one under another. */
+  html[data-look] [data-phone-page] [data-studio-toolbar] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html[data-look] [data-phone-page] [data-studio-toolbar] > :first-child { grid-column: 1 / -1; min-width: 0; }
+  html[data-look] [data-phone-page] [data-studio-toolbar] > [role="combobox"] { width: 100%; }
+  /* The project table as one card a project. */
+  html[data-look] [data-phone-page] [data-phone-cards] :is(table, tbody) { display: block; }
+  html[data-look] [data-phone-page] [data-phone-cards] thead { display: none; }
+  html[data-look] [data-phone-page] [data-phone-cards] tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; padding: 14px; border-top: 1px solid hsl(var(--border)); }
+  html[data-look] [data-phone-page] [data-phone-cards] td { display: block; min-width: 0; padding: 0; border: 0; text-align: left; overflow-wrap: anywhere; }
+  html[data-look] [data-phone-page] [data-phone-cards] td:nth-child(-n + 3) { grid-column: 1 / -1; }
+  html[data-look] [data-phone-page] [data-phone-cards] td:nth-child(2) { order: -1; }
+  html[data-look] [data-phone-page] [data-phone-cards] td:nth-child(n + 4)::before { display: block; font-size: 13px; color: hsl(var(--muted-foreground)); }
+  html[data-look] [data-phone-page] [data-phone-cards] td:nth-child(4)::before { content: "Progress"; }
+  html[data-look] [data-phone-page] [data-phone-cards] td:nth-child(5)::before { content: "Budget"; }
+  html[data-look] [data-phone-page] [data-phone-cards] td:nth-child(6)::before { content: "Burn"; }
+  html[data-look] [data-phone-page] [data-phone-cards] td:nth-child(7)::before { content: "Forecast"; }
+  html[data-look] [data-phone-page] [data-phone-cards] td:nth-child(8)::before { content: "Slip"; }
+  html[data-look] [data-phone-page] [data-phone-cards] td:nth-child(9)::before { content: "Risk"; }
+  html[data-look] [data-phone-page] [data-phone-cards] td:nth-child(n + 4) > * { justify-content: flex-start; margin-left: 0; }
+}

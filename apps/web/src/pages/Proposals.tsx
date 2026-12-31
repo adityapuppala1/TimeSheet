@@ -18,6 +18,7 @@
  *
  * WHO renders this: `App.tsx` at `/app/proposals`.
  */
+import "../components/phone/plan/rest.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -204,7 +205,7 @@ export function ProposalsPage() {
   const rows = proposals.data ?? [];
 
   return (
-    <div className="mx-auto grid w-full min-w-0 max-w-5xl gap-4 p-4 sm:p-6">
+    <div data-phone-flush className="mx-auto grid w-full min-w-0 max-w-5xl gap-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-semibold">

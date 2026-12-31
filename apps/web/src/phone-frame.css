@@ -47,6 +47,8 @@
   .phone-create.fixed { right: calc(16px + env(safe-area-inset-right)); bottom: calc(var(--phone-nav) + 16px); }
   /* An open dialog takes the finger away from everything else; a message with "Undo" stays pressable. */
   html[data-look] [data-sonner-toast] { pointer-events: auto; }
+  /* Over an open sheet a message moves to the top: the buttons of the sheet are at the bottom. */
+  html[data-look]:has(:is([role="dialog"], [role="alertdialog"])[data-state="open"]:not([data-radix-popper-content-wrapper] *)) [data-sonner-toaster] { top: calc(env(safe-area-inset-top) + 12px + var(--front-toast-height, 60px)) !important; bottom: auto !important; }
   /* A message stands above the button, so both can be pressed. */
   html:has(.phone-create.fixed) { --phone-over: 72px; }
   /* Unsaved changes ask for the same corner. */
@@ -94,6 +96,11 @@
   html[data-look] [data-phone-sheet="search"] [cmdk-input-wrapper] { padding-right: 52px; min-height: 56px; }
   /* A panel from the side is a page of its own here. */
   html[data-look] [data-phone-sheet="side"] { width: 100%; max-width: none; border: 0; }
+}
+
+/* The page that slides in must not make the screen wider for that moment. */
+@media screen and (max-width: 1023.98px) {
+  .phone-stage { overflow-x: clip; }
 }
 
 /* A tablet, an open fold, a phone on its side: the places stand at the left. */

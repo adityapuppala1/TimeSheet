@@ -1,0 +1,66 @@
+/* The ticket, the new ticket and their pickers. Only drawn inside the frame of the phone design. */
+@media screen and (max-width: 1023.98px) {
+  html[data-look] .ptk-page[data-phone-sheet] { display: flex; flex-direction: column; gap: 0; width: 100%; max-width: none; height: 100dvh; padding: 0; overflow-y: auto; overflow-x: hidden; background: hsl(var(--background)); border: 0; }
+  /* The page has its own way back. */
+  html[data-look] .ptk-page > [data-sheet-close] { display: none; }
+  .ptk-bar { position: sticky; top: 0; z-index: 25; display: flex; flex: none; align-items: center; gap: 8px; min-height: 56px; padding: calc(env(safe-area-inset-top) + 6px) 10px 6px; background: hsl(var(--card)); border-bottom: 1px solid hsl(var(--border)); }
+  .ptk-bar .phone-item-title, .ptk-bar .phone-item-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptk-icon { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 12px; }
+  .ptk-icon svg { width: 22px; height: 22px; }
+  .ptk-icon[aria-pressed="true"] { color: hsl(var(--primary)); background: hsl(var(--primary) / 0.12); }
+  .ptk-body { display: flex; flex: 1 0 auto; flex-direction: column; gap: 12px; min-width: 0; padding: 14px 16px 18px; }
+  .ptk-body > * { flex: none; min-width: 0; }
+  .ptk-body > .phone-section { margin-top: 6px; }
+  .ptk-page .phone-foot { bottom: 0; margin: 0; padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .ptk-page .phone-foot:has(.ptk-foot-small + button) { grid-template-columns: 56px minmax(0, 1fr); grid-auto-flow: row; }
+  html[data-look] .ptk-page .ptk-title { font-size: 21px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; text-align: left; }
+  .ptk-text { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+  .ptk-text :is(pre, table) { max-width: 100%; overflow-x: auto; }
+  .ptk-text img { max-width: 100%; height: auto; }
+  .ptk-hint { margin-top: 6px; font-size: 13.5px; color: hsl(var(--muted-foreground)); }
+  .ptk-bar .ptk-change { white-space: nowrap; }
+  .ptk-change { flex: none; min-width: 44px; min-height: 44px; padding-inline: 6px; border-radius: 8px; font-size: 14.5px; font-weight: 700; color: hsl(var(--primary)); }
+  html[data-look] .ptk-face { width: 38px; height: 38px; flex: none; }
+
+  html[data-look] .ptk-pick { overflow-x: hidden; }
+  .ptk-pick ul { margin-top: 8px; }
+  .ptk-pick li + li { border-top: 1px solid hsl(var(--border)); }
+  .ptk-pick li > button { display: flex; width: 100%; min-height: 52px; align-items: center; gap: 12px; padding: 8px 4px; text-align: left; border-radius: 8px; }
+
+  .ptk-folds { overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+  .ptk-fold + .ptk-fold { border-top: 1px solid hsl(var(--border)); }
+  .ptk-fold h3 > button { display: flex; width: 100%; min-height: 52px; align-items: center; gap: 10px; padding: 8px 14px; text-align: left; font-size: 15px; font-weight: 600; }
+  .ptk-fold h3 svg { flex: none; width: 18px; height: 18px; color: hsl(var(--muted-foreground)); }
+  .ptk-fold h3 svg[data-turn] { transform: rotate(180deg); }
+  .ptk-fold-body { padding: 4px 12px 14px; min-width: 0; }
+  .ptk-fold-body h4 { font-size: 14px; font-weight: 700; }
+  .ptk-chip { display: inline-flex; max-width: 100%; align-items: center; gap: 8px; min-height: 44px; padding: 0 0 0 14px; border: 1px solid hsl(var(--border)); border-radius: 22px; font-size: 14.5px; }
+  .ptk-chip:not(:has(button)) { padding-right: 14px; }
+  .ptk-chip button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
+  .ptk-chip button svg { width: 16px; height: 16px; }
+
+  /* The tools of the text editor. */
+  .ptk .ptk-body [class~="bg-muted/40"][class~="flex"] { flex-wrap: nowrap; overflow-x: auto; }
+  .ptk [class~="bg-muted/40"] > * { flex: none; }
+  .ptk [class~="bg-muted/40"] button { min-width: 44px; min-height: 44px; }
+  .ptk-body .grid { grid-template-columns: minmax(0, 1fr); }
+  .ptk-steps .grid .grid > div:not([data-step]) { display: none; }
+  .ptk .ptk-panel [class~="max-h-72"], .ptk .ptk-panel [class~="max-h-72"] > div { max-height: none; }
+
+  /* The panels of the desktop sheet, at the size of a finger and never wider than the screen. */
+  .ptk :is(.ptk-panel, .ptk-fold-body) :is(.flex, .inline-flex) { flex-wrap: wrap; min-width: 0; }
+  .ptk :is(.ptk-panel, .ptk-fold-body) .grid { grid-template-columns: minmax(0, 1fr); }
+  .ptk .ptk-body [class~="flex"][class~="flex-col"] { flex-wrap: nowrap; }
+  .ptk :is(.ptk-panel, .ptk-fold-body) :is(button:not([role="checkbox"]), a, select, input:not([type="checkbox"]), [role="combobox"]) { min-height: 44px; }
+  .ptk :is(.ptk-panel, .ptk-fold-body) :is(button:not([role="checkbox"]), a) { min-width: 44px; }
+  .ptk :is(.ptk-panel, .ptk-fold-body) input:not([type="checkbox"]) { flex: 1 1 10rem; min-width: 0; }
+  .ptk :is(.ptk-panel, .ptk-fold-body) :is(span, p) { overflow-wrap: anywhere; }
+  .ptk :is(.ptk-panel, .ptk-fold-body) [role="checkbox"] { position: relative; width: 22px; height: 22px; margin: 11px; flex: none; }
+  .ptk :is(.ptk-panel, .ptk-fold-body) [role="checkbox"]::after { content: ""; position: absolute; inset: -11px; }
+  .ptk :is(.ptk-panel, .ptk-fold-body) label:has(input[type="checkbox"]) { min-height: 44px; }
+  .ptk-steps:not([data-edit]) [data-step-acts] { display: none; }
+  .ptk-steps [data-step] > span { flex: 1 1 8rem; }
+}
+@media screen and (max-width: 1023.98px) and (prefers-reduced-motion: no-preference) {
+  .ptk-fold h3 svg { transition: transform 0.2s; }
+}

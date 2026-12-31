@@ -22,6 +22,7 @@ import { HrConfirmDialog, HrLoadError, HR_SELECT_CLASS } from "../components/peo
 import { HrEmptyState, HrPageHeader } from "../components/people/ui";
 import { SalaryGate } from "../components/salary/SalaryGate";
 import { Facts, Problem, TrialNote } from "../components/salary/salary-ui";
+import { TaxLayout } from "../components/phone/me/TaxSteps";
 import { LeavingList } from "../components/salary/tax/LeavingList";
 import { ProofFiles } from "../components/salary/tax/ProofFiles";
 import { TaxCompare } from "../components/salary/tax/TaxCompare";
@@ -97,6 +98,9 @@ function MyTax({ page, queryYear, switching, onYear, reload }: Readonly<{ page: 
   const yearId = useId();
   const write = useHrWrite<HrSalaryMyTax>("That did not go through. Try again.");
   const [asking, setAsking] = useState<Asking>(null);
+  // The regime picked and the open comparison stand here: their places are built anew when the phone is turned.
+  const [picked, setPicked] = useState<HrSalaryTaxRegime | null>(null);
+  const [comparing, setComparing] = useState(false);
   const [replacing, setReplacing] = useState<{ line: Line; claims: ClaimInput[]; previous: EmployerInput[]; keeps: boolean } | null>(null);
   /** Where the last action was, so its answer shows beside it. */
   const [at, setAt] = useState("");
@@ -226,12 +230,14 @@ function MyTax({ page, queryYear, switching, onYear, reload }: Readonly<{ page: 
   };
   const thisYear = page.year === page.years[0];
   return (
-    <>
+    <TaxLayout
+      top={
+        <>
       <TrialNote text={page.notChecked} />
       {page.years.length > 1 && (
         <div className="grid min-w-0 gap-1 sm:max-w-xs">
           <Label htmlFor={yearId}>Tax year</Label>
-          <select id={yearId} className={HR_SELECT_CLASS} value={queryYear || page.years[0]} onChange={(e) => { write.clear(); setSaved(""); onYear(e.target.value === page.years[0] ? "" : e.target.value); }}>
+          <select id={yearId} className={HR_SELECT_CLASS} value={queryYear || page.years[0]} onChange={(e) => { write.clear(); setSaved(""); setComparing(false); setPicked(null); onYear(e.target.value === page.years[0] ? "" : e.target.value); }}>
             {page.years.map((y) => <option key={y} value={y}>{taxYearName(y)}</option>)}
           </select>
         </div>
@@ -255,9 +261,12 @@ function MyTax({ page, queryYear, switching, onYear, reload }: Readonly<{ page: 
       {write.conflict && (
         <Button type="button" variant="outline" className="min-h-[44px] justify-self-start" onClick={() => { write.clear(); setAsking(null); reload().catch(() => undefined); }}>Load the latest</Button>
       )}
-
-      <RegimeCard page={page} open={open} saving={write.pending && at === "regime"} problem={at === "regime" ? write.problem : null} onSave={(regime, after) => run("regime", "Your choice is saved.", () => hrSalaryTaxApi.choose({ year: page.year, seen: page.seen, regime }), after)} />
-
+        </>
+      }
+      regime={
+      <RegimeCard page={page} picked={picked} onPick={setPicked} open={open} saving={write.pending && at === "regime"} problem={at === "regime" ? write.problem : null} onSave={(regime, after) => run("regime", "Your choice is saved.", () => hrSalaryTaxApi.choose({ year: page.year, seen: page.seen, regime }), after)} />
+      }
+      soFar={
       <WorkCard title="Tax so far">
         {page.figures === null && <p className="break-words text-sm">{page.figuresHidden}</p>}
         {page.figures && page.figures.upTo === null && <p className="text-sm text-muted-foreground">No month of this tax year is approved yet.</p>}
@@ -271,9 +280,9 @@ function MyTax({ page, queryYear, switching, onYear, reload }: Readonly<{ page: 
           />
         )}
       </WorkCard>
-
-      {page.figures !== null && thisYear && page.lastDay !== null && <TaxCompare year={page.year} version={`${page.seen}`} />}
-
+      }
+      compare={page.figures !== null && thisYear && page.lastDay !== null && <TaxCompare year={page.year} version={`${page.seen}`} open={comparing} onOpen={setComparing} />}
+      claims={
       <div ref={claimsRef} tabIndex={-1} className="focus-ring min-w-0 rounded-xl">
         <WorkCard title="Claims">
           <p className="text-sm text-muted-foreground">{PROOF_PRIVACY_TEXT}</p>
@@ -287,7 +296,8 @@ function MyTax({ page, queryYear, switching, onYear, reload }: Readonly<{ page: 
           {at === "claims" && !asking && <Problem text={write.problem} />}
         </WorkCard>
       </div>
-
+      }
+      employers={
       <div ref={employersRef} tabIndex={-1} className="focus-ring min-w-0 rounded-xl">
         <WorkCard title="Earlier employer">
           <p className="text-sm text-muted-foreground">If another employer paid you in this tax year, enter it so the tax is right.</p>
@@ -300,7 +310,9 @@ function MyTax({ page, queryYear, switching, onYear, reload }: Readonly<{ page: 
           {at === "employers" && !asking && <Problem text={write.problem} />}
         </WorkCard>
       </div>
-
+      }
+      dialogs={
+        <>
       {asking?.kind === "claim" && <ClaimSheet page={page} claim={asking.claim} saving={write.pending} problem={write.problem} onClose={close} onSave={(claims, previous, replaces) => (replaces && asking.claim ? askReplace(asking.claim, claims, previous) : save("claims", "Claim saved.", claims, previous))} />}
       {asking?.kind === "employer" && <EmployerSheet page={page} employer={asking.employer} saving={write.pending} problem={write.problem} onClose={close} onSave={(claims, previous, replaces) => (replaces && asking.employer ? askReplace(asking.employer, claims, previous) : save("employers", "Employer saved.", claims, previous))} />}
       <HrConfirmDialog
@@ -339,13 +351,14 @@ function MyTax({ page, queryYear, switching, onYear, reload }: Readonly<{ page: 
           run(line.id, "Proof removed.", () => hrSalaryTaxApi.removeProof(proof.id, page.seen), () => focusOn(isClaim(line) ? claimsRef : employersRef));
         }}
       />
-    </>
+        </>
+      }
+    />
   );
 }
 
-function RegimeCard({ page, open, saving, problem, onSave }: Readonly<{ page: HrSalaryMyTax; open: boolean; saving: boolean; problem: string | null; onSave: (regime: HrSalaryTaxRegime, after: () => void) => void }>) {
+function RegimeCard({ page, picked, onPick, open, saving, problem, onSave }: Readonly<{ page: HrSalaryMyTax; picked: HrSalaryTaxRegime | null; onPick: (regime: HrSalaryTaxRegime | null) => void; open: boolean; saving: boolean; problem: string | null; onSave: (regime: HrSalaryTaxRegime, after: () => void) => void }>) {
   const name = useId();
-  const [picked, setPicked] = useState<HrSalaryTaxRegime | null>(null);
   const selected = picked ?? page.regime;
   const chosen = page.chosenOn ? `${HR_SALARY_TAX_REGIME_LABELS[page.regime]}, chosen on ${dayName(page.chosenOn)}.` : "You have not chosen, so the new regime applies.";
   return (
@@ -353,12 +366,12 @@ function RegimeCard({ page, open, saving, problem, onSave }: Readonly<{ page: Hr
       <p className="break-words text-sm">{chosen}</p>
       {page.regimes.length === 0 && <p className="break-words text-sm">{`The tax rules for this year are not approved yet. ${RULES_WHO_TEXT}`}</p>}
       {page.regimes.length > 0 && (
-        <form className="grid min-w-0 gap-2" onSubmit={(e) => { e.preventDefault(); if (open) onSave(selected, () => setPicked(null)); }}>
+        <form className="grid min-w-0 gap-2" onSubmit={(e) => { e.preventDefault(); if (open) onSave(selected, () => onPick(null)); }}>
           <fieldset className="grid min-w-0 gap-1" disabled={!open}>
             <legend className="mb-1 text-sm font-medium">Your regime for this tax year</legend>
             {page.regimes.map((r) => (
               <label key={r} className="flex min-h-[44px] items-center gap-3 text-sm">
-                <input type="radio" className="h-5 w-5 shrink-0 accent-primary" name={name} checked={selected === r} onChange={() => setPicked(r)} />
+                <input type="radio" className="h-5 w-5 shrink-0 accent-primary" name={name} checked={selected === r} onChange={() => onPick(r)} />
                 <span>{HR_SALARY_TAX_REGIME_LABELS[r]}</span>
               </label>
             ))}

@@ -1,4 +1,5 @@
 /** /app/people/salary/runs/:id: one month's run. What may be done comes from the server (`can`, `blockers`); nothing is decided here. */
+import { ActsBar } from "../components/phone/money/parts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Calculator } from "lucide-react";
 import { useRef, useState } from "react";
@@ -22,6 +23,8 @@ import { Input } from "../components/ui/input";
 import { Skeleton } from "../components/ui/skeleton";
 import { approveHint, dayName, inr, monthName, needsNote, openNotes, people, pollMs, progressText, readsRuns, reasonText, RUN_STEPS, runStep, sortUnusual, stateName, today } from "../lib/hr-salary";
 import { useSalaryAccess } from "../lib/use-hr-salary";
+import { usePhoneFrame } from "../lib/phone-look";
+import { useCloseGuard } from "../components/salary/use-close-guard";
 import { useAuthStore } from "../store/auth";
 import { HR_SALARY_KEY, SALARY_QUERY, hrSalaryApi } from "../services/hr-salary-api";
 
@@ -161,14 +164,14 @@ function Run({ run, access, reload }: Readonly<{ run: HrSalaryRunView; access: H
         )}
         {run.state === "APPROVED" && <NoteBox>Pay outside TimeSphere, then record the day and the reference here. TimeSphere pays nobody.</NoteBox>}
         <Problem text={asking ? null : write.problem} />
-        <div className="flex flex-wrap gap-2">
+        <ActsBar className="flex flex-wrap gap-2">
           {run.can.calculate && <Button className="min-h-[44px]" variant={workedOut ? "outline" : "default"} disabled={write.pending} onClick={() => act(() => hrSalaryApi.calculate(run.id, run.seen), toNext)}>{workedOut ? "Work out again" : "Work out"}</Button>}
           {run.can.send && <Button className="min-h-[44px]" onClick={() => open({ kind: "send" })}>Send for approval</Button>}
           {run.can.approve && <Button className="min-h-[44px]" onClick={() => open({ kind: "approve" })}>Approve…</Button>}
           {run.can.sendBack && <Button variant="outline" className="min-h-[44px]" onClick={() => open({ kind: "back" })}>Send back</Button>}
           {run.can.markPaid && <Button className="min-h-[44px]" onClick={() => open({ kind: "paid" })}>Record payment</Button>}
           {run.can.discard && <Button variant="ghost" className="min-h-[44px]" onClick={() => open({ kind: "discard" })}>Throw away</Button>}
-        </div>
+        </ActsBar>
       </WorkCard>
       </section>
 
@@ -297,10 +300,15 @@ function PaidSheet({ month, saving, problem, dayRefused, onDay, onClose, onSubmi
     setTried(true);
     if (paidOn && reference.trim()) onSubmit(paidOn, reference.trim());
   };
+  const guard = useCloseGuard([paidOn, reference], onClose);
+  const close = usePhoneFrame() ? guard.close : onClose;
   return (
-    <HrSheetForm title="Record payment" description={`For a payment made outside TimeSphere for ${monthName(month)}. This only records it.`} action="Record" saving={saving} problem={dayRefused ? null : problem} onClose={onClose} onSubmit={submit}>
-      <HrField label="Paid on" required error={(tried && !paidOn ? "Choose a date." : undefined) ?? (dayRefused ? (problem ?? undefined) : undefined)}>{(p) => <Input {...p} type="date" className="min-h-[44px]" min={`${month}-01`} max={today()} value={paidOn} onChange={(e) => { onDay(); setPaidOn(e.target.value); }} />}</HrField>
-      <HrField label="Reference of the payment" required error={tried && !reference.trim() ? "Enter the reference." : undefined}>{(p) => <Input {...p} className="min-h-[44px]" maxLength={80} value={reference} onChange={(e) => setReference(e.target.value)} />}</HrField>
-    </HrSheetForm>
+    <>
+      <HrSheetForm title="Record payment" description={`For a payment made outside TimeSphere for ${monthName(month)}. This only records it.`} action="Record" saving={saving} problem={dayRefused ? null : problem} onClose={close} onSubmit={submit}>
+        <HrField label="Paid on" required error={(tried && !paidOn ? "Choose a date." : undefined) ?? (dayRefused ? (problem ?? undefined) : undefined)}>{(p) => <Input {...p} type="date" className="min-h-[44px]" min={`${month}-01`} max={today()} value={paidOn} onChange={(e) => { onDay(); setPaidOn(e.target.value); }} />}</HrField>
+        <HrField label="Reference of the payment" required error={tried && !reference.trim() ? "Enter the reference." : undefined}>{(p) => <Input {...p} className="min-h-[44px]" maxLength={80} value={reference} onChange={(e) => setReference(e.target.value)} />}</HrField>
+      </HrSheetForm>
+      {guard.dialog}
+    </>
   );
 }

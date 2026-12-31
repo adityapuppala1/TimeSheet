@@ -9,6 +9,8 @@ import { ChooseSheet } from "../components/benefits/ChooseSheet";
 import { EventSheet } from "../components/benefits/EventSheet";
 import { FamilySheet } from "../components/benefits/FamilySheets";
 import { NomineesSheet } from "../components/benefits/NomineesSheet";
+import { PhoneSection } from "../components/phone/kit";
+import { RowsWithSheet } from "../components/phone/me/RowsWithSheet";
 import { HrProblem } from "../components/hiring/HrConflict";
 import { Facts, Load } from "../components/joining/joining-ui";
 import { useHrWrite } from "../components/joining/use-hr-write";
@@ -18,6 +20,7 @@ import { Button } from "../components/ui/button";
 import { toast } from "../components/ui/toaster";
 import { amountRows, choiceNext, choiceTitle, coverGroup, editableNominees, occasionKey, type CoverGroup } from "../lib/hr-benefits";
 import { longDay } from "../lib/hr-requisitions";
+import { usePhoneFrame } from "../lib/phone-look";
 import { runInBackground } from "../lib/run-in-background";
 import { HR_MY_BENEFITS_KEY, hrBenefitsApi } from "../services/hr-benefits-api";
 
@@ -26,7 +29,9 @@ export function MyBenefitsPage() {
   const [params] = useSearchParams();
   const [choosing, setChoosing] = useState<string | null>(null);
   const [sheet, setSheet] = useState<"family" | "event" | null>(null);
+  const [nominating, setNominating] = useState<string | null>(null);
   const mine = q.data;
+  const nominated = mine?.choices.find((c) => c.id === nominating);
   // A notice links to one window: that one stands first in the sheet.
   const wanted = mine?.occasions.find((o) => o.occasion.kind === "YEARLY" && o.occasion.windowId === params.get("window"));
   return (
@@ -45,11 +50,12 @@ export function MyBenefitsPage() {
         }
       />
       <Load q={q} fallback="Your benefits could not be loaded.">
-        {(data) => <Body mine={data} first={wanted ? occasionKey(wanted.occasion) : ""} onChoose={setChoosing} />}
+        {(data) => <Body mine={data} first={wanted ? occasionKey(wanted.occasion) : ""} onChoose={setChoosing} onNominees={setNominating} />}
       </Load>
       {choosing !== null && mine && <ChooseSheet mine={mine} start={choosing} onClose={() => setChoosing(null)} />}
       {sheet === "family" && mine && <FamilySheet family={mine.family} today={mine.today} onClose={() => setSheet(null)} />}
       {sheet === "event" && mine && <EventSheet today={mine.today} onClose={() => setSheet(null)} />}
+      {nominated && mine && <NomineesSheet choice={nominated} today={mine.today} onClose={() => setNominating(null)} />}
     </div>
   );
 }
@@ -60,7 +66,7 @@ function occasionHeading(o: HrMyBenefits["occasions"][number]): string {
   return o.occasion.kind === "LIFE_EVENT" ? `${label}: ${o.title}` : label;
 }
 
-function Body({ mine, first, onChoose }: Readonly<{ mine: HrMyBenefits; first: string; onChoose: (occasion: string) => void }>) {
+function Body({ mine, first, onChoose, onNominees }: Readonly<{ mine: HrMyBenefits; first: string; onChoose: (occasion: string) => void; onNominees: (choiceId: string) => void }>) {
   const of = (group: CoverGroup) => mine.choices.filter((c) => coverGroup(c, mine.today) === group);
   const [waiting, current, coming, past] = [of("waiting"), of("current"), of("coming"), of("past")];
   const open = [...mine.occasions].sort((a, b) => Number(occasionKey(b.occasion) === first) - Number(occasionKey(a.occasion) === first));
@@ -85,9 +91,9 @@ function Body({ mine, first, onChoose }: Readonly<{ mine: HrMyBenefits; first: s
       ))}
       {mine.event && <EventLine event={mine.event} />}
       {mine.choices.length === 0 && open.length === 0 && <HrEmptyState title="You have no benefits yet" description="When you can choose, it shows here. After a change in your life, such as a marriage or a birth, use Something changed." />}
-      <Group title="Waiting for approval" items={waiting} mine={mine} />
-      <Group title="What you have" items={current} mine={mine} />
-      <Group title="Starting later" items={coming} mine={mine} />
+      <Group title="Waiting for approval" items={waiting} mine={mine} onNominees={onNominees} />
+      <Group title="What you have" items={current} mine={mine} onNominees={onNominees} />
+      <Group title="Starting later" items={coming} mine={mine} onNominees={onNominees} />
       {past.length > 0 && <Past items={past} />}
     </div>
   );
@@ -116,26 +122,42 @@ function EventLine({ event }: Readonly<{ event: NonNullable<HrMyBenefits["event"
   );
 }
 
-function Group({ title, items, mine }: Readonly<{ title: string; items: HrBenefitChoiceDetail[]; mine: HrMyBenefits }>) {
+/** On its row: what it costs the person a month, or else what happens next. */
+function rowText(c: HrBenefitChoiceDetail): string {
+  if (!c.amounts) return choiceNext(c);
+  const [label, value] = amountRows(c.amounts)[0];
+  return `${label}: ${value}`;
+}
+
+function Group({ title, items, mine, onNominees }: Readonly<{ title: string; items: HrBenefitChoiceDetail[]; mine: HrMyBenefits; onNominees: (choiceId: string) => void }>) {
+  const phone = usePhoneFrame();
   if (items.length === 0) return null;
+  if (phone) {
+    const rows = items.map((c) => ({ id: c.id, icon: HeartPulse, tone: "good" as const, title: choiceTitle(c), text: rowText(c), state: <BenefitStatusBadge status={c.status} />, body: <Cover c={c} mine={mine} onNominees={onNominees} /> }));
+    return (
+      <PhoneSection title={title}>
+        <RowsWithSheet label={title} rows={rows} />
+      </PhoneSection>
+    );
+  }
   return (
     <section aria-label={title} className="grid min-w-0 gap-3">
       <h2 className="text-sm font-semibold">{title}</h2>
       <ul className="grid min-w-0 grid-cols-1 items-start gap-3 lg:grid-cols-2">
-        {items.map((c, i) => <li key={c.id} {...revealProps(i, "min-w-0")}><Cover c={c} mine={mine} /></li>)}
+        {items.map((c, i) => <li key={c.id} {...revealProps(i, "min-w-0")}><Cover c={c} mine={mine} onNominees={onNominees} /></li>)}
       </ul>
     </section>
   );
 }
 
-function Cover({ c, mine }: Readonly<{ c: HrBenefitChoiceDetail; mine: HrMyBenefits }>) {
+function Cover({ c, mine, onNominees }: Readonly<{ c: HrBenefitChoiceDetail; mine: HrMyBenefits; onNominees: (choiceId: string) => void }>) {
   const qc = useQueryClient();
   const id = useId();
   const write = useHrWrite<HrMyBenefits>("Could not take it back. Try again.");
-  const [open, setOpen] = useState<"nominees" | "back" | null>(null);
+  const [asking, setAsking] = useState(false);
   const plan = mine.plans.find((p) => p.id === c.planId);
   const takeBack = () => {
-    setOpen(null);
+    setAsking(false);
     write.run(() => hrBenefitsApi.takeBack(c.id, c.version), (next) => {
       qc.setQueryData(HR_MY_BENEFITS_KEY, next);
       toast.success("Taken back.");
@@ -162,12 +184,11 @@ function Cover({ c, mine }: Readonly<{ c: HrBenefitChoiceDetail; mine: HrMyBenef
       <HrProblem text={write.problem} onReload={write.conflict ? () => runInBackground(qc.invalidateQueries({ queryKey: HR_MY_BENEFITS_KEY })) : undefined} />
       {(nominees || c.status === "SUBMITTED") && (
         <div className="flex min-w-0 flex-wrap gap-2">
-          {nominees && <Button variant="outline" className="min-h-[44px]" aria-label={`Change nominees of ${choiceTitle(c)}`} onClick={() => setOpen("nominees")}>Change nominees</Button>}
-          {c.status === "SUBMITTED" && <Button variant="ghost" className="min-h-[44px]" aria-label={`Take back ${choiceTitle(c)}`} disabled={write.pending} onClick={() => setOpen("back")}>Take back</Button>}
+          {nominees && <Button variant="outline" className="min-h-[44px]" aria-label={`Change nominees of ${choiceTitle(c)}`} onClick={() => onNominees(c.id)}>Change nominees</Button>}
+          {c.status === "SUBMITTED" && <Button variant="ghost" className="min-h-[44px]" aria-label={`Take back ${choiceTitle(c)}`} disabled={write.pending} onClick={() => setAsking(true)}>Take back</Button>}
         </div>
       )}
-      {open === "nominees" && <NomineesSheet choice={c} today={mine.today} onClose={() => setOpen(null)} />}
-      <HrConfirmDialog open={open === "back"} title="Take back this choice?" body="HR will not decide on it. You can choose again while the days are open." action="Take back" onConfirm={takeBack} onClose={() => setOpen(null)} />
+      <HrConfirmDialog open={asking} title="Take back this choice?" body="HR will not decide on it. You can choose again while the days are open." action="Take back" onConfirm={takeBack} onClose={() => setAsking(false)} />
     </article>
   );
 }

@@ -31,6 +31,7 @@ import { Card, CardContent, CardDescription, CardFrameContext, CardTitle } from 
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { cn } from "../../lib/utils";
+import { usePhoneFrame } from "../../lib/phone-look";
 
 /* ── Status ───────────────────────────────────────────────────────────────────────────────────
    Four states. The distinction that matters is between "ready" (set up, switched off on purpose)
@@ -99,8 +100,18 @@ export function SectionBoard({
   aside?: ReactNode;
   columns?: 3 | 4;
 }) {
+  const phone = usePhoneFrame();
   const groups = [...new Set(entries.map((e) => e.group ?? ""))];
   const grid = cn("grid gap-3 sm:grid-cols-2", columns === 4 ? "lg:grid-cols-3 xl:grid-cols-4" : "xl:grid-cols-3");
+  // On the phone the folding sections below are the list; a second list of the same things would only push them down.
+  if (phone) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-0 flex-1 text-sm text-muted-foreground">{summary}</p>
+        {aside}
+      </div>
+    );
+  }
   return (
     <Card className="overflow-hidden" data-settings-board>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-4 py-3 sm:px-5">
@@ -159,6 +170,7 @@ export function SettingsSection({
   state,
   stateLabel,
   Icon,
+  value,
   open,
   onToggle,
   actions,
@@ -172,12 +184,15 @@ export function SettingsSection({
   state: SectionState;
   stateLabel?: string;
   Icon: SectionIcon;
+  /** The board's figure. The phone has no board, so the section says it. */
+  value?: string;
   open: boolean;
   onToggle: () => void;
   /** Header-level controls (a switch, a count) that must work without opening the section. */
   actions?: ReactNode;
   children: ReactNode;
 }) {
+  const phone = usePhoneFrame();
   return (
     <Card
       id={`${prefix}-section-${id}`}
@@ -190,7 +205,7 @@ export function SettingsSection({
           would leave the section without a heading for a screen reader or a test to find). The
           button's ::after stretches over the whole header so the entire row is the click target;
           the actions slot sits above that overlay so its switch keeps its own click. */}
-      <div className="relative flex items-start gap-3 p-4 sm:p-5 transition-colors hover:bg-muted/40">
+      <div className={cn("relative flex items-start gap-3 transition-colors hover:bg-muted/40", phone ? "p-3" : "p-4 sm:p-5")}>
         <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-lg transition-colors", state === "live" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")}>
           <Icon className="h-5 w-5" />
         </span>
@@ -207,7 +222,8 @@ export function SettingsSection({
             </button>
             <StatusChip state={state} label={stateLabel} />
           </h3>
-          <p className="mt-1 text-sm leading-6 text-muted-foreground">{blurb}</p>
+          {phone && value && <p className="mt-0.5 text-sm font-semibold break-words tabular-nums">{value}</p>}
+          {(!phone || open) && <p className="mt-1 text-sm leading-6 text-muted-foreground">{blurb}</p>}
         </div>
         <ChevronDown className={cn("mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none", open && "rotate-180")} aria-hidden />
         {actions && <div className="relative z-10 shrink-0 pt-1">{actions}</div>}

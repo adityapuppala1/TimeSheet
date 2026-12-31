@@ -27,6 +27,7 @@
  */
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useAreaPoll } from "./settings/settings-area";
 import { Activity, AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Database, Gauge, Pause, Play, RefreshCw, Server, Timer } from "lucide-react";
 import {
   Bar,
@@ -110,6 +111,7 @@ function useLiveRefresh() {
     }
   });
   const [tick, setTick] = useState(0);
+  const poll = useAreaPoll(LIVE_INTERVAL_MS);
   useEffect(() => {
     if (!live) return;
     const timer = setInterval(() => setTick((t) => t + 1), 1000);
@@ -124,7 +126,7 @@ function useLiveRefresh() {
       /* private mode — the choice just does not persist */
     }
   };
-  const refetchInterval: number | false = live ? LIVE_INTERVAL_MS : false;
+  const refetchInterval: number | false = live && poll;
   return { live, toggleLive, tick, refetchInterval };
 }
 

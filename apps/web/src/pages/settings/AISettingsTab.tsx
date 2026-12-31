@@ -349,7 +349,7 @@ export function AISettingsTab({ readOnly }: { readOnly: boolean }) {
   const byId = (id: string) => visibleBoard.find((b) => b.id === id)!;
   const section = (id: string) => {
     const entry = byId(id);
-    return { id, prefix: PREFIX, name: entry.name, blurb: entry.blurb, state: entry.state, stateLabel: entry.stateLabel, Icon: entry.Icon, open: sections.isOpen(id), onToggle: () => sections.toggle(id) };
+    return { id, prefix: PREFIX, name: entry.name, blurb: entry.blurb, state: entry.state, stateLabel: entry.stateLabel, Icon: entry.Icon, value: entry.value, open: sections.isOpen(id), onToggle: () => sections.toggle(id) };
   };
 
   return (

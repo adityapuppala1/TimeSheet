@@ -16,6 +16,7 @@ import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, ExternalLink, Receipt } from "lucide-react";
 import { useSearchParams } from "react-router";
+import { usePhoneFrame } from "../../lib/phone-look";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
@@ -108,6 +109,7 @@ export function BillingSettingsCard({ readOnly }: { readOnly: boolean }) {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const outcome = searchParams.get("billing");
+  const phone = usePhoneFrame();
   // StrictMode runs effects twice on mount with identical props, and the URL is only cleaned on the
   // render AFTER `setSearchParams` — so without this the customer gets two identical toasts.
   const announced = useRef(false);
@@ -135,6 +137,8 @@ export function BillingSettingsCard({ readOnly }: { readOnly: boolean }) {
       (params) => {
         const next = new URLSearchParams(params);
         next.delete("billing");
+        // On the phone the address decides which area is open, and the marker was what named this one.
+        if (phone) next.set("tab", "billing");
         return next;
       },
       { replace: true }

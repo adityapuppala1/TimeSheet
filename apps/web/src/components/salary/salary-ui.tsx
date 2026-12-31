@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { HR_SALARY_RUN_STATE_LABELS, type HrSalaryAttendanceGap, type HrSalaryDayPart, type HrSalaryRunState } from "@timesheet/shared";
 import { dayName, RUN_TONE } from "../../lib/hr-salary";
+import { usePhoneFrame } from "../../lib/phone-look";
 import { cn } from "../../lib/utils";
 import { NoteBox, Tag } from "../exit-work/exit-ui";
 import { HrField, HrSheetForm } from "../people/hr-org-ui";
@@ -61,13 +62,15 @@ export function ReasonSheet({ title, description, about, label, action, initial 
   const [text, setText] = useState(initial);
   const [missing, setMissing] = useState(false);
   const guard = useCloseGuard(text, onClose);
+  // The phone design's sheet is easily pushed away, so there every typed reason is asked about.
+  const asks = usePhoneFrame() || guarded;
   const submit = () => {
     if (!optional && text.trim() === "") return setMissing(true);
     onSubmit(text.trim());
   };
   return (
     <>
-      <HrSheetForm title={title} description={description} action={action} saving={saving} problem={problem} onClose={guarded ? guard.close : onClose} onSubmit={submit}>
+      <HrSheetForm title={title} description={description} action={action} saving={saving} problem={problem} onClose={asks ? guard.close : onClose} onSubmit={submit}>
         {about && <p className="break-words text-sm">{about}</p>}
         <HrField label={label} required={!optional} error={missing && text.trim() === "" ? "Write a few words." : undefined}>
           {(p) => <Textarea {...p} maxLength={500} rows={4} value={text} onChange={(e) => setText(e.target.value)} />}

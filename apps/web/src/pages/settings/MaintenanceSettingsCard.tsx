@@ -60,6 +60,7 @@ import { DateTimePicker, buildTimeSlots } from "../../components/ui/date-picker"
 import { ServerHealthCard } from "./ServerHealthCard";
 import { ServiceStatusPage } from "../../components/ServiceStatusPage";
 import { ApiPerformancePanel } from "../../components/ApiPerformancePanel";
+import { useAreaPoll } from "../../components/settings/settings-area";
 import { EmptyState } from "../../components/ui/empty-state";
 
 /** ISO from the API → the local "YYYY-MM-DDTHH:mm" the draft holds. Manual formatting because
@@ -221,10 +222,11 @@ interface Draft {
 
 export function MaintenanceSettingsCard({ readOnly }: { readOnly: boolean }) {
   const queryClient = useQueryClient();
+  const refetchInterval = useAreaPoll(30_000);
   const adminView = useQuery({
     queryKey: ["maintenance", "admin"],
     queryFn: maintenanceApi.admin,
-    refetchInterval: 30_000
+    refetchInterval
   });
 
   /*

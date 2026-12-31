@@ -21,6 +21,9 @@ import { toast } from "../components/ui/toaster";
 import { LeaversLine } from "../components/exit-work/LeaversLine";
 import { HrPositionDetailSheet } from "../components/people/HrPositionDetailSheet";
 import { useTimesheetDecision } from "../components/useTimesheetDecision";
+import { PhoneApprovals } from "../components/phone/team/PhoneApprovals";
+import { useTimesheetChoice } from "../components/phone/team/useTimesheetChoice";
+import { usePhoneFrame } from "../lib/phone-look";
 import { APPROVAL_TYPE_LABELS, approvalFilterTabs, waitingLabel, type ApprovalDecision as Decision } from "../lib/my-approvals";
 import { useApprovalSources } from "../components/useApprovalSources";
 import { serverMessage } from "../lib/payroll";
@@ -38,6 +41,7 @@ export function MyApprovalsPage() {
   const [params, setParams] = useSearchParams();
   const [rejecting, setRejecting] = useState<Rejecting | null>(null);
   const timesheet = useTimesheetDecision();
+  const phone = usePhoneFrame();
   const positionId = params.get("position");
 
   const decide = useMutation({
@@ -67,9 +71,53 @@ export function MyApprovalsPage() {
   const failed = shown.filter((s) => s.error);
   const more = shown.filter((s) => s.total > s.rows.length && s.rows.length > 0);
   const busy = decide.isPending || timesheet.isDeciding;
+  const choice = useTimesheetChoice(rows, timesheet, phone);
   const now = new Date();
 
+  const showType = (v: string) => {
+    const next = new URLSearchParams(params);
+    if (v === "all") next.delete("type");
+    else next.set("type", v);
+    setParams(next, { replace: true });
+  };
+  const dialogs = (
+    <>
+      {rejecting && <RejectDialog name={rejecting.name} what={rejecting.decision.what} saving={decide.isPending} onClose={() => setRejecting(null)} onReject={(note) => decide.mutate({ decision: rejecting.decision, verdict: "REJECT", note })} />}
+      {timesheet.dialogs}
+      {choice.dialogs}
+      {positionId && (
+        <HrPositionDetailSheet
+          positionId={positionId}
+          canHireHere={false}
+          onClose={() => {
+            const next = new URLSearchParams(params);
+            next.delete("position");
+            setParams(next, { replace: true });
+          }}
+        />
+      )}
+    </>
+  );
+
+  const phonePage = phone && (
+    <PhoneApprovals
+      tabs={tabs}
+      filter={filter}
+      onFilter={showType}
+      rows={rows}
+      failed={failed}
+      loading={loading}
+      more={more}
+      busy={busy}
+      delegateTo={leaveOn ? TEAM_APPROVALS : undefined}
+      choice={choice}
+    />
+  );
+
+  // The dialogs stand at one place beside both layouts: turning the phone must not lose a half-written reason.
   return (
+    <>
+      {phonePage || (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader
         title="My approvals"
@@ -89,12 +137,7 @@ export function MyApprovalsPage() {
       <LeaversLine />
       <Tabs
         value={filter}
-        onValueChange={(v) => {
-          const next = new URLSearchParams(params);
-          if (v === "all") next.delete("type");
-          else next.set("type", v);
-          setParams(next, { replace: true });
-        }}
+        onValueChange={showType}
         className="grid min-w-0 gap-4"
       >
         <HrTabsList className="h-auto w-full flex-wrap justify-start sm:w-fit">
@@ -174,21 +217,10 @@ export function MyApprovalsPage() {
           ))}
         </TabsContent>
       </Tabs>
-
-      {rejecting && <RejectDialog name={rejecting.name} what={rejecting.decision.what} saving={decide.isPending} onClose={() => setRejecting(null)} onReject={(note) => decide.mutate({ decision: rejecting.decision, verdict: "REJECT", note })} />}
-      {timesheet.dialogs}
-      {positionId && (
-        <HrPositionDetailSheet
-          positionId={positionId}
-          canHireHere={false}
-          onClose={() => {
-            const next = new URLSearchParams(params);
-            next.delete("position");
-            setParams(next, { replace: true });
-          }}
-        />
-      )}
     </div>
+      )}
+      {dialogs}
+    </>
   );
 }
 

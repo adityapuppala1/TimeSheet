@@ -1,0 +1,32 @@
+/* The parts of HR's phone pages that the kit does not have. Only drawn inside a usePhoneFrame() branch. */
+.ph-page { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.ph-search { position: relative; margin-top: 12px; }
+.ph-search svg { position: absolute; left: 12px; top: 50%; translate: 0 -50%; width: 18px; height: 18px; color: hsl(var(--muted-foreground)); pointer-events: none; }
+html[data-look] .ph-search input { min-height: 48px; padding-left: 38px; background: hsl(var(--card)); color: hsl(var(--foreground)); }
+.ph-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.ph-bar :is(a, button) { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 15px; border: 1px solid hsl(var(--border)); border-radius: 22px; background: hsl(var(--card)); font-size: 14.5px; font-weight: 600; }
+.ph-face { flex: none; width: 40px; height: 40px; }
+.ph-head { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.ph-head > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ph-head h1 { font-size: 24px; line-height: 1.2; }
+.ph-head p { color: hsl(var(--muted-foreground)); font-size: 14.5px; line-height: 1.4; }
+.ph-big-face { flex: none; width: 56px; height: 56px; }
+.ph-facts { border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+.ph-facts > div { padding: 11px 14px; min-width: 0; }
+.ph-facts > div + div { border-top: 1px solid hsl(var(--border)); }
+.ph-facts dt { font-size: 13px; color: hsl(var(--muted-foreground)); }
+.ph-facts dd { font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.ph-hero-big { margin-top: 10px; font-family: var(--look-heading), sans-serif; font-size: 34px; font-weight: 700; line-height: 1.15; }
+.ph-act { padding: 12px 14px; }
+.ph-act + .ph-act { border-top: 1px solid hsl(var(--border)); }
+.ph-act > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.ph-ring-card { display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+.ph-ring-card > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+.ph-steps { border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+.ph-steps li + li { border-top: 1px solid hsl(var(--border)); }
+.ph-steps button { display: flex; width: 100%; align-items: center; gap: 12px; min-height: 56px; padding: 10px 14px; text-align: left; }
+.ph-dot { flex: none; width: 12px; height: 12px; border: 2px solid hsl(var(--muted-foreground)); border-radius: 50%; }
+li[data-state="done"] .ph-dot { border-color: hsl(var(--success)); background: hsl(var(--success)); }
+li[data-state="now"] .ph-dot { border-color: hsl(var(--primary)); box-shadow: 0 0 0 3px hsl(var(--primary) / 0.18); }
+li[data-state="late"] .ph-dot { border-color: hsl(var(--destructive)); }
+.ph-marks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }

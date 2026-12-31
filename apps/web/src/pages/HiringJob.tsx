@@ -13,6 +13,9 @@ import { HrPager } from "../components/hiring/HrPager";
 import { HrResumeUploadStart } from "../components/hiring/HrResumeUploadStart";
 import { HrServiceCard, useHrServicesOn } from "../components/hiring/HrServiceCard";
 import { HrShareSheet } from "../components/hiring/HrShareDialog";
+import { ActionBar, MoreActs } from "../components/phone/hire/HireActs";
+import { Figures } from "../components/phone/kit";
+import { usePhoneFrame } from "../lib/phone-look";
 import { HrField, HrLoadError, HrSheetForm, HR_SELECT_CLASS } from "../components/people/hr-org-ui";
 import { HrEmptyState, HrPageHeader, HrStatTile, HrTabsList } from "../components/people/ui";
 import { Badge } from "../components/ui/badge";
@@ -58,6 +61,7 @@ function Job({ job }: Readonly<{ job: HrJobView }>) {
   const [problem, setProblem] = useState<string | null>(null);
   const [tab, setTab] = useState("board");
   const [search, setSearch] = useState("");
+  const phone = usePhoneFrame();
   const [source, setSource] = useState("");
   const q = useDebouncedValue(search.trim(), 250);
   const filters = { q: q || undefined, source: source || undefined };
@@ -91,8 +95,8 @@ function Job({ job }: Readonly<{ job: HrJobView }>) {
     <Button variant={primary ? "default" : "outline"} className="min-h-[44px]" disabled={act.isPending} onClick={() => act.mutate(action)}>{label}</Button>
   );
   const description = [job.code, job.location, job.openings === 1 ? "1 opening" : `${job.openings} openings`, job.hiringManager ? `Hiring manager: ${job.hiringManager.name}` : ""].filter(Boolean).join(" · ");
-  const actions = (
-    <div className="flex min-w-0 flex-wrap gap-2">
+  const rest = (
+    <>
       {job.publicPath && (
         <Button variant="outline" className="min-h-[44px]" onClick={() => setSheet("share")}>
           <Link2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
@@ -117,19 +121,26 @@ function Job({ job }: Readonly<{ job: HrJobView }>) {
           Upload résumés
         </Button>
       )}
-      {job.can.addCandidate && (
-        <Button className="min-h-[44px]" onClick={() => setSheet("add")}>
-          <UserPlus className="mr-1.5 h-4 w-4" aria-hidden="true" />
-          Add candidate
-        </Button>
-      )}
+    </>
+  );
+  const add = job.can.addCandidate && (
+    <Button className="min-h-[44px]" onClick={() => setSheet("add")}>
+      <UserPlus className="mr-1.5 h-4 w-4" aria-hidden="true" />
+      Add candidate
+    </Button>
+  );
+  const hasRest = [job.publicPath, plan.data, job.can.edit, job.can.open, job.can.hold, job.can.resume, job.can.close, job.can.addCandidate].some(Boolean);
+  const actions = (
+    <div className="flex min-w-0 flex-wrap gap-2">
+      {rest}
+      {add}
     </div>
   );
 
   return (
     <>
       <Enter>
-        <HrPageHeader title={job.title} icon={Briefcase} description={description} crumbLabel={job.code} actions={actions} />
+        <HrPageHeader title={job.title} icon={Briefcase} description={description} crumbLabel={job.code} actions={phone ? undefined : actions} />
       </Enter>
       <Enter delay={0.05} className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
         <Badge variant={JOB_STATUS_VARIANTS[job.status]}>{HR_JOB_STATUS_LABELS[job.status]}</Badge>
@@ -139,13 +150,14 @@ function Job({ job }: Readonly<{ job: HrJobView }>) {
       </Enter>
       {job.status === "CLOSED" && job.active > 0 && <p role="status" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">{`${job.active} still need an answer. Nobody was rejected when the job closed.`}</p>}
       {problem && <p role="alert" className="rounded-lg border border-destructive/30 px-3 py-2 text-sm text-destructive">{problem}</p>}
-      <Enter delay={0.1} className={`grid min-w-0 grid-cols-2 gap-2 ${offers.data ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
+      {phone && <PhoneJobFigures job={job} out={offers.data ? out.length : null} expires={soonest?.expiresSoon ? expiryWord(soonest.expiresOn) : null} />}
+      {!phone && <Enter delay={0.1} className={`grid min-w-0 grid-cols-2 gap-2 ${offers.data ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
         <HrStatTile label="Active candidates" value={job.active} icon={<Users className="h-4 w-4" />} hint={`of ${job.totalApplications} applications`} />
         <HrStatTile label="Days open" value={job.daysOpen} icon={<CalendarDays className="h-4 w-4" />} hint={`Hire by ${longDay(job.hireBy)}`} />
         <HrStatTile label="Waiting on us" value={job.waiting} icon={<Clock className="h-4 w-4" />} tone={job.waiting > 0 ? "warning" : "default"} hint="Past the reply time" />
         {offers.data && <HrStatTile label="Offers out" value={out.length} icon={<FileText className="h-4 w-4" />} hint={soonest?.expiresSoon ? `expires ${expiryWord(soonest.expiresOn)}` : "waiting for an answer"} />}
         <HrStatTile label="Hired" value={job.hired} icon={<UserCheck className="h-4 w-4" />} hint={`of ${job.openings}`} />
-      </Enter>
+      </Enter>}
       {job.can.email && <HrNextSteps jobId={job.id} interviews={interviews.data} offers={offers.data} />}
       <Enter delay={0.15} className="min-w-0">
       <Tabs value={tab} onValueChange={setTab} className="min-w-0">
@@ -184,7 +196,30 @@ function Job({ job }: Readonly<{ job: HrJobView }>) {
       {sheet === "upload" && <HrResumeUploadStart job={job} onClose={() => setSheet(null)} />}
       {sheet === "close" && <CloseSheet job={job} onClose={() => setSheet(null)} />}
       {sheet === "plan" && <HrJobPlanSheet jobId={job.id} onClose={() => setSheet(null)} />}
+      {phone && (hasRest || add) && (
+        <ActionBar className="">
+          {hasRest && <MoreActs title={job.title}>{rest}</MoreActs>}
+          {add}
+        </ActionBar>
+      )}
     </>
+  );
+}
+
+function PhoneJobFigures({ job, out, expires }: Readonly<{ job: HrJobView; out: number | null; expires: string | null }>) {
+  return (
+    <div className="grid gap-2">
+      <Figures
+        of={[
+          { value: job.active, label: "Active candidates" },
+          { value: job.waiting, label: "Waiting on us" },
+          ...(out === null ? [] : [{ value: out, label: "Offers out" }]),
+          { value: `${job.hired} of ${job.openings}`, label: "Hired" }
+        ]}
+      />
+      <p className="text-sm text-muted-foreground">{`Applications: ${job.totalApplications}. Days open: ${job.daysOpen}. Hire by ${longDay(job.hireBy)}.`}</p>
+      {expires && <p className="text-sm text-warning-ink">{`An offer expires ${expires}.`}</p>}
+    </div>
   );
 }
 

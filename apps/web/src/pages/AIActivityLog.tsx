@@ -20,6 +20,9 @@ import { DataTable } from "../components/ui/data-table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { toast } from "../components/ui/toaster";
 import { projectApi, ticketApi, type AiFeedbackValue, type TicketRow } from "../services/api";
+import { QueryError } from "../components/QueryState";
+import { usePhoneFrame } from "../lib/phone-look";
+import "../components/phone/admin/admin.css";
 import { PageHeader } from "../components/PageHeader";
 
 const PRIORITY_VARIANT: Record<string, BadgeProps["variant"]> = {
@@ -39,6 +42,7 @@ export function AIActivityLog() {
   const [projectId, setProjectId] = useState("all");
   const [source, setSource] = useState("all");
   const [reviewOnly, setReviewOnly] = useState(false);
+  const phone = usePhoneFrame();
 
   const projects = useQuery({ queryKey: ["projects"], queryFn: () => projectApi.list() });
   const tickets = useQuery({
@@ -143,6 +147,7 @@ export function AIActivityLog() {
               variant={row.original.aiFeedback === "up" ? "default" : "ghost"}
               size="icon"
               className="h-7 w-7"
+              aria-label="Helpful"
               disabled={feedback.isPending}
               onClick={() => toggleFeedback(row.original, "up")}
             >
@@ -152,6 +157,7 @@ export function AIActivityLog() {
               variant={row.original.aiFeedback === "down" ? "destructive" : "ghost"}
               size="icon"
               className="h-7 w-7"
+              aria-label="Not helpful"
               disabled={feedback.isPending}
               onClick={() => toggleFeedback(row.original, "down")}
             >
@@ -174,13 +180,18 @@ export function AIActivityLog() {
     [feedback, markReviewed, navigate]
   );
 
+  // Nothing was read, so the list must not say that there is nothing.
+  const unread = phone && tickets.isError && !tickets.data;
+
   return (
-    <div className="grid gap-5">
+    <div className="grid gap-5" data-ai-log>
       <PageHeader
         title="AI activity log"
         icon={Sparkles}
         description="Every ticket an AI classifier touched — email-sourced intake or an accepted manual triage suggestion."
       />
+
+      {phone && tickets.isError && <QueryError what="the AI activity" onRetry={() => tickets.refetch()} />}
 
       <Card>
         <CardContent className="flex flex-wrap items-center gap-3 pt-6">
@@ -205,6 +216,7 @@ export function AIActivityLog() {
         </CardContent>
       </Card>
 
+      {!unread && (
       <Card>
         <CardContent className="p-4">
           <DataTable
@@ -217,6 +229,7 @@ export function AIActivityLog() {
           />
         </CardContent>
       </Card>
+      )}
     </div>
   );
 }

@@ -9,10 +9,10 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarSync, Copy } from "lucide-react";
-import { useState } from "react";
 import { runInBackground } from "../lib/run-in-background";
 import { api } from "../services/api";
 import { useLeaveEnabled } from "./attendance/use-leave";
+import { useKept } from "./phone/self/kept";
 import { useMyToday } from "./PunchIn";
 import { Button } from "./ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card";
@@ -76,7 +76,7 @@ export function CalendarFeedCard() {
   const today = useMyToday();
   const on = leaveOn || Boolean(today.data?.enabled);
   const status = useQuery({ queryKey: KEY, queryFn: async () => (await api.get<FeedStatus>("/calendar/feed-token")).data, enabled: on });
-  const [fresh, setFresh] = useState<string | null>(null);
+  const [fresh, setFresh] = useKept<string | null>("calendar-link", null);
   const rotate = useMutation({
     mutationFn: async () => (await api.post<{ token: string; hint: string }>("/calendar/feed-token/rotate")).data,
     onSuccess: (r) => {

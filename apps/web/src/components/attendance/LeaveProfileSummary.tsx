@@ -8,6 +8,7 @@
  * No request, reason or ledger line is shown. Renders nothing while leave is off.
  */
 import { useQuery } from "@tanstack/react-query";
+import "../phone/self/tap.css";
 import { Link } from "react-router";
 import { leaveAdminApi, leaveApi, type LeaveBalance } from "../../services/leave-api";
 import { useAuthStore } from "../../store/auth";
@@ -52,7 +53,7 @@ export function LeaveProfileSummary({ userId, manager }: Readonly<{ userId?: str
           ))}
         </div>
       )}
-      <Link to={self ? "/app/attendance" : "/app/attendance/team"} className="focus-ring font-medium text-primary underline-offset-2 hover:underline">
+      <Link to={self ? "/app/attendance" : "/app/attendance/team"} className="focus-ring phone-tap font-medium text-primary underline-offset-2 hover:underline">
         {self ? "Your attendance history →" : "Team attendance →"}
       </Link>
     </div>

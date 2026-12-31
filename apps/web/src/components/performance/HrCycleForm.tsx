@@ -28,6 +28,7 @@ import { toast } from "../ui/toaster";
 import { HrSearchPicker, type Picked } from "../people/HrSearchPicker";
 import { HrConfirmDialog, HrField, HR_SELECT_CLASS } from "../people/hr-org-ui";
 import { PerfCard, PerfProblem, useAction } from "./HrPerfParts";
+import { ActionBar } from "../phone/hire/HireActs";
 
 type Errors = Record<string, string>;
 type Names = Record<string, string>;
@@ -158,7 +159,7 @@ export function HrCycleForm({ options, saved, onSaved, reload }: Readonly<{ opti
       {preview && <Preview preview={preview} d={d} set={set} names={names} learn={learn} />}
       {Object.keys(errors).length > 0 && <p role="alert" className="text-sm text-destructive">{Object.values(errors)[0]}</p>}
       <PerfProblem problem={action.problem} stale={action.stale} onReload={reload} />
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <ActionBar className="flex flex-wrap items-center justify-end gap-2">
         <Button type="button" variant="outline" className="min-h-[44px]" disabled={action.busy} onClick={() => check()}>
           <Users className="mr-1.5 h-4 w-4" aria-hidden="true" />
           Check who is included
@@ -170,7 +171,7 @@ export function HrCycleForm({ options, saved, onSaved, reload }: Readonly<{ opti
         {saved?.can.open && (
           <Button type="button" className="min-h-[44px]" disabled={action.busy || dirty} onClick={() => check((found) => found.people > 0 && setConfirming(true))}>Open cycle</Button>
         )}
-      </div>
+      </ActionBar>
       <HrConfirmDialog
         open={confirming}
         title={`Open for ${preview?.people ?? 0} ${preview?.people === 1 ? "person" : "people"}?`}

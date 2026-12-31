@@ -3,6 +3,9 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowRight, BookOpen, EyeOff, LifeBuoy, Lock, MessageCircle, Plus, Shield, Sparkles, ThumbsUp } from "lucide-react";
 import { useId, useState } from "react";
 import { Link } from "react-router";
+import { PhoneFoot, PhoneHead } from "../components/phone/kit";
+import { HelpTopics } from "../components/phone/self/HelpTopics";
+import { usePhoneFrame } from "../lib/phone-look";
 import { HR_CASE_PAGE_SIZE, HR_COMMITTEE_ROLE_LABELS, type HrCaseRow, type HrPolicyAnswer, type HrPrivateHome } from "@timesheet/shared";
 import { HrPager } from "../components/hiring/HrPager";
 import { HrLoadError } from "../components/people/hr-org-ui";
@@ -22,6 +25,8 @@ import { HR_PRIVATE_KEY, PRIVATE_QUERY, hrPrivateApi } from "../services/hr-priv
 export function HrHelpPage() {
   const access = useHelpAccess();
   const [raising, setRaising] = useState(false);
+  const [topic, setTopic] = useState("");
+  const phone = usePhoneFrame();
   if (access.isLoading) return <Skeleton className="h-64 w-full" />;
   const a = access.data;
   const actions = (
@@ -42,15 +47,24 @@ export function HrHelpPage() {
   );
   return (
     <div className="grid min-w-0 gap-5">
-      <HrPageHeader title="HR help" icon={LifeBuoy} description="Ask a question or raise a request." actions={actions} />
+      {phone ? <PhoneHead title="Ask HR" text="Ask a question or raise a request." /> : <HrPageHeader title="HR help" icon={LifeBuoy} description="Ask a question or raise a request." actions={actions} />}
       {access.isError && <HrLoadError error={access.error} fallback="HR help could not be loaded." onRetry={() => access.refetch()} />}
       {a && !a.helpdesk && <p className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">New requests are switched off. You can still read and answer the ones you have.</p>}
       {a?.ai.policyAnswers && <Ask onRaise={a.helpdesk ? () => setRaising(true) : undefined} />}
+      {phone && a?.helpdesk && <HelpTopics onPick={(id) => { setTopic(id); setRaising(true); }} />}
       <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <MyRequests />
         <Side open={a?.privateKinds.length ?? 0} />
       </div>
-      {raising && <HrRaiseSheet suggest={Boolean(a?.ai.category)} onClose={() => setRaising(false)} />}
+      {phone && a?.helpdesk && (
+        <PhoneFoot>
+          <Button className="min-h-[48px] w-full" onClick={() => setRaising(true)}>
+            <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
+            Raise a request
+          </Button>
+        </PhoneFoot>
+      )}
+      {raising && <HrRaiseSheet suggest={Boolean(a?.ai.category)} category={topic} onClose={() => { setRaising(false); setTopic(""); }} />}
     </div>
   );
 }

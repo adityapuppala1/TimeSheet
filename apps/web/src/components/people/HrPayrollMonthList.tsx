@@ -12,6 +12,8 @@ import { useAuthStore } from "../../store/auth";
 import { canOpenWorkspaceSettings } from "../../utils/settings-tabs";
 import { hrPayrollApi, hrPayrollMonthsKey } from "../../services/hr-api";
 import { Badge } from "../ui/badge";
+import { usePhoneFrame } from "../../lib/phone-look";
+import { PhoneMonths } from "../phone/money/ListPages";
 import { Button } from "../ui/button";
 import { HrEmptyState, HrSpotlightCard, revealProps } from "./ui";
 import { Skeleton } from "../ui/skeleton";
@@ -116,6 +118,7 @@ function MonthTable({ rows }: Readonly<{ rows: HrPayrollMonthSummary[] }>) {
 export function HrPayrollMonthList() {
   const q = useQuery({ queryKey: hrPayrollMonthsKey, queryFn: hrPayrollApi.months, retry: false });
   const rows = q.data ?? [];
+  const phone = usePhoneFrame();
   return (
     <div className="grid min-w-0 gap-3">
       {q.isLoading && (
@@ -126,7 +129,8 @@ export function HrPayrollMonthList() {
       )}
       {q.isError && <PayrollLoadError error={q.error} onRetry={() => runInBackground(q.refetch())} />}
       {q.data && rows.length === 0 && <HrEmptyState icon={CalendarDays} title={HR_PAYROLL_EMPTY_TITLE} description={HR_PAYROLL_EMPTY_DESCRIPTION} />}
-      {rows.length > 0 && (
+      {phone && rows.length > 0 && <PhoneMonths rows={rows} />}
+      {!phone && rows.length > 0 && (
         <>
           <ul className="grid min-w-0 gap-2 md:hidden" aria-label="Payroll months">
             {rows.map((m, i) => (

@@ -1,0 +1,54 @@
+/* The admin pages of the phone design. Only used inside a usePhoneFrame() branch. */
+@media screen {
+  .pa-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+  .pa-page .phone-section { margin-top: 4px; }
+  .pa-search { position: relative; min-width: 0; }
+  .pa-search > svg { position: absolute; left: 13px; top: 50%; translate: 0 -50%; width: 18px; height: 18px; color: hsl(var(--muted-foreground)); pointer-events: none; }
+  .pa-search > input { height: 48px; padding-left: 40px; font-size: 16px; }
+  .pa-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .pa-line > p { font-size: 14px; color: hsl(var(--muted-foreground)); }
+  .pa-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pa-acts > button, .pa-acts > a { min-height: 44px; height: auto; }
+  .pa-wide { width: 100%; min-height: 48px; height: auto; white-space: normal; }
+  .pa-pick { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 14px; cursor: pointer; }
+  .pa-pick > input { flex: none; width: 22px; height: 22px; accent-color: hsl(var(--primary)); }
+  .pa-pick:focus-within { background: hsl(var(--muted)); }
+  .pa-face { width: 40px; height: 40px; flex: none; }
+  .pa-bulk > div { align-items: stretch; }
+  .pa-bulk button { min-height: 44px; min-width: 44px; height: auto; white-space: normal; }
+  [data-phone-sheet].pa-sheet, .pa-sheet { max-height: 88dvh; overflow-y: auto; }
+  .pa-sheet-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+  .pa-danger { color: hsl(var(--destructive-ink)); }
+  .pa-field { display: grid; gap: 6px; min-width: 0; }
+  .pa-field button[role="combobox"] { min-height: 48px; }
+  .pa-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid hsl(var(--border)); }
+  .pa-facts dt { color: hsl(var(--muted-foreground)); font-size: 14px; }
+  .pa-facts dd { min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  .pa-req { padding: 12px 14px; }
+  .pa-req + .pa-req { border-top: 1px solid hsl(var(--border)); }
+  .pa-req .pa-acts > button { flex: 1 1 110px; }
+  .pa-big { font-family: var(--look-heading), sans-serif; font-size: 32px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+}
+@media screen and (max-width: 1023.98px) {
+  /* The activity chips keep their small buttons on the desktop; here each is a finger wide. */
+  html[data-look] [data-activities] button { min-height: 44px; min-width: 44px; }
+  html[data-look] [data-activities] input { min-height: 48px; }
+  /* The team dialog's lists: the scroll area sizes its inside like a table, which pushed the add buttons off a narrow screen. */
+  html[data-look] [data-team] [data-radix-scroll-area-viewport] > div { display: block !important; }
+  html[data-look] [data-team] [data-radix-scroll-area-viewport] .grid { grid-template-columns: minmax(0, 1fr); }
+  html[data-look] [data-team] button, html[data-look] [data-modules] button { min-width: 44px; min-height: 44px; }
+  html[data-look] [data-dashboards] button:not([role="switch"]):not([role="tab"]) { min-height: 44px; min-width: 44px; }
+  html[data-look] [data-dashboards] input { min-height: 48px; }
+  html[data-look] [data-dashboards] button[role="switch"] { position: relative; }
+  html[data-look] [data-dashboards] button[role="switch"]::after { content: ""; position: absolute; inset: -12px -2px; }
+}
+@media screen and (max-width: 639.98px) {
+  /* One tile to a line: two are too narrow to read a chart or a table in. */
+  html[data-look] [data-dashboards] [role="tabpanel"] .grid.gap-3 { grid-template-columns: minmax(0, 1fr); }
+}
+@media screen and (max-width: 1023.98px) {
+  html[data-look] [data-ai-log] .phone-record .truncate { white-space: normal; }
+}
+@media screen and (max-width: 1023.98px) {
+  html[data-look] [data-ai-overview] a { min-height: 44px; min-width: 44px; }
+}

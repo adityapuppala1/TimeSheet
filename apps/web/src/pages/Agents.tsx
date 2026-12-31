@@ -37,7 +37,7 @@ import {
   Users,
   Zap
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -57,6 +57,9 @@ import { useAuthStore } from "../store/auth";
 import { agentRosterApi, type AgentCapabilityRow, type AgentRosterEntry, type AgentTemplateRow } from "../services/api";
 import { runInBackground } from "../lib/run-in-background";
 import { AgentOffice } from "../components/agents-office/AgentOffice";
+import { usePhoneFrame } from "../lib/phone-look";
+import { PhoneEntities } from "../components/phone/settings/PhoneEntities";
+import { askOnPhone, PhoneAskHost } from "../components/phone/settings/phone-ask";
 import { agentTintIndex } from "../components/agents-studio/studio-model";
 
 const serverMessage = (err: any, fallback: string) => err?.response?.data?.message ?? fallback;
@@ -100,6 +103,8 @@ export function AgentsPage() {
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryCategory, setGalleryCategory] = useState<string>("All");
   const [building, setBuilding] = useState(false);
+  const phone = usePhoneFrame();
+  const [phoneOpen, setPhoneOpen] = useState<string | null>(null);
   /** The agent picked in the Studio (or on its card) — the stage dollies to it and its card is ringed. */
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
 
@@ -226,6 +231,7 @@ export function AgentsPage() {
               onToggle={(id, enabled) => toggle.mutate({ id, enabled })}
               activity={officeActivity.data ?? null}
               onOpenDetails={(id) => {
+                if (phone) return setPhoneOpen(id);
                 document.getElementById(`agent-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
               }}
             />
@@ -252,8 +258,12 @@ export function AgentsPage() {
               </CardContent>
             </Card>
           ) : (
-            <div className="grid gap-3 xl:grid-cols-2" data-tour="agent-roster">
-              {entries.map((entry) => (
+            <AgentList
+              entries={entries}
+              phone={phone}
+              openId={phoneOpen}
+              onOpen={setPhoneOpen}
+              card={(entry) => (
                 <AgentCard
                   key={entry.id}
                   entry={entry}
@@ -262,10 +272,10 @@ export function AgentsPage() {
                   canManage={isSuperAdmin}
                   busy={toggle.isPending || retire.isPending}
                   onToggle={(enabled) => toggle.mutate({ id: entry.id, enabled })}
-                  onRetire={() => retire.mutate(entry.id)}
+                  onRetire={() => askOnPhone(`Retire ${entry.name}?`, () => retire.mutate(entry.id), { text: "It stops working. Its past runs are kept.", yes: "Retire" })}
                 />
-              ))}
-            </div>
+              )}
+            />
           )}
           {ledger.isError ? <AgentLoadError label="Agent ledger unavailable" onRetry={() => ledger.refetch()} /> : <LedgerStrip data={ledger.data} loading={ledger.isLoading} />}
           <LedgerHistoryCard />
@@ -351,8 +361,27 @@ export function AgentsPage() {
           }}
         />
       )}
+      <PhoneAskHost />
     </div>
   );
+}
+
+/** The roster: cards on the desktop; on the phone rows, each opening its card in a sheet. */
+function AgentList({ entries, phone, openId, onOpen, card }: Readonly<{ entries: AgentRosterEntry[]; phone: boolean; openId: string | null; onOpen: (id: string | null) => void; card: (entry: AgentRosterEntry) => ReactNode }>) {
+  if (!phone) return <div className="grid gap-3 xl:grid-cols-2" data-tour="agent-roster">{entries.map(card)}</div>;
+  const rows = entries.map((e) => ({ id: e.id, mark: e.emoji, title: e.name, text: `${e.runs.total} runs, ${usd(e.spentTodayUsd)} today`, ...agentState(e) }));
+  return (
+    <div data-tour="agent-roster">
+      <PhoneEntities label="Teammates" rows={rows} openId={openId} onOpen={onOpen} card={(id) => entries.filter((e) => e.id === id).map(card)} />
+    </div>
+  );
+}
+
+/** The card's badge, in the same words. */
+function agentState(e: AgentRosterEntry) {
+  if (!e.enabled) return { state: "Off", tone: "plain" as const };
+  if (e.readiness.enabledButInert) return { state: "On, but idle", tone: "warn" as const };
+  return { state: "On", tone: "good" as const };
 }
 
 function AgentLoadError({ label, onRetry }: { label: string; onRetry: () => void }) {
@@ -649,9 +678,14 @@ function CustomAgentDialog({
   });
 
   const toggle = (id: string) => setChosen((prev) => (prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id]));
+  // The phone's sheet closes with a swipe: what was filled in is not dropped without asking.
+  const close = () => {
+    if (name || description || budget || chosen.length > 0) askOnPhone("Leave without creating?", onClose, { text: "What you filled in is lost.", yes: "Leave" });
+    else onClose();
+  };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Create your own teammate</DialogTitle>
@@ -737,7 +771,7 @@ function CustomAgentDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={save.isPending}>
+          <Button variant="outline" onClick={close} disabled={save.isPending}>
             Cancel
           </Button>
           <Button onClick={() => save.mutate()} disabled={save.isPending || name.trim().length === 0 || chosen.length === 0}>

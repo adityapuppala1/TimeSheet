@@ -1,28 +1,10 @@
 /** The payroll preview table with its TOTAL row (extracted from PayrollExport; shared with People > Payroll). */
-import { PREVIEW_ROWS, monthLabel, optionalColumns, type PayrollReportDto, type PayrollRowDto } from "../../lib/payroll";
-
-type Num = (r: PayrollRowDto) => number | undefined;
+import { PREVIEW_ROWS, monthLabel, optionalColumns, previewColumns, previewTotal, type PayrollReportDto } from "../../lib/payroll";
 
 export function PayrollPreviewTable({ report }: Readonly<{ report: PayrollReportDto }>) {
   const opt = optionalColumns(report);
-  const cols: Array<[string, Num]> = [
-    ["Working", (r) => r.workingDays],
-    ["Present", (r) => r.present],
-    ["Leave", (r) => r.leaveDays],
-    ["Unpaid leave", (r) => r.unpaidLeave],
-    ["Holidays", (r) => r.holidays],
-    ["Weekly offs", (r) => r.weeklyOffs],
-    ["Absent", (r) => r.absent],
-    ...(opt.late ? ([["Late", (r) => r.lateCount]] as Array<[string, Num]>) : []),
-    ...(opt.lateMarks ? ([["Late-mark unpaid", (r) => r.lateMarkUnpaidDays]] as Array<[string, Num]>) : []),
-    ...(opt.workHours ? ([["Overtime h", (r) => r.workOvertimeHours], ["Short h", (r) => r.workShortHours]] as Array<[string, Num]>) : []),
-    ["Auto-closed", (r) => r.autoClosedDays],
-    ["Loss of pay", (r) => r.lossOfPayDays],
-    ["Payable", (r) => r.payableDays],
-    ["Pending", (r) => r.pendingTotal]
-  ];
+  const cols = previewColumns(opt);
   const rows = report.rows.slice(0, PREVIEW_ROWS);
-  const total = (pick: Num) => Math.round(report.rows.reduce((s, r) => s + (pick(r) ?? 0), 0) * 100) / 100;
   if (report.rows.length === 0) return <p className="text-xs text-muted-foreground">Nobody to pay for this month with these filters.</p>;
   return (
     <div className="grid gap-1">
@@ -65,7 +47,7 @@ export function PayrollPreviewTable({ report }: Readonly<{ report: PayrollReport
               </th>
               {cols.map(([h, pick]) => (
                 <td key={h} className="px-2 py-2 text-right tabular-nums">
-                  {total(pick)}
+                  {previewTotal(report, pick)}
                 </td>
               ))}
             </tr>

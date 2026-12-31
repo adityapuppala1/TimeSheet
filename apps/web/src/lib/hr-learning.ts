@@ -1,5 +1,5 @@
 /** Pure rules and words of the learning screens. Nothing here decides what somebody may do: the server's answers do. */
-import type { HrLearningAnswers, HrLearningCourseEdit, HrLearningLessonState, HrLearningShare, HrMyLearningCourse } from "@timesheet/shared";
+import type { HrLearningAnswers, HrLearningCard, HrLearningCourseEdit, HrLearningLessonState, HrLearningShare, HrMyLearningCourse } from "@timesheet/shared";
 import { errorStatus } from "../components/joining/use-hr-write";
 import type { Tone } from "./hr-support";
 import { runInBackground } from "./run-in-background";
@@ -16,6 +16,8 @@ export const minutesText = (minutes: number): string => {
   return rest === 0 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 60)} h ${rest} min`;
 };
 export const lessonCount = (n: number): string => (n === 1 ? "1 lesson" : `${n} lessons`);
+/** Category, lessons and length of a course, as far as it has them. */
+export const courseAbout = (c: HrLearningCard): string => [c.category, lessonCount(c.lessons), c.minutes > 0 ? minutesText(c.minutes) : null].filter(Boolean).join(" · ");
 
 export type CourseGroup = "due" | "progress" | "done";
 /** Done is history. Of the rest, what was started stands apart from what still waits. */

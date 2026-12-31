@@ -20,7 +20,7 @@ export function HrPolicyBanner() {
   if (!text) return null;
 
   return (
-    <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/40 bg-warning/10 px-4 py-2 text-sm">
+    <div role="status" className="phone-remind flex flex-wrap items-center justify-between gap-2 border-b border-warning/40 bg-warning/10 px-4 py-2 text-sm">
       <p className="flex min-w-0 items-center gap-2">
         <span aria-hidden="true" className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-warning/15 text-warning"><ScrollText className="h-4 w-4" /></span>
         <span className="min-w-0">{text}</span>

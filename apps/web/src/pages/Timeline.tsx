@@ -16,6 +16,7 @@ import { useNavigate } from "react-router";
 import { permissions } from "@timesheet/shared";
 import { PlanTimeline, TimelineLegend, scheduledItemIds, type TimelineZoom } from "../components/PlanTimeline";
 import { PlanBreakdownDialog } from "../components/PlanBreakdownDialog";
+import { createKeptStore, KeptContext } from "../components/phone/self/kept";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card, CardContent } from "../components/ui/card";
@@ -23,6 +24,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Skeleton } from "../components/ui/skeleton";
 import { Switch } from "../components/ui/switch";
 import { toast } from "../components/ui/toaster";
+import { PhoneTimeline } from "../components/phone/plan/PhoneTimeline";
+import { usePhoneFrame } from "../lib/phone-look";
 import { useAuthStore } from "../store/auth";
 import { copilotApi, planApi, planningApi, projectApi } from "../services/api";
 import { runInBackground } from "../lib/run-in-background";
@@ -30,6 +33,8 @@ import { runInBackground } from "../lib/run-in-background";
 export function TimelinePage() {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
+  const phone = usePhoneFrame();
+  const [kept] = useState(createKeptStore);
   const canEdit = Boolean(user?.permissions.includes(permissions.PLAN_WRITE));
 
   const [projectId, setProjectId] = useState<string>("__all__");
@@ -102,6 +107,99 @@ export function TimelinePage() {
   }
 
   const data = timeline.data;
+  const openItem = (id: string) => navigate(`/app/tickets?open=${id}`);
+  // The ONE create dialog lives on the Tickets page; its deep link opens it pre-filled
+  // with this project (the page reads `?project=` before `?new=1` opens the dialog).
+  const addItem = canEdit ? () => navigate(projectId === "__all__" ? "/app/tickets?new=1" : `/app/tickets?project=${projectId}&new=1`) : undefined;
+  const projectPicker = (
+    <Select value={projectId} onValueChange={setProjectId}>
+      <SelectTrigger className="w-[220px]">
+        <SelectValue placeholder="Project" />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="__all__">All projects</SelectItem>
+        {(projects.data ?? []).map((p: any) => (
+          <SelectItem key={p.id} value={p.id}>
+            {p.code} — {p.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+  const closedSwitch = (
+    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+      <Switch checked={includeClosed} onCheckedChange={setIncludeClosed} />
+      Closed items
+    </label>
+  );
+  // The store stands above both layouts, so that turning the phone keeps what was typed for a breakdown.
+  const planTools = (
+    <KeptContext.Provider value={kept}>
+      {/* The entry point the Proposals page's empty state has always promised. Only offered to
+          someone who could apply the result — suggesting a plan to a person who cannot act on
+          it is a dead end dressed up as a feature. */}
+      {canEdit && (
+        <PlanBreakdownDialog
+          projectId={projectId === "__all__" ? null : projectId}
+          projectName={(projects.data ?? []).find((p: any) => p.id === projectId)?.name ?? null}
+        />
+      )}
+      {/* Only rendered when the legend is already showing a conflict badge — the button IS
+          the answer to that badge. One project at a time: the proposal needs a scope. */}
+      {canEdit && projectId !== "__all__" && (data?.violations.length ?? 0) > 0 && (
+        <Button variant="outline" size="sm" disabled={fixConflicts.isPending} onClick={() => fixConflicts.mutate()}>
+          {fixConflicts.isPending ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Wrench className="mr-2 h-3.5 w-3.5" />}
+          Fix {data!.violations.length} conflict{data!.violations.length === 1 ? "" : "s"}
+        </Button>
+      )}
+    </KeptContext.Provider>
+  );
+  const legend = (
+    <TimelineLegend
+      zoom={zoom}
+      onZoom={setZoom}
+      showBaseline={showBaseline}
+      onToggleBaseline={() => setShowBaseline((v) => !v)}
+      showCriticalOnly={showCriticalOnly}
+      onToggleCritical={() => setShowCriticalOnly((v) => !v)}
+      showUnscheduled={showUnscheduled}
+      onToggleUnscheduled={() => setShowUnscheduled((v) => !v)}
+      unscheduledCount={data ? data.items.length - scheduledItemIds(data.items).size : 0}
+      violationCount={data?.violations.length ?? 0}
+    />
+  );
+  const chart = data && (
+    <PlanTimeline
+      data={data}
+      dependencies={dependencies.data ?? []}
+      zoom={zoom}
+      canEdit={canEdit}
+      showBaseline={showBaseline}
+      showCriticalOnly={showCriticalOnly}
+      showUnscheduled={showUnscheduled}
+      onOpenItem={openItem}
+      onAddItem={addItem}
+      wide={phone}
+    />
+  );
+
+  if (phone) {
+    return (
+      <PhoneTimeline
+        data={data}
+        loading={timeline.isLoading || dependencies.isLoading}
+        failed={timeline.isError}
+        onRetry={() => runInBackground(timeline.refetch())}
+        text={canEdit ? "Open an item to change it. Its bar can be dragged in the wide chart." : "Read-only. Ask an admin for the plan permission to reschedule work here."}
+        tools={<>{projectPicker}{closedSwitch}{planTools}</>}
+        chart={<>{legend}{chart}</>}
+        showUnscheduled={showUnscheduled}
+        onToggleUnscheduled={() => setShowUnscheduled((v) => !v)}
+        onOpen={openItem}
+        onAdd={addItem}
+      />
+    );
+  }
 
   return (
     <div className="grid min-w-0 gap-4 p-4 sm:p-6">
@@ -119,55 +217,13 @@ export function TimelinePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Select value={projectId} onValueChange={setProjectId}>
-            <SelectTrigger className="w-[220px]">
-              <SelectValue placeholder="Project" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all__">All projects</SelectItem>
-              {(projects.data ?? []).map((p: any) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.code} — {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Switch checked={includeClosed} onCheckedChange={setIncludeClosed} />
-            Closed items
-          </label>
-          {/* The entry point the Proposals page's empty state has always promised. Only offered to
-              someone who could apply the result — suggesting a plan to a person who cannot act on
-              it is a dead end dressed up as a feature. */}
-          {canEdit && (
-            <PlanBreakdownDialog
-              projectId={projectId === "__all__" ? null : projectId}
-              projectName={(projects.data ?? []).find((p: any) => p.id === projectId)?.name ?? null}
-            />
-          )}
-          {/* Only rendered when the legend is already showing a conflict badge — the button IS
-              the answer to that badge. One project at a time: the proposal needs a scope. */}
-          {canEdit && projectId !== "__all__" && (data?.violations.length ?? 0) > 0 && (
-            <Button variant="outline" size="sm" disabled={fixConflicts.isPending} onClick={() => fixConflicts.mutate()}>
-              {fixConflicts.isPending ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Wrench className="mr-2 h-3.5 w-3.5" />}
-              Fix {data!.violations.length} conflict{data!.violations.length === 1 ? "" : "s"}
-            </Button>
-          )}
+          {projectPicker}
+          {closedSwitch}
+          {planTools}
         </div>
       </div>
 
-      <TimelineLegend
-        zoom={zoom}
-        onZoom={setZoom}
-        showBaseline={showBaseline}
-        onToggleBaseline={() => setShowBaseline((v) => !v)}
-        showCriticalOnly={showCriticalOnly}
-        onToggleCritical={() => setShowCriticalOnly((v) => !v)}
-        showUnscheduled={showUnscheduled}
-        onToggleUnscheduled={() => setShowUnscheduled((v) => !v)}
-        unscheduledCount={data ? data.items.length - scheduledItemIds(data.items).size : 0}
-        violationCount={data?.violations.length ?? 0}
-      />
+      {legend}
 
       {timeline.isLoading || dependencies.isLoading ? (
         <div className="grid gap-2">
@@ -187,19 +243,7 @@ export function TimelinePage() {
             <span>{data.criticalPath.length} on the critical path</span>
             {timeline.isFetching && <Loader2 className="h-3 w-3 animate-spin" />}
           </div>
-          <PlanTimeline
-            data={data}
-            dependencies={dependencies.data ?? []}
-            zoom={zoom}
-            canEdit={canEdit}
-            showBaseline={showBaseline}
-            showCriticalOnly={showCriticalOnly}
-            showUnscheduled={showUnscheduled}
-            onOpenItem={(id) => navigate(`/app/tickets?open=${id}`)}
-            // The ONE create dialog lives on the Tickets page; its deep link opens it pre-filled
-            // with this project (the page reads `?project=` before `?new=1` opens the dialog).
-            onAddItem={canEdit ? () => navigate(projectId === "__all__" ? "/app/tickets?new=1" : `/app/tickets?project=${projectId}&new=1`) : undefined}
-          />
+          {chart}
         </>
       ) : (
         <div className="rounded-xl border border-dashed border-border p-10 text-center">

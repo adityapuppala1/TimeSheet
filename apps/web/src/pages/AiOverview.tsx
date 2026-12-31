@@ -25,6 +25,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { Skeleton } from "../components/ui/skeleton";
 import { StatCard } from "../components/ui/stat-card";
 import { cn } from "../lib/utils";
+import { QueryError } from "../components/QueryState";
+import { usePhoneFrame } from "../lib/phone-look";
+import "../components/phone/admin/admin.css";
 import { aiOverviewApi, type AiOverview } from "../services/api";
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -94,9 +97,10 @@ function surfaces(data: AiOverview) {
 export function AiOverviewPage() {
   const overview = useQuery({ queryKey: ["ai", "overview"], queryFn: aiOverviewApi.get, retry: false });
   const data = overview.data;
+  const phone = usePhoneFrame();
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-ai-overview>
       <div className="space-y-1">
         <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
           <Sparkles className="h-6 w-6 text-primary" />
@@ -114,6 +118,8 @@ export function AiOverviewPage() {
           <Skeleton className="h-64" />
         </div>
       )}
+
+      {phone && overview.isError && <QueryError what="the AI overview" onRetry={() => overview.refetch()} />}
 
       {data && !data.aiEnabled && (
         <Card className="border-warning/40 bg-warning/5 animate-fade-in">

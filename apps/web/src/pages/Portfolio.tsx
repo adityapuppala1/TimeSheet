@@ -15,6 +15,7 @@
  *
  * WHO renders this: `App.tsx` at `/app/portfolio`.
  */
+import "../components/phone/plan/rest.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Briefcase, Loader2, Lock, Orbit, Plus, Target, Trash2, TrendingUp, Wrench } from "lucide-react";
 import { PortfolioScene } from "../components/PortfolioScene";
@@ -191,7 +192,7 @@ export function PortfolioPage() {
   const overallProgress = weight > 0 ? Math.round(rows.reduce((s, r) => s + r.progressPct * Math.max(1, r.itemCount), 0) / weight) : 0;
 
   return (
-    <div className="grid min-w-0 gap-4 p-4 sm:p-6">
+    <div data-phone-flush className="grid min-w-0 gap-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-semibold">
@@ -330,7 +331,7 @@ export function PortfolioPage() {
                 <PortfolioScene projects={rows} onOpen={(id) => navigate(`/app/tickets?project=${id}`)} />
               </CardContent>
             )}
-            <CardContent className="overflow-x-auto p-0 sm:p-0">
+            <CardContent data-phone-cards className="overflow-x-auto p-0 sm:p-0">
               <Table>
                 <TableHeader>
                   <TableRow>

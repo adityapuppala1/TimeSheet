@@ -98,7 +98,7 @@ export function RunCompare({ run, mayNote, onRun }: Readonly<{ run: HrSalaryRunV
           {answer.unknownRows.length > 0 && <p className="break-words text-sm text-muted-foreground">{`Rows not matched: ${answer.unknownRows.slice(0, 30).join(", ")}.`}</p>}
           {answer.settled.length > 0 && <p className="break-words text-sm text-muted-foreground">{`Paid by a final settlement, so not compared: ${answer.settled.slice(0, 30).map((s) => s.name + " (row " + s.row + ")").join(", ")}.`}</p>}
           {answer.ownRow !== null && <p className="break-words text-sm text-muted-foreground">{`Row ${answer.ownRow} is your own and was not compared. Another person has to do it.`}</p>}
-          {answer.differences.length > 0 && <RTable label="Differences" columns={columns} rows={answer.differences} keyOf={(d) => `${d.userId}|${d.field}`} />}
+          {answer.differences.length > 0 && <RTable label="Differences" columns={columns} rows={answer.differences} keyOf={(d) => `${d.userId}|${d.field}`} all />}
           {answer.missing.length > 0 && (
             <div className="grid min-w-0 gap-1">
               <h3 className="text-sm font-semibold">{`In the run and not in the file: ${people(answer.missing.length)}`}</h3>

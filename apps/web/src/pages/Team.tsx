@@ -49,6 +49,8 @@ import { runInBackground } from "../lib/run-in-background";
 import { teamLeftOut } from "../utils/inactive-people";
 import { useTimesheetDecision, type TimesheetDecisionState } from "../components/useTimesheetDecision";
 import { IfModule } from "../components/access/IfModule";
+import { PhoneTeam } from "../components/phone/team/PhoneTeam";
+import { usePhoneFrame } from "../lib/phone-look";
 
 /** The list's columns that are read from `stats`. */
 const TOTAL_COLUMNS = new Set(["pending", "approved", "rejected", "slaBreaches", "approvedHours"]);
@@ -80,9 +82,19 @@ function relativeTime(value: string) {
   return `${Math.floor(diff / day)}d ago`;
 }
 
+/** An approver sees the list; so does a manager who lost only the approval figures, while there is somebody in it. */
+function showsReports(canApprove: boolean, approvalsLost: boolean, count: number | undefined): boolean {
+  return canApprove || (approvalsLost && Boolean(count));
+}
+
+function columnsFor(columns: ColumnDef<any, any>[], totals: boolean) {
+  return totals ? columns : columns.filter((column) => !TOTAL_COLUMNS.has(column.id!));
+}
+
 export function Team() {
   // Cards or table — only one of them is rendered. See useCardLayout for the measurement.
   const cardLayout = useCardLayout();
+  const phone = usePhoneFrame();
   const queryClient = useQueryClient();
   const [trendFor, setTrendFor] = useState<TeamReport | null>(null);
   const [orgFocus, setOrgFocus] = useState<{ id: string; seq: number } | null>(null);
@@ -107,7 +119,7 @@ export function Team() {
   // Losing "Approve time" takes the figures away, not the people: the server then sends the list without totals.
   const approvalsLost = !moduleAllowed(user, "timesheets.approvals") && moduleAllowed(user, "organisation.org_chart");
   const reports = useQuery({ queryKey: ["team", "reports"], queryFn: teamApi.reports, enabled: canApprove || approvalsLost });
-  const showReports = canApprove || (approvalsLost && Boolean(reports.data?.length));
+  const showReports = showsReports(canApprove, approvalsLost, reports.data?.length);
   const summary = useQuery({ queryKey: ["team", "sla-summary"], queryFn: teamApi.slaSummary, refetchInterval: 30_000, enabled: canApprove });
   const escalations = useQuery({ queryKey: ["team", "escalations"], queryFn: teamApi.escalations, enabled: canApprove });
 
@@ -176,8 +188,9 @@ export function Team() {
     [decision]
   );
 
+  const reportRows = reports.data ?? [];
   /** The server leaves the totals out for a reader without timesheet access; no column of dashes then. */
-  const hasTotals = (reports.data ?? []).some(hasTimesheetTotals);
+  const hasTotals = reportRows.some(hasTimesheetTotals);
 
   const reportColumns = useMemo<ColumnDef<any, any>[]>(
     () => [
@@ -277,14 +290,104 @@ export function Team() {
     ],
     []
   );
-  const shownColumns = hasTotals ? reportColumns : reportColumns.filter((column) => !TOTAL_COLUMNS.has(column.id!));
+  const shownColumns = columnsFor(reportColumns, hasTotals);
+
+  const escalationCard = (escalations.data?.length ?? 0) > 0 && (
+        <Card className="border-destructive/40">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ShieldX className="h-4 w-4 text-destructive" />
+              Escalations awaiting your decision
+            </CardTitle>
+            <CardDescription>These approvals missed their SLA and were escalated up to you.</CardDescription>
+          </CardHeader>
+          <CardContent className="p-0">
+            {/* Mobile card list — same data as the 7-column table below, self-contained cards
+                instead of a sideways scroll (see docs/ROADMAP.md's wide-table backlog note). */}
+            {cardLayout && (
+              <div className="grid gap-2 p-3">
+                {(escalations.data ?? []).map((row: any) => {
+                  const avatarSrc = fileUrl(row.timesheet?.user?.avatarUrl);
+                  return (
+                    <div key={row.id} className="grid gap-2 rounded-lg border border-border bg-card p-3 text-sm shadow-xs">
+                      <div className="flex items-center gap-2">
+                        <Avatar className="h-7 w-7">
+                          {avatarSrc ? <AvatarImage src={avatarSrc} alt={row.timesheet?.user?.name ?? ""} /> : null}
+                          <AvatarFallback>{initialsFor(row.timesheet?.user?.name)}</AvatarFallback>
+                        </Avatar>
+                        <span className="font-medium">{row.timesheet?.user?.name}</span>
+                        <span className="ml-auto text-xs text-destructive">{relativeTime(row.createdAt)}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span>Original: {row.escalatedFromUser?.name}</span>
+                        <span>{row.timesheet?.project?.name}</span>
+                        <span>{String(row.timesheet?.workDate ?? "").slice(0, 10)}</span>
+                        <span className="font-semibold text-foreground">{Number(row.timesheet?.totalHours ?? 0).toFixed(2)}h</span>
+                      </div>
+                      <EscalationActions timesheet={row.timesheet} decision={decision} className="justify-self-start" />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {!cardLayout && (
+              <div className="p-3">
+                <DataTable columns={escalationColumns} data={escalations.data ?? []} enableSearch={false} pageSize={10} />
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      );
+  const title = showReports ? "My team" : "Org chart";
+  const anomalies = canApprove && <AnomaliesCard />;
+  const peopleSearch = <PeopleSearchCard onViewInOrgChart={viewInOrgChart} />;
+  const dialogs = (
+    <>
+      <HoursTrendDialog person={trendFor} onClose={() => setTrendFor(null)} />
+      {decision.dialogs}
+    </>
+  );
+
+  if (phone) {
+    return (
+      <>
+        <PhoneTeam
+          title={title}
+          canApprove={canApprove}
+          showReports={showReports}
+          reports={reportRows}
+          loading={reports.isLoading}
+          failed={reports.isError}
+          onRetry={() => runInBackground(reports.refetch())}
+          summary={summary.data}
+          onHours={setTrendFor}
+          onViewInOrgChart={viewInOrgChart}
+          first={escalationCard}
+          rest={
+            <>
+              <IfModule module="organisation.org_chart"><TeamNow noWaiting /></IfModule>
+              <IfModule module="exits.work"><HrTeamExitsCard /></IfModule>
+              <IfModule module="probation"><HrProbationReviewsCard /></IfModule>
+              <IfModule module="performance.team"><HrTeamReviewCard /></IfModule>
+              {anomalies}
+              {peopleSearch}
+            </>
+          }
+          orgChart={<OrgChartCard focus={orgFocus} />}
+          chartAsked={orgFocus !== null}
+        />
+        {dialogs}
+      </>
+    );
+  }
 
   return (
     <div className="grid gap-5">
       {/* The page is honestly named for what this viewer actually gets: an approver sees their
           team's queue, everybody else sees the reporting lines. */}
       <PageHeader
-        title={showReports ? "My team" : "Org chart"}
+        title={title}
         icon={Users2}
         description={
           canApprove
@@ -337,54 +440,7 @@ export function Team() {
       </div>
       )}
 
-      {/* Escalations to me */}
-      {(escalations.data?.length ?? 0) > 0 && (
-        <Card className="border-destructive/40">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <ShieldX className="h-4 w-4 text-destructive" />
-              Escalations awaiting your decision
-            </CardTitle>
-            <CardDescription>These approvals missed their SLA and were escalated up to you.</CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
-            {/* Mobile card list — same data as the 7-column table below, self-contained cards
-                instead of a sideways scroll (see docs/ROADMAP.md's wide-table backlog note). */}
-            {cardLayout && (
-              <div className="grid gap-2 p-3">
-                {(escalations.data ?? []).map((row: any) => {
-                  const avatarSrc = fileUrl(row.timesheet?.user?.avatarUrl);
-                  return (
-                    <div key={row.id} className="grid gap-2 rounded-lg border border-border bg-card p-3 text-sm shadow-xs">
-                      <div className="flex items-center gap-2">
-                        <Avatar className="h-7 w-7">
-                          {avatarSrc ? <AvatarImage src={avatarSrc} alt={row.timesheet?.user?.name ?? ""} /> : null}
-                          <AvatarFallback>{initialsFor(row.timesheet?.user?.name)}</AvatarFallback>
-                        </Avatar>
-                        <span className="font-medium">{row.timesheet?.user?.name}</span>
-                        <span className="ml-auto text-xs text-destructive">{relativeTime(row.createdAt)}</span>
-                      </div>
-                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                        <span>Original: {row.escalatedFromUser?.name}</span>
-                        <span>{row.timesheet?.project?.name}</span>
-                        <span>{String(row.timesheet?.workDate ?? "").slice(0, 10)}</span>
-                        <span className="font-semibold text-foreground">{Number(row.timesheet?.totalHours ?? 0).toFixed(2)}h</span>
-                      </div>
-                      <EscalationActions timesheet={row.timesheet} decision={decision} className="justify-self-start" />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {!cardLayout && (
-              <div className="p-3">
-                <DataTable columns={escalationColumns} data={escalations.data ?? []} enableSearch={false} pageSize={10} />
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+      {escalationCard}
 
       {/* Direct reports — an approver, or a manager who lost only the approval figures. */}
       {showReports && (
@@ -403,7 +459,7 @@ export function Team() {
             <div className="grid gap-2 p-3">
               {reports.isLoading && Array.from({ length: 3 }).map((_, i) => <Skeleton key={`skel-card-${i}`} className="h-24 w-full" />)}
               {!reports.isLoading &&
-                (reports.data ?? []).map((person) => {
+                reportRows.map((person) => {
                   const avatarSrc = fileUrl(person.avatarUrl);
                   return (
                     <div key={person.id} className="grid gap-2 rounded-lg border border-border bg-card p-3 text-sm shadow-xs">
@@ -443,7 +499,7 @@ export function Team() {
             <div className="p-3">
               <DataTable
                 columns={shownColumns}
-                data={reports.data ?? []}
+                data={reportRows}
                 isLoading={reports.isLoading}
                 searchPlaceholder="Search direct reports..."
                 emptyMessage="No direct reports yet. Assign a manager to teammates from Users → Edit → Reports to."
@@ -456,14 +512,13 @@ export function Team() {
       )}
 
       {/* Timesheet anomalies are a reviewer's signal too — same gate as the roll-up above. */}
-      {canApprove && <AnomaliesCard />}
+      {anomalies}
 
       {/* The sections EVERYBODY gets — see the note on `canApprove` above. */}
-      <PeopleSearchCard onViewInOrgChart={viewInOrgChart} />
+      {peopleSearch}
       <OrgChartCard focus={orgFocus} />
 
-      <HoursTrendDialog person={trendFor} onClose={() => setTrendFor(null)} />
-      {decision.dialogs}
+      {dialogs}
     </div>
   );
 }

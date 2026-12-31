@@ -14,11 +14,14 @@ import { monthDay } from "../lib/hr-exit-work";
 import { money } from "../lib/hr-pay";
 import { HR_PAY_KEY, PAY_QUERY, hrPayApi } from "../services/hr-pay-api";
 import { useSalaryModule } from "../lib/use-hr-salary";
+import { usePhoneFrame } from "../lib/phone-look";
+import { PhonePay } from "../components/phone/me/PhonePay";
 
 const since = (day: string) => `${monthDay(day)} ${day.slice(0, 4)}`;
 
 export function MyPayPage() {
   const salary = useSalaryModule();
+  const phone = usePhoneFrame();
   const q = useQuery({ queryKey: [...HR_PAY_KEY, "mine"], queryFn: hrPayApi.mine, ...PAY_QUERY });
   const header = <HrPageHeader title="My pay" icon={IndianRupee} description="Your yearly pay, from the first day it applies." />;
   if (q.isLoading) return <div className="grid gap-4">{header}<Skeleton className="h-48 w-full" aria-busy="true" aria-label="Loading your pay" /></div>;
@@ -32,6 +35,7 @@ export function MyPayPage() {
     );
   }
   if (!q.data) return <div className="grid gap-4">{header}<HrLoadError error={q.error} fallback="Your pay could not be loaded." onRetry={() => q.refetch()} /></div>;
+  if (phone) return <PhonePay data={q.data} withSalary={salary.enabled} since={since} />;
   const current = q.data.records.find((r) => r.state === "CURRENT");
   const earlier = q.data.records.filter((r) => r.state === "PAST");
   return (

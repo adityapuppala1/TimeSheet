@@ -3,7 +3,9 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { BookOpen, Check, CircleDashed, CirclePlay, Download } from "lucide-react";
 import { useId, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import type { HrLearningCard, HrMyLearning, HrMyLearningCourse } from "@timesheet/shared";
+import { PhoneCourses } from "../components/phone/self/PhoneCourses";
+import { usePhoneFrame } from "../lib/phone-look";
+import type { HrMyLearning, HrMyLearningCourse } from "@timesheet/shared";
 import { HrProblem } from "../components/hiring/HrConflict";
 import { Load } from "../components/joining/joining-ui";
 import { useHrWrite } from "../components/joining/use-hr-write";
@@ -17,7 +19,7 @@ import { Input } from "../components/ui/input";
 import { Tabs, TabsContent, TabsTrigger } from "../components/ui/tabs";
 import { toast } from "../components/ui/toaster";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
-import { courseGroup, lessonCount, minutesText, type CourseGroup } from "../lib/hr-learning";
+import { courseAbout, courseGroup, type CourseGroup } from "../lib/hr-learning";
 import { useHrmsStatus } from "../lib/use-hrms";
 import { longDay } from "../lib/hr-requisitions";
 import { trainingLine } from "../lib/hr-training";
@@ -58,11 +60,13 @@ const GROUPS: ReadonlyArray<readonly [CourseGroup, string]> = [["progress", "In 
 const GRID = "grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3";
 
 function Courses({ mine, learner }: Readonly<{ mine: HrMyLearning; learner: boolean }>) {
+  const phone = usePhoneFrame();
   if (mine.courses.length === 0 && mine.suggestions.length === 0) return <HrEmptyState title="You have no courses yet" description={learner ? "Courses you are given show here. You can also start one from the catalogue." : "Courses you are given show here."} />;
   return (
     <div className="grid min-w-0 gap-6">
       {mine.suggestions.length > 0 && <Suggestions mine={mine} />}
-      {GROUPS.map(([group, title]) => {
+      {phone && <PhoneCourses courses={mine.courses} />}
+      {!phone && GROUPS.map(([group, title]) => {
         const items = mine.courses.filter((c) => courseGroup(c) === group);
         if (items.length === 0) return null;
         return (
@@ -75,8 +79,6 @@ function Courses({ mine, learner }: Readonly<{ mine: HrMyLearning; learner: bool
     </div>
   );
 }
-
-const about = (c: HrLearningCard) => [c.category, lessonCount(c.lessons), c.minutes > 0 ? minutesText(c.minutes) : null].filter(Boolean).join(" · ");
 
 function CourseCard({ course }: Readonly<{ course: HrMyLearningCourse }>) {
   const id = useId();
@@ -91,7 +93,7 @@ function CourseCard({ course }: Readonly<{ course: HrMyLearningCourse }>) {
           {/* The heading above the cards says as much. */}
           {course.state !== "TO_DO" && <TrainingStateBadge state={course.state} />}
         </div>
-        <p className="break-words text-xs text-muted-foreground">{about(course)}</p>
+        <p className="break-words text-xs text-muted-foreground">{courseAbout(course)}</p>
         <p className="text-sm">{trainingLine(course)}{course.optional && !done ? " · Your choice" : ""}</p>
       </div>
       <ShareBar share={course.share} label={`Progress in ${course.title}`} />
@@ -117,7 +119,7 @@ function Suggestions({ mine }: Readonly<{ mine: HrMyLearning }>) {
         {mine.suggestions.map((s) => (
           <li key={s.id} className={`${HR_CARD_CLASS} content-start border-primary/40 bg-primary/5`}>
             <h3 className="break-words text-base font-semibold">{s.course.title}</h3>
-            <p className="break-words text-xs text-muted-foreground">{[`From ${s.from.name}`, about(s.course)].join(" · ")}</p>
+            <p className="break-words text-xs text-muted-foreground">{[`From ${s.from.name}`, courseAbout(s.course)].join(" · ")}</p>
             {s.note && <p className="break-words text-sm">{s.note}</p>}
             <div className="flex flex-wrap gap-2">
               <Button className="min-h-[44px]" disabled={write.pending} aria-label={`Start ${s.course.title}`} onClick={() => answer(s.id, true)}>Start</Button>
@@ -166,7 +168,7 @@ function Catalogue() {
                         <h3 className="min-w-0 break-words text-base font-semibold">{c.title}</h3>
                         {c.mine !== "NONE" && <Badge variant={c.mine === "DONE" ? "success" : "info"}>{c.mine === "DONE" ? "Done" : "Yours"}</Badge>}
                       </div>
-                      <p className="break-words text-xs text-muted-foreground">{about(c)}</p>
+                      <p className="break-words text-xs text-muted-foreground">{courseAbout(c)}</p>
                       {c.summary && <p className="line-clamp-3 break-words text-sm text-muted-foreground">{c.summary}</p>}
                     </div>
                     <Button asChild variant="outline" className="min-h-[44px] justify-self-start"><Link to={coursePath(c.courseId)} aria-label={`Open ${c.title}`}>Open</Link></Button>

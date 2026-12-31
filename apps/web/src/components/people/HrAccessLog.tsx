@@ -9,6 +9,8 @@ import { Link } from "react-router";
 import { HR_ACCESS_LOG_HOLDS_LABELS, HR_ACCESS_LOG_OWN_ROWS_NOTE, type HrAccessLogRow } from "@timesheet/shared";
 import { useDebouncedValue } from "../../hooks/use-debounced-value";
 import { ACCESS_LOG_EMPTY, ACCESS_LOG_FOOTNOTE, ACCESS_LOG_LOAD_ERROR, ACCESS_LOG_TABLE_CAPTION, KIND_OPTIONS, NO_FILTERS, accessLogError, accessLogWhen, activeFilterCount, subjectText } from "../../lib/hr-access-log";
+import { cn } from "../../lib/utils";
+import { usePhoneTarget } from "../phone/people/use-phone-wrap";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrAccessLogApi, hrAccessLogKey, hrDirectoryKey, hrProfileApi, type HrAccessLogFilters } from "../../services/hr-api";
 import { Badge } from "../ui/badge";
@@ -103,9 +105,10 @@ function Filters({ filters, setFilters, shown }: Readonly<{ filters: HrAccessLog
 }
 
 function SubjectCell({ s }: Readonly<{ s: HrAccessLogRow["subject"] }>) {
+  const target = usePhoneTarget();
   if (s.kind === "person" && s.linkable) {
     return (
-      <Link to={personPath(s.userId)} className="focus-ring inline-flex min-h-[44px] min-w-0 items-center break-words rounded font-medium hover:underline md:min-h-0">
+      <Link to={personPath(s.userId)} className={cn("focus-ring inline-flex min-h-[44px] min-w-0 items-center break-words rounded font-medium hover:underline md:min-h-0", target)}>
         {s.name}
       </Link>
     );

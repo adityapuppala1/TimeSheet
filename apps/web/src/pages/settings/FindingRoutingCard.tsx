@@ -22,6 +22,7 @@
  * later. The test panel runs the real resolver on the server and reports WHICH rule won, so an
  * overlapping rule with a lower order is visible rather than mysterious.
  */
+import { askOnPhone } from "../../components/phone/settings/phone-ask";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderTree, Play, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
@@ -269,7 +270,7 @@ export function FindingRoutingCard({ readOnly }: { readOnly: boolean }) {
                           </TableCell>
                           <TableCell>
                             {!readOnly && (
-                              <Button size="sm" variant="ghost" onClick={() => removeRepositoryMap.mutate(rule.id)}>
+                              <Button size="sm" variant="ghost" onClick={() => askOnPhone(`Remove the rule for ${rule.pattern}?`, () => removeRepositoryMap.mutate(rule.id))}>
                                 <Trash2 className="h-3.5 w-3.5" />
                               </Button>
                             )}
@@ -429,7 +430,7 @@ export function FindingRoutingCard({ readOnly }: { readOnly: boolean }) {
                           </TableCell>
                           <TableCell>
                             {!readOnly && (
-                              <Button size="sm" variant="ghost" onClick={() => removePathRule.mutate(rule.id)}>
+                              <Button size="sm" variant="ghost" onClick={() => askOnPhone(`Remove the rule for ${rule.pattern}?`, () => removePathRule.mutate(rule.id))}>
                                 <Trash2 className="h-3.5 w-3.5" />
                               </Button>
                             )}

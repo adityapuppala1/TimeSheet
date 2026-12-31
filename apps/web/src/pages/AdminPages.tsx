@@ -56,6 +56,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation, useSearchParams } from "react-router";
 import { RankedBars } from "../components/RankedBars";
 import { inFixedOrder, topNWithOther } from "../lib/ranked-bars";
+import { NOT_CHECKED } from "../lib/review-marks";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -79,7 +80,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { DataTable } from "../components/ui/data-table";
 import { TimesheetReportPanel } from "../components/TimesheetReportPanel";
 import { DateRangePicker, type DateRangeValue } from "../components/ui/date-range-picker";
-import { AttendanceLeaveSummary } from "../components/AttendanceLeaveSummary";
+import { AttendanceLeaveSummary, useHasAttendanceSummary } from "../components/AttendanceLeaveSummary";
 import type { CalendarDayAnnotations } from "../components/ui/calendar-primitives";
 import { TimesheetAnalyticsPanel } from "../components/TimesheetAnalyticsPanel";
 import { TimesheetEntryDialog } from "../components/TimesheetEntryDialog";
@@ -90,6 +91,7 @@ import {
   EMPTY_FILTERS,
   TablePager,
   UserBulkBar,
+  useBulkQuestion,
   UserFilterBar,
   hasAnyFilter,
   toQuery,
@@ -146,10 +148,17 @@ import {
   type UserRow
 } from "../services/api";
 import { FaceVerificationDialog } from "../components/FaceVerificationDialog";
+import { useBulkTimesheetDecision } from "../components/useBulkTimesheetDecision";
+import { PhoneTimesheetApprovals } from "../components/phone/team/PhoneTimesheetApprovals";
+import { usePhoneFrame } from "../lib/phone-look";
+import { PhoneReports, ReportPart, useOpenReport } from "../components/phone/admin/PhoneReports";
+import { PhoneProjects, usePhoneProjectsUi } from "../components/phone/admin/PhoneProjects";
+import { PhoneJoinRequests } from "../components/phone/admin/PhoneJoinRequests";
+import { PhoneUsers, usePhoneUsersUi } from "../components/phone/admin/PhoneUsers";
 import { useFaceStatus } from "../lib/use-face-status";
 import { useAuthStore } from "../store/auth";
 import { usePublishAskContext } from "../store/ask-page-context";
-import { JoinRequestsPanel, PENDING_JOIN_REQUESTS_KEY } from "./JoinRequestsPanel";
+import { JoinRequestsPanel, PENDING_JOIN_REQUESTS_KEY, useJoinDecisions } from "./JoinRequestsPanel";
 import { PageHeader } from "../components/PageHeader";
 import { ProjectMark } from "../components/ProjectMark";
 import { IDENTITY_COLORS } from "../lib/identity-colors";
@@ -259,8 +268,15 @@ function formatLoginTime(iso: string | null): string {
   });
 }
 
+function presenceWord(user: UserRow): string {
+  if (user.online) return "Online";
+  return user.lastSeenAt ? `Last seen ${formatRelativeSeen(user.lastSeenAt)}` : "Offline";
+}
+
 function UsersPeopleTab() {
   const queryClient = useQueryClient();
+  const phone = usePhoneFrame();
+  const phoneUi = usePhoneUsersUi();
   const currentUserId = useAuthStore((s) => s.user?.id);
   const viewerRole = useAuthStore((s) => s.user?.role);
   // Granting more than one held role is super-admin-only — an ADMIN sees exactly today's
@@ -311,7 +327,7 @@ function UsersPeopleTab() {
   useEffect(() => {
     setSelected(new Set());
     setAllMatchingSelected(false);
-  }, [debouncedSearch, filters.roleId, filters.designation, filters.status, filters.online, page, pageSize]);
+  }, [debouncedSearch, filters.roleId, filters.designation, filters.status, filters.accountType, filters.online, page, pageSize]);
 
   /** Downloads the CURRENT view: the same query the table asked for, minus its paging — a file
    *  that held a different set of rows than the screen would be a wrong answer to the question the
@@ -745,13 +761,91 @@ function UsersPeopleTab() {
     [resendWelcome, update, currentUserId, viewerRole]
   );
 
+  const clearSelection = () => {
+    setSelected(new Set());
+    setAllMatchingSelected(false);
+  };
+  const changeFilters = (next: UserFilters) => {
+    setFilters(next);
+    setPage(1);
+  };
+  const changePageSize = (n: number) => {
+    setPageSize(n);
+    setPage(1);
+  };
+  const toggleStatus = (user: UserRow) => update.mutate({ id: user.id, payload: { status: user.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" } });
+  const anySelected = selected.size > 0 || allMatchingSelected;
+  const bulkQuestion = useBulkQuestion(anySelected);
+  const bulkBar = anySelected && (
+    <UserBulkBar
+      question={bulkQuestion}
+      selectedCount={selected.size}
+      total={total}
+      pageCount={rows.length}
+      allMatchingSelected={allMatchingSelected}
+      onSelectAllMatching={() => setAllMatchingSelected(true)}
+      onClear={clearSelection}
+      onRun={(action, password) => bulk.mutate({ action, password })}
+      running={bulk.isPending}
+    />
+  );
+  const toggleAllOnPage = () => {
+    setAllMatchingSelected(false);
+    setSelected((prev) => (rows.every((r: any) => prev.has(r.id)) ? new Set() : new Set(rows.map((r: any) => r.id))));
+  };
+
   return (
     <div className="grid gap-5">
+      {phone && (
+        <PhoneUsers
+          ui={phoneUi}
+          filters={filters}
+          onFilters={changeFilters}
+          roles={rolesQuery.data ?? []}
+          designations={users.data?.designations ?? []}
+          rows={rows}
+          total={total}
+          loading={users.isLoading}
+          failed={users.isError}
+          onRetry={() => runInBackground(users.refetch())}
+          page={page}
+          pageSize={pageSize}
+          onPage={setPage}
+          onPageSize={changePageSize}
+          selected={selected}
+          allMatching={allMatchingSelected}
+          onToggle={toggleRow}
+          onToggleAll={toggleAllOnPage}
+          onClearSelection={clearSelection}
+          bulkBar={bulkBar}
+          exporting={exportUsers.isPending}
+          onExport={() => exportUsers.mutate()}
+          onInvite={() => setInviteOpen(true)}
+          onBulkUpload={() => setBulkUploadOpen(true)}
+          locksFor={(user) => rowActionLocks({ id: currentUserId, role: viewerRole }, user)}
+          timesFor={(user) => ({
+            seen: presenceWord(user),
+            first: formatLoginTime(user.firstLoginAt),
+            last: formatLoginTime(user.lastLoginAt)
+          })}
+          relative={formatRelativeSeen}
+          actions={{
+            edit: setEditing,
+            resendWelcome: (user) => resendWelcome.mutate(user.id),
+            resending: (id) => resendWelcome.isPending && resendWelcome.variables === id,
+            toggleStatus,
+            resetPassword: (user) => setPendingReset({ id: user.id, name: user.name }),
+            signOut: (user) => setPendingLogout({ id: user.id, name: user.name }),
+            remove: (user) => setPendingDelete({ id: user.id, name: user.name })
+          }}
+        />
+      )}
       {/* Collapsed by default. This page's JOB is managing the people who are already here; adding
           one is an action taken occasionally, and a hundred lines of form above the table pushed
           the actual subject below the fold on every visit. */}
       {/* Adding someone is occasional, so the card stays one line and the form opens in the same
           large, sectioned dialog as editing someone (components/PersonFormDialog.tsx). */}
+      {!phone && (
       <Card data-tour="invite-user">
         <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
           <div className="min-w-0">
@@ -769,6 +863,7 @@ function UsersPeopleTab() {
           </div>
         </CardHeader>
       </Card>
+      )}
 
       <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
         {inviteOpen && (
@@ -902,14 +997,12 @@ function UsersPeopleTab() {
         )}
       </Dialog>
 
+      {!phone && (
       <Card>
         <CardContent className="grid gap-3 p-4">
           <UserFilterBar
             filters={filters}
-            onChange={(next) => {
-              setFilters(next);
-              setPage(1);
-            }}
+            onChange={changeFilters}
             roles={rolesQuery.data ?? []}
             designations={users.data?.designations ?? []}
             total={total}
@@ -917,21 +1010,7 @@ function UsersPeopleTab() {
             onExport={() => exportUsers.mutate()}
           />
 
-          {(selected.size > 0 || allMatchingSelected) && (
-            <UserBulkBar
-              selectedCount={selected.size}
-              total={total}
-              pageCount={rows.length}
-              allMatchingSelected={allMatchingSelected}
-              onSelectAllMatching={() => setAllMatchingSelected(true)}
-              onClear={() => {
-                setSelected(new Set());
-                setAllMatchingSelected(false);
-              }}
-              onRun={(action, password) => bulk.mutate({ action, password })}
-              running={bulk.isPending}
-            />
-          )}
+          {bulkBar}
 
           {users.data?.onlineFilterApplied && users.data.filteredOnPage < rows.length + 1 && (
             <p className="text-xs text-muted-foreground">
@@ -952,9 +1031,10 @@ function UsersPeopleTab() {
             emptyMessage={hasAnyFilter(filters) ? "Nobody matches these filters." : "No users yet."}
           />
 
-          <TablePager page={page} pageSize={pageSize} total={total} onPage={setPage} onPageSize={(n) => { setPageSize(n); setPage(1); }} />
+          <TablePager page={page} pageSize={pageSize} total={total} onPage={setPage} onPageSize={changePageSize} />
         </CardContent>
       </Card>
+      )}
 
       <UserEditDialog
         user={editing}
@@ -1139,6 +1219,7 @@ function UsersPeopleTab() {
  * URL back (replace, not push: a tab switch is not a page the Back button should step through).
  */
 export function UsersPage() {
+  const phone = usePhoneFrame();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = usersTabFrom(searchParams);
   const setTab = (next: string) =>
@@ -1153,9 +1234,16 @@ export function UsersPage() {
     );
   const pendingRequests = useQuery({ queryKey: PENDING_JOIN_REQUESTS_KEY, queryFn: () => joinRequestApi.list("pending"), refetchInterval: 60_000 });
   const waiting = pendingRequests.data?.length ?? 0;
+  const decisions = useJoinDecisions();
+  // The phone shows the people whatever the address says. Turned to the wide screen they may stand behind the other tab: kept
+  // there, with the form, the ticks and the one-time password in them. Their dialogs stand on the page itself and stay in sight.
+  const [keepPeople, setKeepPeople] = useState(phone);
+  if (phone && !keepPeople) setKeepPeople(true);
   return (
     <Workspace title="User Management" subtitle="Create, edit, deactivate, reset, and map users into the manager hierarchy." icon={<Users2 className="h-5 w-5" />}>
-      <Tabs value={tab} onValueChange={setTab} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+      <Tabs value={phone ? "people" : tab} onValueChange={setTab} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+        {phone && <PhoneJoinRequests asked={tab === "requests"} onApprove={decisions.onApprove} onDecline={decisions.onDecline} />}
+        {!phone && (
         <TabsList className="w-full justify-start sm:w-auto">
           <TabsTrigger value="people">People</TabsTrigger>
           <TabsTrigger value="requests" className="gap-1.5">
@@ -1167,13 +1255,16 @@ export function UsersPage() {
             )}
           </TabsTrigger>
         </TabsList>
-        <TabsContent value="people">
+        )}
+        {/* On a phone there are no tabs, so it is not announced as a tab's panel. */}
+        <TabsContent value="people" forceMount={keepPeople || undefined} {...(phone ? { role: "presentation", "aria-labelledby": undefined, tabIndex: -1 } : {})}>
           <UsersPeopleTab />
         </TabsContent>
         <TabsContent value="requests">
-          <JoinRequestsPanel />
+          <JoinRequestsPanel onApprove={decisions.onApprove} onDecline={decisions.onDecline} />
         </TabsContent>
       </Tabs>
+      {decisions.dialogs}
     </Workspace>
   );
 }
@@ -1625,6 +1716,8 @@ function formatCreatedDate(value?: string | null): string {
 
 export function ProjectsPage() {
   const queryClient = useQueryClient();
+  const phone = usePhoneFrame();
+  const phoneUi = usePhoneProjectsUi();
   // Its own cache key: this page sees archived projects too, and sharing ["projects"] with the
   // active-only pickers would let one response masquerade as the other. Invalidations use the
   // ["projects"] prefix, which matches both.
@@ -1884,21 +1977,9 @@ export function ProjectsPage() {
     []
   );
 
-  return (
-    <Workspace title="Project Management" subtitle="Create projects, modules, submodules, and assign who can log time on each." icon={<FolderTree className="h-5 w-5" />}>
-      <Card>
-        <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-          <div className="min-w-0">
-            <CardTitle>Create a project</CardTitle>
-            <CardDescription>
-              Pick a short code (e.g. <span className="font-mono">HICS-OPS</span>) — it appears across reports, exports, and audit trails.
-            </CardDescription>
-          </div>
-          <Button type="button" variant="outline" size="sm" onClick={() => setBulkUploadOpen(true)}>
-            <UploadCloud className="h-3.5 w-3.5" />Bulk upload
-          </Button>
-        </CardHeader>
-        <CardContent className="grid gap-4">
+  /** New project, module and submodule: in a card on the desktop, in a sheet on a phone. */
+  const forms = (
+    <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_1.4fr_2fr_auto]">
             {/* maxLengths mirror the API schema (64/160/500) so the limit is felt while typing,
                 not discovered as a rejection after clicking Create. */}
@@ -1939,7 +2020,46 @@ export function ProjectsPage() {
               </Button>
             </div>
           </div>
-        </CardContent>
+    </>
+  );
+
+  return (
+    <Workspace title="Project Management" subtitle="Create projects, modules, submodules, and assign who can log time on each." icon={<FolderTree className="h-5 w-5" />}>
+      {phone && (
+        <PhoneProjects
+          ui={phoneUi}
+          projects={projects.data ?? []}
+          loading={projects.isLoading}
+          failed={projects.isError}
+          onRetry={() => runInBackground(projects.refetch())}
+          day={formatCreatedDate}
+          forms={<div className="grid gap-4">{forms}</div>}
+          onBulkUpload={() => setBulkUploadOpen(true)}
+          onExport={() => exportProjects.mutate("xlsx")}
+          exporting={exportProjects.isPending}
+          onEdit={(p: any) => setEditingProject({ id: p.id, name: p.name, description: p.description ?? "", color: p.color ?? null })}
+          onTeam={(p) => setManagingTeam({ id: p.id, name: p.name })}
+          onBilling={setBillingProject}
+          onModules={setHierarchyProject}
+          onArchive={(p) => setPendingArchive({ id: p.id, name: p.name })}
+          onReactivate={(p) => setProjectStatus.mutate({ id: p.id, status: "ACTIVE" })}
+        />
+      )}
+      {!phone && (
+        <>
+      <Card>
+        <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
+          <div className="min-w-0">
+            <CardTitle>Create a project</CardTitle>
+            <CardDescription>
+              Pick a short code (e.g. <span className="font-mono">HICS-OPS</span>) — it appears across reports, exports, and audit trails.
+            </CardDescription>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => setBulkUploadOpen(true)}>
+            <UploadCloud className="h-3.5 w-3.5" />Bulk upload
+          </Button>
+        </CardHeader>
+        <CardContent className="grid gap-4">{forms}</CardContent>
       </Card>
 
       <Card>
@@ -1970,6 +2090,8 @@ export function ProjectsPage() {
           />
         </CardContent>
       </Card>
+        </>
+      )}
 
       <ActivityTypesCard />
 
@@ -2060,7 +2182,7 @@ export function ProjectsPage() {
             clipping the left edge behind a horizontal scrollbar. Header and filter stay fixed;
             only the tree scrolls; every level carries min-w-0 so names truncate instead of
             widening anything. */}
-        <DialogContent className="flex max-h-[85vh] w-[calc(100vw-2rem)] max-w-lg flex-col overflow-hidden">
+        <DialogContent data-modules className="flex max-h-[85vh] w-[calc(100vw-2rem)] max-w-lg flex-col overflow-hidden">
           <DialogHeader>
             <DialogTitle className="truncate">Modules in {hierarchyProject?.name}</DialogTitle>
             <DialogDescription>
@@ -2244,7 +2366,7 @@ function ActivityTypesCard() {
   const duplicate = rows.some((row) => row.name.toLowerCase() === newName.trim().toLowerCase());
 
   return (
-    <Card>
+    <Card data-activities>
       <CardHeader className="flex flex-col gap-3 space-y-0 pb-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <CardTitle className="flex items-center gap-2 text-base">
@@ -2651,7 +2773,7 @@ function ProjectTeamDialog({ project, onClose }: { project: { id: string; name: 
 
   return (
     <Dialog open={Boolean(project)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[92vh] w-[min(96vw,920px)] max-w-none overflow-y-auto">
+      <DialogContent data-team className="max-h-[92vh] w-[min(96vw,920px)] max-w-none overflow-y-auto">
         {project && (
           <>
             <DialogHeader>
@@ -2823,6 +2945,7 @@ const APPROVAL_STATUS_VARIANT: Record<string, "success" | "warning" | "destructi
 
 export function ApprovalsPage() {
   const queryClient = useQueryClient();
+  const phone = usePhoneFrame();
   const [rejectTarget, setRejectTarget] = useState<{ id: string; user: string } | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   /** The entry whose full detail is open. On a phone the table collapses to cards and the
@@ -2841,9 +2964,6 @@ export function ApprovalsPage() {
     const t = setTimeout(() => setDebouncedSearch(search.trim()), 250);
     return () => clearTimeout(t);
   }, [search]);
-  // A filter change is a different set of rows; staying on page 4 of the old one would show page 4
-  // of the new one, or nothing at all.
-  useEffect(() => setPage(1), [statusFilter, projectFilter, activityFilter, range.from, range.to, debouncedSearch]);
 
   /**
    * THE QUEUE IS FILTERED AND PAGED BY THE SERVER. It used to be `timesheetApi.list()` — the newest
@@ -2902,41 +3022,7 @@ export function ApprovalsPage() {
    *  all" means the undecided rows ON THIS PAGE — exactly the ids the reviewer can see, which is what
    *  the bulk route is sent. A page holds at most 100, the bulk route's own limit. */
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [bulkRejectOpen, setBulkRejectOpen] = useState(false);
-  const [bulkRejectReason, setBulkRejectReason] = useState("");
-  /** Face-gated batch parking spot, mirroring pendingApproveId for singles. */
-  const [pendingBulkIds, setPendingBulkIds] = useState<string[] | null>(null);
-
-  const decideBulk = useMutation({
-    mutationFn: (payload: Parameters<typeof timesheetApi.decideBulk>[0]) => timesheetApi.decideBulk(payload),
-    onSuccess: ({ done, failed }, variables) => {
-      const verb = variables.decision === "approve" ? "Approved" : "Rejected";
-      if (failed.length > 0) {
-        // Named, not summarised: a refused row usually means its status changed under the
-        // reviewer, which is worth knowing rather than hiding in a count.
-        toast.warning(`${verb} ${done}, ${failed.length} refused`, {
-          description: failed.map((f) => f.reason).slice(0, 3).join(" · ")
-        });
-      } else {
-        toast.success(`${verb} ${done} entr${done === 1 ? "y" : "ies"}`, {
-          description: "Each submitter gets the same notification a single decision sends."
-        });
-      }
-      setSelected(new Set());
-      setBulkRejectOpen(false);
-      setBulkRejectReason("");
-      runInBackground(queryClient.invalidateQueries({ queryKey: ["timesheets"] }));
-    },
-    onError: (err: any) => toast.error("Bulk decision failed", { description: serverMessage(err, "Try again.") })
-  });
-
-  const requestBulkApprove = (ids: string[]) => {
-    if (faceStatus.data?.requiredForApproval) {
-      setPendingBulkIds(ids);
-      return;
-    }
-    decideBulk.mutate({ ids, decision: "approve" });
-  };
+  const bulk = useBulkTimesheetDecision(selected, () => setSelected(new Set()));
   const reject = useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) => timesheetApi.reject(id, reason),
     onSuccess: () => {
@@ -2986,6 +3072,14 @@ export function ApprovalsPage() {
 
   const rows: any[] = useMemo(() => timesheets.data?.items ?? [], [timesheets.data]);
   const total = timesheets.data?.total ?? 0;
+  const lastPage = Math.max(1, Math.ceil(total / pageSize));
+  // Deciding everything on the last page leaves a page that no longer exists: an empty list saying "all caught up".
+  useEffect(() => {
+    if (timesheets.data && !timesheets.isPlaceholderData && page > lastPage) setPage(lastPage);
+  }, [timesheets.data, timesheets.isPlaceholderData, page, lastPage]);
+  // A filter change is a different set of rows; staying on page 4 of the old one would show page 4
+  // of the new one, or nothing at all. After the step back above, so that page 1 wins.
+  useEffect(() => setPage(1), [statusFilter, projectFilter, activityFilter, range.from, range.to, debouncedSearch]);
   const awaitingReview = timesheets.data?.awaitingReview;
   const facets = timesheets.data?.facets;
 
@@ -3054,7 +3148,7 @@ export function ApprovalsPage() {
       return next;
     });
 
-  const deciding = approve.isPending || reject.isPending || decideBulk.isPending;
+  const deciding = approve.isPending || reject.isPending || bulk.pending;
 
   const approvalColumns = useMemo<ColumnDef<any, any>[]>(
     () => [
@@ -3176,6 +3270,7 @@ export function ApprovalsPage() {
                 {row.original.attachments.length} attachment(s)
               </p>
             ) : null}
+            {row.original.reviewSignals === null && <p className="mt-1.5 text-xs text-muted-foreground">{NOT_CHECKED}</p>}
             {/* The approver brief: facts worth a second look, never a decision (approval-signals.service.ts). */}
             {row.original.reviewSignals?.length ? (
               <ul className="mt-1.5 flex flex-wrap gap-1" aria-label="Worth a look">
@@ -3254,6 +3349,48 @@ export function ApprovalsPage() {
 
   return (
     <Workspace title="Timesheet Approvals" subtitle="Review submitted work logs with attachments and audit-friendly actions." icon={<Check className="h-5 w-5" />}>
+      {phone && (
+        <PhoneTimesheetApprovals
+          search={search}
+          onSearch={setSearch}
+          status={statusFilter}
+          onStatus={setStatusFilter}
+          awaiting={awaitingReview}
+          project={projectFilter}
+          onProject={setProjectFilter}
+          projects={projectOptions}
+          activity={activityFilter}
+          onActivity={setActivityFilter}
+          activities={activityOptions}
+          range={range}
+          onRange={setRange}
+          days={rangeAnnotations}
+          filtersActive={filtersActive}
+          onReset={resetFilters}
+          rows={filtered}
+          loading={timesheets.isLoading}
+          failed={timesheets.isError && !timesheets.data}
+          onRetry={() => runInBackground(timesheets.refetch())}
+          selected={selected}
+          onToggle={toggleRowSelection}
+          onSelect={(ids) => setSelected(new Set(ids))}
+          onOpen={setDetail}
+          busy={deciding}
+          onApprove={() => bulk.approve([...selected])}
+          onReject={bulk.reject}
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          onPage={setPage}
+          onPageSize={(n) => {
+            setPageSize(n);
+            setPage(1);
+          }}
+        />
+      )}
+
+      {!phone && (
+        <>
       <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
@@ -3346,11 +3483,11 @@ export function ApprovalsPage() {
                 <strong>{selected.size}</strong> of {decidable.length} undecided entr{decidable.length === 1 ? "y" : "ies"} on this page selected
               </p>
               <div className="ml-auto flex items-center gap-2">
-                <Button size="sm" variant="success" disabled={decideBulk.isPending} onClick={() => requestBulkApprove([...selected])}>
-                  {decideBulk.isPending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Check className="mr-1.5 h-4 w-4" />}
+                <Button size="sm" variant="success" disabled={bulk.pending} onClick={() => bulk.approve([...selected])}>
+                  {bulk.pending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Check className="mr-1.5 h-4 w-4" />}
                   Approve {selected.size}
                 </Button>
-                <Button size="sm" variant="outline" disabled={decideBulk.isPending} onClick={() => setBulkRejectOpen(true)}>
+                <Button size="sm" variant="outline" disabled={bulk.pending} onClick={bulk.reject}>
                   <ShieldX className="mr-1.5 h-4 w-4" />
                   Reject {selected.size}
                 </Button>
@@ -3383,6 +3520,8 @@ export function ApprovalsPage() {
           />
         </CardContent>
       </Card>
+        </>
+      )}
 
       {/*
         The full entry, in one readable column — the phone's only view of it, and on desktop the
@@ -3464,58 +3603,18 @@ export function ApprovalsPage() {
         }}
       />
 
-      {/* One identity check covers the whole batch — it asserts the APPROVER's presence at
-          decision time, and ten webcam captures for ten ticks would teach managers to avoid the
-          gate rather than use it. */}
-      <FaceVerificationDialog
-        open={pendingBulkIds !== null}
-        onOpenChange={(open) => !open && setPendingBulkIds(null)}
-        context="APPROVAL"
-        actionLabel={`approve ${pendingBulkIds?.length ?? 0} timesheets`}
-        onVerified={(verificationId) => {
-          const ids = pendingBulkIds;
-          setPendingBulkIds(null);
-          if (ids?.length) decideBulk.mutate({ ids, decision: "approve", faceVerificationId: verificationId });
-        }}
-      />
-
-      <Dialog open={bulkRejectOpen} onOpenChange={(open) => { if (!open) { setBulkRejectOpen(false); setBulkRejectReason(""); } }}>
-        <DialogContent className="w-[min(95vw,520px)] max-w-none">
-          <DialogHeader>
-            <DialogTitle>Reject {selected.size} entr{selected.size === 1 ? "y" : "ies"}?</DialogTitle>
-            <DialogDescription>
-              One reason goes to every submitter, word for word — write it the way {selected.size === 1 ? "that person" : "each of them"} should read it.
-              Each rejection sends the same notification a single rejection sends.
-            </DialogDescription>
-          </DialogHeader>
-          <Textarea
-            rows={3}
-            maxLength={500}
-            value={bulkRejectReason}
-            placeholder="e.g. Logged against the wrong project — please re-submit under HICS-OPS."
-            onChange={(event) => setBulkRejectReason(event.target.value)}
-          />
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => { setBulkRejectOpen(false); setBulkRejectReason(""); }}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={!bulkRejectReason.trim() || decideBulk.isPending}
-              onClick={() => decideBulk.mutate({ ids: [...selected], decision: "reject", reason: bulkRejectReason.trim() })}
-            >
-              {decideBulk.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ShieldX className="mr-2 h-4 w-4" />}
-              Reject {selected.size}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {bulk.dialogs}
     </Workspace>
   );
 }
 
 /* ============================== REPORTS ============================== */
 export function ReportsPage() {
+  const phone = usePhoneFrame();
+  const report = useOpenReport();
+  const hasAttendance = useHasAttendanceSummary(phone);
+  const onList = !phone || report.open === null;
+  const part = { phone, open: report.open };
   // Two minutes, not thirty seconds: these are dozens of aggregate queries whose figures move on the
   // scale of hours. React Query already pauses an interval while the tab is hidden.
   const analytics = useQuery({ queryKey: ["admin-summary"], queryFn: () => reportApi.admin(), refetchInterval: 120_000, refetchIntervalInBackground: false });
@@ -3540,23 +3639,27 @@ export function ReportsPage() {
 
   return (
     <Workspace title="Reports & Exports" subtitle="Download operational reports and inspect utilization analytics." icon={<FileSpreadsheet className="h-5 w-5" />}>
+      {onList && (
       <div data-tour="reports-exports" className="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-3 xl:grid-cols-6">
         {summaryTiles.map((tile) => (
           <StatCard key={tile.label} label={tile.label} value={tile.value} tone={tile.tone} trend={tile.trend} trendLabel={tile.trendLabel} hint={tile.hint} />
         ))}
       </div>
+      )}
+      {phone && <PhoneReports open={report.open} onShow={report.show} attendance={hasAttendance} />}
       {analytics.isError && !analytics.data && <QueryError what="the workspace summary" onRetry={() => analytics.refetch()} compact />}
       {/* The report leads: the point is usually a question ("where did Apollo's hours go?"), and
           answering it on screen means most people never need the download at all. */}
-      <TimesheetReportPanel />
+      <ReportPart {...part} id="timesheets"><TimesheetReportPanel /></ReportPart>
 
       {/* Sits under the report because it answers the follow-up question. The report says where
           the hours went; this says whether that was a reasonable amount of them. */}
-      <TimesheetAnalyticsPanel />
+      <ReportPart {...part} id="analytics"><TimesheetAnalyticsPanel /></ReportPart>
 
       {/* 7.0.0: only with Attendance or Leave on and in the plan; renders nothing otherwise. */}
-      <AttendanceLeaveSummary />
+      <ReportPart {...part} id="attendance"><AttendanceLeaveSummary /></ReportPart>
 
+      <ReportPart {...part} id="projects">
       <Card>
         <CardHeader className="flex-col items-start justify-between gap-3 space-y-0 sm:flex-row sm:items-center">
           <div>
@@ -3578,6 +3681,9 @@ export function ReportsPage() {
           />
         </CardContent>
       </Card>
+      </ReportPart>
+
+      <ReportPart {...part} id="tickets">
 
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-4">
         {ticketTiles.map((tile) => (
@@ -3600,8 +3706,9 @@ export function ReportsPage() {
           />
         </CardContent>
       </Card>
-      <StatusReportCard />
-      <AttestationsCard />
+      </ReportPart>
+      <ReportPart {...part} id="status"><StatusReportCard /></ReportPart>
+      <ReportPart {...part} id="attestations"><AttestationsCard /></ReportPart>
     </Workspace>
   );
 }

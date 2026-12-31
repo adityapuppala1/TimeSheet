@@ -6,6 +6,7 @@
  *
  * WHO renders this: `App.tsx` at `/app/requirements`.
  */
+import "../components/phone/plan/rest.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, FileText, FileUp, Link2, Loader2, Plus, Search, Sparkles, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -233,7 +234,7 @@ export function RequirementsStudioPage() {
   }
 
   return (
-    <div className="grid min-w-0 gap-4 p-4 sm:p-6">
+    <div data-phone-flush className="grid min-w-0 gap-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="flex items-center gap-2 text-xl font-semibold">

@@ -16,6 +16,8 @@ import { HrPageHeader } from "../components/people/ui";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
+import { PhoneRecordHead } from "../components/phone/people/PhoneRecordHead";
+import { usePhoneFrame } from "../lib/phone-look";
 import { HR_MODULE_OFF_BANNER, isSelf } from "../lib/hr-profile";
 import { serverMessage } from "../lib/payroll";
 import { runInBackground } from "../lib/run-in-background";
@@ -46,22 +48,24 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
   const view = profile.data;
   const missing = profile.isError && isNotFound(profile.error);
   const description = view ? [view.workEmail, view.employeeCode].filter(Boolean).join(" · ") : undefined;
+  const phone = usePhoneFrame();
+  const actions = (
+    <>
+      <HrPersonExitLink userId={userId} />
+      <PersonPayLink userId={userId} />
+      <HrExportRecordMenu userId={userId} />
+    </>
+  );
   return (
     <div className="grid min-w-0 gap-5">
-      <HrPageHeader
-        title={view?.name ?? "Person"}
-        description={description}
-        icon={view ? <PersonAvatar name={view.name} className="h-10 w-10 ring-2 ring-primary/25" /> : UserRound}
-        actions={
-          view ? (
-            <div className="flex min-w-0 flex-wrap gap-2">
-              <HrPersonExitLink userId={userId} />
-              <PersonPayLink userId={userId} />
-              <HrExportRecordMenu userId={userId} />
-            </div>
-          ) : undefined
-        }
-      />
+      {phone && view ? <PhoneRecordHead view={view} actions={actions} /> : (
+        <HrPageHeader
+          title={view?.name ?? "Person"}
+          description={description}
+          icon={view ? <PersonAvatar name={view.name} className="h-10 w-10 ring-2 ring-primary/25" /> : UserRound}
+          actions={view ? <div className="flex min-w-0 flex-wrap gap-2">{actions}</div> : undefined}
+        />
+      )}
       {profile.isLoading && (
         <div className="grid gap-3" aria-busy="true" aria-label="Loading HR profile">
           <Skeleton className="h-16 w-full" />
@@ -93,7 +97,7 @@ function PeoplePersonBody({ userId }: Readonly<{ userId: string }>) {
               <AlertDescription>{HR_MODULE_OFF_BANNER}</AlertDescription>
             </Alert>
           )}
-          <HrIdentityStrip designation={view.designation} department={view.department} joinDate={view.joinDate} accountType={view.accountType} />
+          {!phone && <HrIdentityStrip designation={view.designation} department={view.department} joinDate={view.joinDate} accountType={view.accountType} />}
           <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
             <div className="min-w-0">
               <HrProfileTabs userId={userId} view={view} mode="hr" />

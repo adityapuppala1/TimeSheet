@@ -1,0 +1,37 @@
+/* Planning pages of the phone design. Only drawn in the phone frame. */
+.plan-phone > * + .phone-figures, .plan-phone .plan-title, .plan-phone .plan-goal { margin-top: 12px; }
+.plan-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14.5px; color: hsl(var(--muted-foreground)); }
+.plan-goal { font-size: 14.5px; line-height: 1.45; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+.plan-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.plan-acts > button { min-height: 44px; min-width: 44px; }
+.plan-acts > button:first-child:not(:only-child) { flex: 1 1 auto; }
+.plan-chart { height: 210px; min-width: 0; }
+.plan-key { display: flex; gap: 14px; margin-top: 8px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.plan-key span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: hsl(var(--primary)); }
+.plan-key span[data-k="plan"]::before { background: hsl(var(--muted-foreground)); }
+.plan-load { display: grid; gap: 14px; }
+.plan-load li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
+.plan-load li > span + span { font-weight: 500; color: hsl(var(--muted-foreground)); }
+.plan-load i { grid-column: 1 / -1; height: 7px; border-radius: 4px; background: hsl(var(--muted)); overflow: hidden; }
+.plan-load b { display: block; height: 100%; border-radius: 4px; background: hsl(var(--primary)); }
+.plan-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.plan-tools > * { min-height: 44px; max-width: 100%; }
+.plan-tools > [role="combobox"] { width: 100%; }
+.plan-item { display: grid; gap: 5px; width: 100%; padding: 12px 14px; text-align: left; touch-action: manipulation; }
+.plan-item:active { background: hsl(var(--muted)); }
+.plan-item:focus-visible { outline-offset: -2px; }
+.plan-bar { position: relative; display: block; height: 8px; border-radius: 4px; background: hsl(var(--muted)); }
+.plan-bar b { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: hsl(var(--primary)); }
+.plan-bar[data-kind="critical"] b { background: hsl(var(--destructive-ink)); }
+.plan-bar[data-guess] b { opacity: 0.4; }
+.plan-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.plan-wide { display: grid; gap: 10px; margin-top: 10px; min-width: 0; }
+.plan-wide > * { min-width: 0; max-width: 100%; }
+.plan-wide > * > button, .plan-wide > * > div > button { min-height: 44px; min-width: 44px; }
+/* The chart is wider than a phone: its box is pushed sideways, the page is not. */
+.plan-wide .plan-wide-box { overflow-x: auto; overscroll-behavior-x: contain; }
+.plan-wide-box > div { min-width: 660px; }
+.plan-wide-box > div > div:first-child { width: 180px !important; }
+.plan-wide > div > div.inline-flex { display: flex; max-width: 100%; overflow-x: auto; justify-self: start; }
+.plan-wide > div > div.inline-flex > button { flex: none; min-height: 44px; min-width: 52px; white-space: nowrap; }
+.plan-wide-box button[aria-label^="Collapse"], .plan-wide-box button[aria-label^="Expand"] { flex: none; min-width: 44px; min-height: 34px; }

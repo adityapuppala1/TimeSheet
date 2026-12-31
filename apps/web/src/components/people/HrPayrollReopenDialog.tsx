@@ -7,20 +7,25 @@ import { hrPayrollApi } from "../../services/hr-api";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Label } from "../ui/label";
+import { useTypedGuard } from "../phone/money/parts";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
 
 const SHEET = "min-w-0 max-md:left-0 max-md:top-0 max-md:h-dvh max-md:max-h-none max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none sm:max-w-lg";
 
 export function HrPayrollReopenDialog({ open, month, version, onClose }: Readonly<{ open: boolean; month: string; version: number; onClose: () => void }>) {
+  const guard = useTypedGuard(onClose);
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={SHEET}>{open && <Form month={month} version={version} onClose={onClose} />}</DialogContent>
-    </Dialog>
+    <>
+      <Dialog open={open} onOpenChange={(o) => !o && guard.close()}>
+        <DialogContent className={SHEET}>{open && <Form month={month} version={version} onClose={guard.leave} onTyped={guard.typed} />}</DialogContent>
+      </Dialog>
+      {guard.dialog}
+    </>
   );
 }
 
-function Form({ month, version, onClose }: Readonly<{ month: string; version: number; onClose: () => void }>) {
+function Form({ month, version, onClose, onTyped }: Readonly<{ month: string; version: number; onClose: () => void; onTyped: (text: string) => void }>) {
   const id = useId();
   const qc = useQueryClient();
   const [reason, setReason] = useState("");
@@ -71,7 +76,10 @@ function Form({ month, version, onClose }: Readonly<{ month: string; version: nu
             aria-required="true"
             aria-describedby={`${id}-help`}
             aria-invalid={touched && problem ? true : undefined}
-            onChange={(e) => setReason(e.target.value)}
+            onChange={(e) => {
+              setReason(e.target.value);
+              onTyped(e.target.value);
+            }}
           />
           <p id={`${id}-help`} className={touched && problem ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
             {touched && problem ? problem : `${HR_PAYROLL_REOPEN_REASON_MIN} to ${HR_PAYROLL_REOPEN_REASON_MAX} characters. The approver sees it.`}

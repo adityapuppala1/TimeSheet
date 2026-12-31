@@ -20,6 +20,7 @@
  *
  * WHO renders this: `App.tsx` at `/app/blueprints`.
  */
+import "../components/phone/plan/rest.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, FileStack, GitBranch, Layers, Loader2, Milestone, Plus, Sparkles, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -68,7 +69,7 @@ export function BlueprintsPage() {
   const rows = blueprints.data ?? [];
 
   return (
-    <div className="grid min-w-0 gap-4 p-4 sm:p-6">
+    <div data-phone-flush className="grid min-w-0 gap-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="flex items-center gap-2 text-xl font-semibold">

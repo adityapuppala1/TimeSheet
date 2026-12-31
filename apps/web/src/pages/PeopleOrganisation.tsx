@@ -15,7 +15,10 @@ import { Skeleton } from "../components/ui/skeleton";
 import { Switch } from "../components/ui/switch";
 import { Tabs, TabsContent, TabsTrigger } from "../components/ui/tabs";
 import { toast } from "../components/ui/toaster";
+import { PhoneDeptTree } from "../components/phone/people/PhoneDeptTree";
+import { usePhoneFrame } from "../lib/phone-look";
 import { departmentTree, peopleCount } from "../lib/hr-organisation";
+import { cn } from "../lib/utils";
 import { serverMessage } from "../lib/payroll";
 import { runInBackground } from "../lib/run-in-background";
 import { useModuleAllowed } from "../lib/module-access";
@@ -45,7 +48,10 @@ export function PeopleOrganisationPage() {
   const positionsOn = usePositionsOn();
   const positionsMine = useModuleAllowed("organisation.positions");
   const positionsShown = (Boolean(useHrmsStatus()?.entitled.positions) && positionsMine) || positionsOn;
-  const fallback = positionsOn ? "positions" : "departments";
+  // On a phone the organisation opens as its tree. Decided once: turning the phone must not change the tab.
+  const phone = usePhoneFrame();
+  const [openedOnPhone] = useState(phone);
+  const fallback = positionsOn && !openedOnPhone ? "positions" : "departments";
   const tab = TAB_VALUES.includes(requested) || (requested === "positions" && positionsShown) ? requested : fallback;
   const positionsTrigger = <TabsTrigger value="positions" className="min-h-[44px]">Positions</TabsTrigger>;
   const org = useQuery({ queryKey: HR_ORG_KEY, queryFn: hrOrgApi.get });
@@ -282,6 +288,7 @@ function Records({ rows, canEdit, addLabel, onAdd, empty }: Readonly<{
 function Departments({ org, showArchived, onEdit, onRetire }: Readonly<{ org: HrOrganisationView; showArchived: boolean; onEdit: (d: HrDepartmentView | null) => void; onRetire: (r: Retiring) => void }>) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const detailRef = useRef<HTMLDivElement>(null);
+  const phone = usePhoneFrame();
   const nodes = departmentTree(org.departments, showArchived);
   const current = nodes.find((n) => n.department.id === selectedId)?.department ?? nodes[0]?.department;
   const add = org.canEdit ? (
@@ -291,14 +298,46 @@ function Departments({ org, showArchived, onEdit, onRetire }: Readonly<{ org: Hr
     </Button>
   ) : undefined;
   if (!current) return <HrEmptyState icon={Building2} title="No departments yet" description="Add your departments and choose who heads each one." action={add} />;
-  const parent = org.departments.find((d) => d.id === current.parentId);
-  const headName = current.head?.active === false ? `${current.head.name} (not active)` : current.head?.name;
   const detail = (label: string, value: ReactNode) => (
     <div className="min-w-0">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="break-words text-sm font-medium">{value}</dd>
     </div>
   );
+  const facts = (d: HrDepartmentView, titleId?: string) => {
+    const parent = org.departments.find((p) => p.id === d.parentId);
+    const headName = d.head?.active === false ? `${d.head.name} (not active)` : d.head?.name;
+    return (
+      <>
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 id={titleId} className={cn("break-words text-base font-semibold", !titleId && "sr-only")}>{d.name}</h2>
+              {d.archived && <Badge variant="secondary">Archived</Badge>}
+            </div>
+            {org.canEdit && <RowActions name={d.name} archived={d.archived} onEdit={() => onEdit(d)} onRetire={() => onRetire({ kind: "departments", id: d.id, name: d.name, archived: d.archived })} />}
+          </div>
+          <dl className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {detail("Department head", headName ?? "Not set")}
+            {detail("Cost centre", d.costCentre ?? "Not set")}
+            {detail("Code", d.code)}
+            {detail("People", peopleCount(d.people))}
+            {parent && detail("Part of", parent.name)}
+          </dl>
+          <div className="grid min-w-0 gap-1.5">
+            <h3 className="text-xs text-muted-foreground">Other spellings</h3>
+            <AliasList kind="DEPARTMENT" aliases={d.aliases} canEdit={org.canEdit} empty="None." />
+          </div>
+      </>
+    );
+  };
+  if (phone) {
+    return (
+      <div className="grid min-w-0 gap-3">
+        {add}
+        <PhoneDeptTree departments={nodes.map((n) => n.department)} detail={(d) => facts(d)} />
+      </div>
+    );
+  }
   return (
     <div className="grid min-w-0 gap-3">
       {add && <div className="flex justify-end">{add}</div>}
@@ -328,24 +367,7 @@ function Departments({ org, showArchived, onEdit, onRetire }: Readonly<{ org: Hr
           </ul>
         </nav>
         <section ref={detailRef} aria-labelledby="hr-dept-title" className={HR_CARD_CLASS}>
-          <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 id="hr-dept-title" className="break-words text-base font-semibold">{current.name}</h2>
-              {current.archived && <Badge variant="secondary">Archived</Badge>}
-            </div>
-            {org.canEdit && <RowActions name={current.name} archived={current.archived} onEdit={() => onEdit(current)} onRetire={() => onRetire({ kind: "departments", id: current.id, name: current.name, archived: current.archived })} />}
-          </div>
-          <dl className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {detail("Department head", headName ?? "Not set")}
-            {detail("Cost centre", current.costCentre ?? "Not set")}
-            {detail("Code", current.code)}
-            {detail("People", peopleCount(current.people))}
-            {parent && detail("Part of", parent.name)}
-          </dl>
-          <div className="grid min-w-0 gap-1.5">
-            <h3 className="text-xs text-muted-foreground">Other spellings</h3>
-            <AliasList kind="DEPARTMENT" aliases={current.aliases} canEdit={org.canEdit} empty="None." />
-          </div>
+          {facts(current, "hr-dept-title")}
         </section>
       </div>
     </div>

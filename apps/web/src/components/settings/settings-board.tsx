@@ -68,7 +68,7 @@ export function BoardSections({
           {sections
             .filter((s) => s.group === group)
             .map((s) => (
-              <SettingsSection key={s.id} id={s.id} prefix={control.prefix} name={s.name} blurb={s.blurb} state={s.state} stateLabel={s.stateLabel} Icon={s.Icon} open={control.isOpen(s.id)} onToggle={() => control.toggle(s.id)}>
+              <SettingsSection key={s.id} id={s.id} prefix={control.prefix} name={s.name} blurb={s.blurb} state={s.state} stateLabel={s.stateLabel} Icon={s.Icon} value={s.value} open={control.isOpen(s.id)} onToggle={() => control.toggle(s.id)}>
                 {/* The forms keep their own boxes: the section frames the group, not each field. */}
                 <CardFrameContext.Provider value="framed">{visited.has(s.id) || control.isOpen(s.id) ? s.render() : null}</CardFrameContext.Provider>
               </SettingsSection>

@@ -3,7 +3,6 @@
  * colour, badge, sorting or word favours one. Asked for on purpose, because every answer is recorded.
  */
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { HR_SALARY_TAX_REGIME_LABELS, type HrSalaryTaxSide } from "@timesheet/shared";
 import { inr } from "../../../lib/hr-salary";
 import { MY_TAX_KEY, hrSalaryTaxApi } from "../../../services/hr-salary-tax-api";
@@ -34,13 +33,12 @@ function Side({ side }: Readonly<{ side: HrSalaryTaxSide }>) {
 }
 
 /** `version`: of the declaration on the screen, so a change is compared anew. */
-export function TaxCompare({ year, version }: Readonly<{ year: string; version: string }>) {
-  const [open, setOpen] = useState(false);
+export function TaxCompare({ year, version, open, onOpen }: Readonly<{ year: string; version: string; open: boolean; onOpen: (open: boolean) => void }>) {
   const q = useQuery({ queryKey: [...MY_TAX_KEY, "compare", year, version], queryFn: () => hrSalaryTaxApi.compare(year), enabled: open, ...SALARY_QUERY, staleTime: Infinity, refetchOnReconnect: false });
   return (
     <WorkCard title="Compare the two regimes">
       <p className="text-sm text-muted-foreground">Both on your own figures, with every step of the sum.</p>
-      <Button type="button" variant="outline" className="min-h-[44px] justify-self-start" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide the comparison" : "Show the comparison"}</Button>
+      <Button type="button" variant="outline" className="min-h-[44px] justify-self-start" aria-expanded={open} onClick={() => onOpen(!open)}>{open ? "Hide the comparison" : "Show the comparison"}</Button>
       {open && q.isLoading && <Skeleton className="h-48 w-full" aria-busy="true" aria-label="Working out the comparison" />}
       {open && q.isError && <HrLoadError error={q.error} fallback="The comparison could not be worked out." onRetry={() => q.refetch()} />}
       {open && q.data && (

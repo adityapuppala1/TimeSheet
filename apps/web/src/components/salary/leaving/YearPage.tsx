@@ -35,7 +35,7 @@ type Month = HrSalaryYearView["months"][number];
 const MONTHS: Column<Month>[] = [
   { head: "Month", cell: (m) => <>{monthName(m.month)}{m.settlement && <span className="block text-xs text-muted-foreground">Final settlement</span>}</> },
   { head: "Paid", cell: (m) => (m.paidOn ? dayName(m.paidOn) : "Not recorded") },
-  { head: "Taxable salary", right: true, cell: (m) => <span className="tabular-nums">{inr(m.salary)}</span> },
+  { head: "Taxable salary", right: true, lead: true, cell: (m) => <span className="tabular-nums">{inr(m.salary)}</span> },
   { head: "Professional tax", right: true, cell: (m) => <span className="tabular-nums">{inr(m.professionalTax)}</span> },
   { head: "Tax taken", right: true, cell: (m) => <span className="tabular-nums">{inr(m.taxTaken)}</span> }
 ];

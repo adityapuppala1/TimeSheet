@@ -33,6 +33,7 @@ import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { Progress } from "../../components/ui/progress";
 import { Skeleton } from "../../components/ui/skeleton";
+import { useAreaPoll } from "../../components/settings/settings-area";
 import { maintenanceApi } from "../../services/api";
 
 function formatBytes(bytes: number): string {
@@ -76,12 +77,13 @@ function MetricTile({ icon, label, children }: { icon: ReactNode; label: string;
 }
 
 export function ServerHealthCard() {
+  const refetchInterval = useAreaPoll(10_000);
   const health = useQuery({
     queryKey: ["maintenance", "health"],
     queryFn: maintenanceApi.health,
     // 10s keeps the panel live while staying well inside the /api/maintenance limit (240 a minute)
     // alongside the admin view's own 30s poll. A failed poll keeps the last snapshot on screen.
-    refetchInterval: 10_000,
+    refetchInterval,
     retry: false
   });
 

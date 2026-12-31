@@ -56,6 +56,8 @@ import { DateRangePicker } from "../components/ui/date-range-picker";
 import { workloadLeftOut } from "../utils/inactive-people";
 import { runInBackground } from "../lib/run-in-background";
 import { localWindowFromToday } from "../lib/local-day";
+import { PhoneWorkload } from "../components/phone/team/PhoneWorkload";
+import { usePhoneFrame } from "../lib/phone-look";
 import { allocationText, cellFigure, overCapacityMark, ramp, type WorkloadMeasure } from "../lib/workload-cell";
 
 const serverMessage = (err: any, fallback: string) => err?.response?.data?.message ?? fallback;
@@ -112,6 +114,7 @@ const rampTextStyle = (step: 0 | 1 | 2 | 3 | 4) => ({ color: `hsl(var(--capacity
 export function WorkloadPage() {
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
+  const phone = usePhoneFrame();
   const canManage = Boolean(user?.permissions.includes(permissions.RESOURCES_MANAGE));
 
   const [projectId, setProjectId] = useState("__all__");
@@ -125,6 +128,8 @@ export function WorkloadPage() {
   const { collapsed, toggleGroup } = useCollapsedGroups();
   const [bookingOpen, setBookingOpen] = useState(false);
   const [editing, setEditing] = useState<ResourceBookingRow | null>(null);
+  /* A booking started from a person's sheet on a phone. */
+  const [forUser, setForUser] = useState<string | undefined>(undefined);
 
   // The viewer's today, not UTC's — `toISOString()` named yesterday until 05:30 IST, so the board
   // opened on a day that had already gone.
@@ -204,106 +209,9 @@ export function WorkloadPage() {
   }
 
   const data = board.data;
+  const projectList: any[] = projects.data ?? [];
 
-  return (
-    <div className="grid min-w-0 gap-4 p-4 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-semibold">
-            <Users2 className="h-5 w-5 text-primary" />
-            Workload
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Planned bookings against real capacity — and the hours actually logged, so the forecast can be checked
-            against what happened.
-          </p>
-        </div>
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-          <Select value={projectId} onValueChange={setProjectId}>
-            <SelectTrigger className="w-[200px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all__">Everyone</SelectItem>
-              {(projects.data ?? []).map((p: any) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.code} — {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={String(weeks)} onValueChange={(v) => setWeeks(Number(v))}>
-            <SelectTrigger className="w-[130px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="4">4 weeks</SelectItem>
-              <SelectItem value="8">8 weeks</SelectItem>
-              <SelectItem value="12">12 weeks</SelectItem>
-              <SelectItem value="26">26 weeks</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select value={groupBy} onValueChange={(v) => setGroupBy(v as "person" | "project")}>
-            <SelectTrigger className="w-[150px]" aria-label="Group by" data-workload-group>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="person">By person</SelectItem>
-              <SelectItem value="project">By project</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select value={measure} onValueChange={(v) => setMeasure(v as WorkloadMeasure)}>
-            <SelectTrigger className="w-[150px]" aria-label="Measure" data-workload-measure>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="hours">Hours booked</SelectItem>
-              <SelectItem value="tickets">Tickets</SelectItem>
-              <SelectItem value="points">Story points</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button
-            className="shrink-0"
-            onClick={() => {
-              setEditing(null);
-              setBookingOpen(true);
-            }}
-          >
-            <Plus className="h-4 w-4" />
-            Book time
-          </Button>
-        </div>
-      </div>
-
-      {data && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="People" value={String(data.summary.people)} icon={<Users2 className="h-4 w-4" />} />
-          <StatCard
-            label="Over capacity"
-            value={String(data.summary.overAllocated)}
-            tone={data.summary.overAllocated > 0 ? "destructive" : "default"}
-            icon={<AlertTriangle className="h-4 w-4" />}
-          />
-          <StatCard
-            label="Booked / capacity"
-            value={
-              <span className="flex flex-wrap items-baseline gap-1.5">
-                {data.summary.totalBookedHours.toFixed(0)}h
-                <span className="text-xs font-normal text-muted-foreground">of {data.summary.totalCapacityHours.toFixed(0)}h</span>
-              </span>
-            }
-            icon={<CalendarClock className="h-4 w-4" />}
-          />
-          <StatCard
-            label="Actually logged"
-            value={`${data.summary.totalLoggedHours.toFixed(0)}h`}
-            icon={<Wallet className="h-4 w-4" />}
-          />
-        </div>
-      )}
-      {workloadLeftOut(data?.summary.notEmployees) && <p className="text-xs text-muted-foreground">{workloadLeftOut(data?.summary.notEmployees)}</p>}
-
-      {(conflicts.data ?? []).length > 0 && (
+  const conflictsCard = (conflicts.data ?? []).length > 0 && (
         <Card className="border-warning/40">
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-base">
@@ -330,9 +238,9 @@ export function WorkloadPage() {
             ))}
           </CardContent>
         </Card>
-      )}
-
-      <Card>
+      );
+  const gridCard = (
+    <Card>
         <CardContent className="p-0">
           {board.isLoading ? (
             <Skeleton className="m-3 h-64" />
@@ -487,12 +395,12 @@ export function WorkloadPage() {
           )}
         </CardContent>
       </Card>
-
-      {/* The agent series, as its own section below the board rather than as extra rows in it.
+  );
+  /* The agent series, as its own section below the board rather than as extra rows in it.
           An agent has no capacity, so it has no allocation percentage — putting one in the same grid
           would mean some cells' percentages meant a different thing from others', which is worse than
-          two sections. See `loadAgentWorkload`. */}
-      {(data?.agentRows.length ?? 0) > 0 && (
+          two sections. See `loadAgentWorkload`. */
+  const agentsCard = (data?.agentRows.length ?? 0) > 0 && (
         <Card className="animate-fade-in">
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
@@ -578,9 +486,9 @@ export function WorkloadPage() {
             </table>
           </CardContent>
         </Card>
-      )}
-
-      <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+      );
+  const rampKey = (
+    <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
         <span className="inline-flex items-center gap-1">
           <span className="inline-block h-3 w-5 rounded-sm bg-capacity-0" /> free
         </span>
@@ -595,6 +503,159 @@ export function WorkloadPage() {
         </span>
         <span className="ml-2">Totals read as booked&nbsp;/&nbsp;logged.</span>
       </div>
+  );
+  const bookingDialog = (
+    <BookingDialog
+      open={bookingOpen}
+      onOpenChange={setBookingOpen}
+      editing={editing}
+      forUser={forUser}
+      people={(users.data ?? []) as any[]}
+      projects={projectList}
+    />
+  );
+  const startBooking = (booking: ResourceBookingRow | null, userId?: string) => {
+    setEditing(booking);
+    setForUser(userId);
+    setBookingOpen(true);
+  };
+
+  const phonePage = phone && (
+    <PhoneWorkload
+      board={data}
+      loading={board.isLoading}
+      failed={board.isError}
+      onRetry={() => runInBackground(board.refetch())}
+      bookings={bookings.data ?? []}
+      projects={projectList}
+      projectId={projectId}
+      onProject={setProjectId}
+      weeks={weeks}
+      onWeeks={setWeeks}
+      groupBy={groupBy}
+      onGroupBy={setGroupBy}
+      measure={measure}
+      onMeasure={setMeasure}
+      onBook={(userId) => startBooking(null, userId)}
+      onEdit={(booking) => startBooking(booking)}
+      onRemove={(id) => removeBooking.mutate(id)}
+      removing={removeBooking.isPending}
+      conflicts={conflictsCard}
+      grid={
+        <div className="grid min-w-0 gap-2">
+          {gridCard}
+          {rampKey}
+        </div>
+      }
+      agents={agentsCard}
+    />
+  );
+
+  // The dialog stands at one place beside both layouts: turning the phone must not lose a half-typed booking.
+  return (
+    <>
+      {phonePage || (
+    <div className="grid min-w-0 gap-4 p-4 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-semibold">
+            <Users2 className="h-5 w-5 text-primary" />
+            Workload
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Planned bookings against real capacity — and the hours actually logged, so the forecast can be checked
+            against what happened.
+          </p>
+        </div>
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          <Select value={projectId} onValueChange={setProjectId}>
+            <SelectTrigger className="w-[200px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">Everyone</SelectItem>
+              {projectList.map((p: any) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.code} — {p.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={String(weeks)} onValueChange={(v) => setWeeks(Number(v))}>
+            <SelectTrigger className="w-[130px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="4">4 weeks</SelectItem>
+              <SelectItem value="8">8 weeks</SelectItem>
+              <SelectItem value="12">12 weeks</SelectItem>
+              <SelectItem value="26">26 weeks</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={groupBy} onValueChange={(v) => setGroupBy(v as "person" | "project")}>
+            <SelectTrigger className="w-[150px]" aria-label="Group by" data-workload-group>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="person">By person</SelectItem>
+              <SelectItem value="project">By project</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={measure} onValueChange={(v) => setMeasure(v as WorkloadMeasure)}>
+            <SelectTrigger className="w-[150px]" aria-label="Measure" data-workload-measure>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="hours">Hours booked</SelectItem>
+              <SelectItem value="tickets">Tickets</SelectItem>
+              <SelectItem value="points">Story points</SelectItem>
+            </SelectContent>
+          </Select>
+          <Button
+            className="shrink-0"
+            onClick={() => startBooking(null)}
+          >
+            <Plus className="h-4 w-4" />
+            Book time
+          </Button>
+        </div>
+      </div>
+
+      {data && (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard label="People" value={String(data.summary.people)} icon={<Users2 className="h-4 w-4" />} />
+          <StatCard
+            label="Over capacity"
+            value={String(data.summary.overAllocated)}
+            tone={data.summary.overAllocated > 0 ? "destructive" : "default"}
+            icon={<AlertTriangle className="h-4 w-4" />}
+          />
+          <StatCard
+            label="Booked / capacity"
+            value={
+              <span className="flex flex-wrap items-baseline gap-1.5">
+                {data.summary.totalBookedHours.toFixed(0)}h
+                <span className="text-xs font-normal text-muted-foreground">of {data.summary.totalCapacityHours.toFixed(0)}h</span>
+              </span>
+            }
+            icon={<CalendarClock className="h-4 w-4" />}
+          />
+          <StatCard
+            label="Actually logged"
+            value={`${data.summary.totalLoggedHours.toFixed(0)}h`}
+            icon={<Wallet className="h-4 w-4" />}
+          />
+        </div>
+      )}
+      {workloadLeftOut(data?.summary.notEmployees) && <p className="text-xs text-muted-foreground">{workloadLeftOut(data?.summary.notEmployees)}</p>}
+
+      {conflictsCard}
+
+      {gridCard}
+
+      {agentsCard}
+
+      {rampKey}
 
       {/* Bookings list */}
       <Card>
@@ -628,10 +689,7 @@ export function WorkloadPage() {
                     size="sm"
                     variant="ghost"
                     className="h-7"
-                    onClick={() => {
-                      setEditing(b);
-                      setBookingOpen(true);
-                    }}
+                    onClick={() => startBooking(b)}
                   >
                     Edit
                   </Button>
@@ -645,14 +703,10 @@ export function WorkloadPage() {
         </CardContent>
       </Card>
 
-      <BookingDialog
-        open={bookingOpen}
-        onOpenChange={setBookingOpen}
-        editing={editing}
-        people={(users.data ?? []) as any[]}
-        projects={(projects.data ?? []) as any[]}
-      />
     </div>
+      )}
+      {bookingDialog}
+    </>
   );
 }
 
@@ -660,12 +714,15 @@ function BookingDialog({
   open,
   onOpenChange,
   editing,
+  forUser,
   people,
   projects
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   editing: ResourceBookingRow | null;
+  /** Who a new booking is for, when that is already known. */
+  forUser?: string;
   people: any[];
   projects: any[];
 }) {
@@ -697,9 +754,9 @@ function BookingDialog({
             note: editing.note ?? "",
             isTimeOff: editing.isTimeOff
           }
-        : { userId: "", projectId: "", startDate: localWindowFromToday(4).from, endDate: localWindowFromToday(4).to, hoursPerDay: "4", note: "", isTimeOff: false }
+        : { userId: forUser ?? "", projectId: "", startDate: localWindowFromToday(4).from, endDate: localWindowFromToday(4).to, hoursPerDay: "4", note: "", isTimeOff: false }
     );
-  }, [open, editing]);
+  }, [open, editing, forUser]);
 
   const save = useMutation({
     mutationFn: () => {

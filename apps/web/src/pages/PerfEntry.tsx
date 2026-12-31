@@ -17,6 +17,8 @@ import { HrSelfReview } from "../components/performance/HrSelfReview";
 import { usePerfEntry } from "../components/performance/use-entry";
 import { HrLoadError } from "../components/people/hr-org-ui";
 import { HrPageHeader, HrTabsList } from "../components/people/ui";
+import { SlotFoot } from "../components/phone/hire/HireActs";
+import { usePhoneFrame } from "../lib/phone-look";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
@@ -70,6 +72,8 @@ function Entry({ entry, onEntry, reload }: EntryProps) {
   const hr = <HrActions entry={entry} onEntry={onEntry} reload={reload} />;
   // The open tab's own buttons sit in the page header, as on the mockup.
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const phone = usePhoneFrame();
+  const target = <div ref={setSlot} className="contents" />;
   const into = (value: Tab) => (actions: ReactNode) => (value === tab && slot ? createPortal(actions, slot) : null);
   const open = (next: string) => {
     const q = new URLSearchParams(params);
@@ -84,7 +88,7 @@ function Entry({ entry, onEntry, reload }: EntryProps) {
         description={description}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <div ref={setSlot} className="contents" />
+            {!phone && target}
             {hr}
           </div>
         }
@@ -121,6 +125,7 @@ function Entry({ entry, onEntry, reload }: EntryProps) {
           </ul>
         </PerfCard>
       )}
+      {phone && <SlotFoot>{target}</SlotFoot>}
     </>
   );
 }

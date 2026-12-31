@@ -22,6 +22,7 @@
  */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAreaPoll } from "./settings/settings-area";
 import { Activity, AlertTriangle, CheckCircle2, ChevronRight, HelpCircle, Loader2, RefreshCw } from "lucide-react";
 
 import { Badge } from "./ui/badge";
@@ -87,10 +88,11 @@ export function ServiceStatusPage() {
   const [days, setDays] = useState(90);
   const queryClient = useQueryClient();
 
+  const refetchInterval = useAreaPoll(60_000);
   const status = useQuery({
     queryKey: ["status-page", days],
     queryFn: () => statusPageApi.get(days),
-    refetchInterval: 60_000
+    refetchInterval
   });
 
   const runNow = useMutation({

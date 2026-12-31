@@ -95,7 +95,7 @@ export function PeoplePayPersonPage() {
 function historyColumns(onRemove: ((r: HrPayRecordView) => void) | null, names: boolean): Column<HrPayRecordView>[] {
   const columns: Column<HrPayRecordView>[] = [
     { head: "From", cell: (r) => <span className={r.state === "CURRENT" ? "font-semibold" : undefined}>{dateYear(r.effectiveFrom)}</span> },
-    { head: "A year", right: true, cell: (r) => <span className="tabular-nums">{money(r.total, r.pay.currency)}</span> },
+    { head: "A year", right: true, lead: true, cell: (r) => <span className="tabular-nums">{money(r.total, r.pay.currency)}</span> },
     { head: "Change", right: true, cell: (r) => changeText(r.change) },
     {
       head: "Reason",
@@ -119,6 +119,7 @@ function historyColumns(onRemove: ((r: HrPayRecordView) => void) | null, names: 
     },
     {
       head: "State",
+      pin: true,
       cell: (r) => (
         <>
           <Tag tone={STATE_TONES[r.state]}>{HR_PAY_RECORD_STATE_LABELS[r.state]}</Tag>
@@ -405,7 +406,7 @@ function ChangeForm({ data, start, onSent }: Readonly<{ data: HrPersonPay; start
           </div>
           <div className="grid min-w-0 gap-2 border-t border-border pt-3">
             <h2 className="text-base font-semibold">{`Yearly pay, in ${currency === "INR" ? "rupees" : currency}`}<RequiredMark /></h2>
-            <RTable label="Parts of the new pay" columns={columns} rows={lines} keyOf={(l) => l.label} />
+            <RTable label="Parts of the new pay" columns={columns} rows={lines} keyOf={(l) => l.label} all />
             <div className="flex flex-wrap items-end justify-between gap-2">
               <div>
                 <p className="text-xs text-muted-foreground">New total a year</p>

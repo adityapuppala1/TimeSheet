@@ -1,0 +1,23 @@
+/* Ask AI in the phone frame. Only drawn there, so nothing here needs a media query. */
+.ask-phone { display: flex; flex-direction: column; min-height: 0; margin: -8px -16px 0; background: hsl(var(--background)); }
+.ask-head { display: flex; align-items: center; gap: 10px; padding: 4px 16px 6px; }
+.ask-head h1 { font-size: 22px; font-weight: 700; line-height: 1.2; }
+.ask-head p { font-size: 14px; color: hsl(var(--muted-foreground)); }
+.ask-phone[data-short] .ask-head { display: none; }
+.ask-feed { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 12px; }
+.ask-lead { font-size: 14.5px; line-height: 1.45; color: hsl(var(--muted-foreground)); }
+.ask-composer { display: grid; gap: 8px; padding: 8px 16px 10px; border-top: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
+.ask-field { display: flex; align-items: flex-end; gap: 8px; }
+.ask-field textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 120px; resize: none; }
+.ask-options { display: grid; gap: 10px; margin-top: 12px; }
+.ask-options > * { width: 100%; min-height: 44px; }
+.ask-phone [data-ask="avatar"] { display: none; }
+.ask-phone [data-ask="mine"] { background: hsl(var(--primary) / 0.13); color: hsl(var(--foreground)); max-width: 88%; font-size: 15px; }
+.ask-phone [data-ask="answer"] { padding: 12px 14px; font-size: 15px; min-width: 0; overflow-wrap: anywhere; }
+.ask-phone [data-ask="answer"] > * { min-width: 0; }
+.ask-phone [data-ask="answer"] :is(button, summary, a[href]) { min-height: 44px; min-width: 44px; }
+.ask-phone [data-ask="answer"] p a[href] { min-height: 0; min-width: 0; }
+.ask-phone [data-ask="answer"] pre, .ask-phone [data-ask="answer"] table { max-width: 100%; overflow-x: auto; }
+.ask-phone [data-ask="answer"] table { display: block; }
+.ask-phone .ask-chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.ask-phone .ask-chips > button { flex: none; max-width: 80%; min-height: 44px; border-radius: 22px; font-size: 14.5px; text-align: left; }

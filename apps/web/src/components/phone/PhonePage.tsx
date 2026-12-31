@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 import { useLocation, useNavigationType } from "react-router";
 import { activeTab, barePath, ME } from "../../lib/phone-nav";
 import { runInBackground } from "../../lib/run-in-background";
+import { HR_SALARY_KEY } from "../../services/hr-salary-api";
 
 const calm = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? true;
 
@@ -37,10 +38,13 @@ function usePageMotion(ref: RefObject<HTMLElement | null>, on: boolean): void {
   }, [ref, on, pathname, hash, type]);
 }
 
+/** Not the pages of pay: every answer of theirs is recorded as an opening. */
+export const pulledAgain = ({ queryKey }: { queryKey: readonly unknown[] }) => !HR_SALARY_KEY.every((part, i) => queryKey[i] === part);
+
 const FAR = 64;
 /** Not from inside something with a scroll or a gesture of its own. */
 function mayPull(target: EventTarget | null): boolean {
-  if (window.scrollY > 0 || !(target instanceof Element) || target.closest("[role=dialog], [role=alertdialog], [role=listbox], [role=menu], [draggable=true], .touch-none, canvas, input[type=range], [data-no-pull], .leaflet-container")) return false;
+  if (window.scrollY > 0 || !(target instanceof Element) || target.closest("[role=dialog], [role=alertdialog], [role=listbox], [role=menu], [draggable=true], .touch-none, canvas, input[type=range], [data-no-pull], [role=tablist], .leaflet-container")) return false;
   for (let el: Element | null = target; el && el !== document.body; el = el.parentElement) {
     if (el.scrollTop > 0) return false;
   }
@@ -62,8 +66,10 @@ function PullToRefresh() {
       mark.current.style.opacity = String(Math.min(1, px / FAR));
       mark.current.style.transform = `translateY(${px}px) rotate(${px * 4}deg)`;
     };
+    // A page of pay is not loaded again, so it cannot be pulled either: "Up to date" would not be true.
+    const payOpen = () => client.getQueryCache().findAll({ type: "active", predicate: (q) => !pulledAgain(q) }).length > 0;
     const down = (e: TouchEvent) => {
-      start = e.touches.length === 1 && mayPull(e.target) ? { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY } : null;
+      start = e.touches.length === 1 && mayPull(e.target) && !payOpen() ? { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY } : null;
     };
     const move = (e: TouchEvent) => {
       if (!start) return;
@@ -80,7 +86,7 @@ function PullToRefresh() {
       setSaid("Loading again");
       const least = new Promise((done) => setTimeout(done, 500));
       runInBackground(
-        Promise.allSettled([client.refetchQueries({ type: "active" }), least]).then(() => {
+        Promise.allSettled([client.refetchQueries({ type: "active", predicate: pulledAgain }), least]).then(() => {
           setBusy(false);
           setSaid("Up to date");
           show(0);

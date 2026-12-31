@@ -28,8 +28,10 @@ import {
 import { Columns3, ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { formatGroupLabel, groupCounts, groupRuns, type GroupRun } from "../../lib/group-rows";
+import { usePhoneFrame } from "../../lib/phone-look";
 import { useCardLayout } from "../../lib/use-media-query";
 import { cn } from "../../lib/utils";
+import { RecordCard } from "../phone/RecordCard";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { EmptyState } from "./empty-state";
@@ -111,6 +113,7 @@ export function DataTable<TData>({
   // Only ONE of the card list and the table is rendered — see useCardLayout for the measurement
   // that made this worth a hook rather than the `sm:hidden` / `hidden sm:block` pair it replaces.
   const cardLayout = useCardLayout();
+  const phone = usePhoneFrame();
   // MEMOISED for the same reason `effectiveSorting` is: react-table treats a fresh state object as
   // a change, and a change here re-derives row models on every render.
   const columnVisibility = useMemo<VisibilityState>(() => {
@@ -264,6 +267,15 @@ export function DataTable<TData>({
               if (entry === null || entry === undefined) return null;
               if (!("original" in (entry as object))) return entry as ReactNode;
               const row = entry as Row<TData>;
+              if (phone)
+                return (
+                  <RecordCard
+                    key={row.id}
+                    cells={row.getVisibleCells()}
+                    label={(cell) => flexRender(cell.column.columnDef.header, { column: cell.column, header: cell.column, table } as any)}
+                    onOpen={onRowClick ? () => onRowClick(row.original) : undefined}
+                  />
+                );
               // A div with the button role rather than a <button>: cells may carry their own controls
               // (a status pill), and a button inside a button is invalid HTML. Enter/Space still open.
               return (

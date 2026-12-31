@@ -17,6 +17,8 @@ import { ApprovalEnded, TrialNote } from "../components/salary/salary-ui";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
 import { dayName, inr, monthName } from "../lib/hr-salary";
+import { usePhoneFrame } from "../lib/phone-look";
+import { PhoneSalary } from "../components/phone/me/PhonePay";
 import { HR_SALARY_KEY, SALARY_QUERY, hrSalaryApi } from "../services/hr-salary-api";
 import { ResultView } from "./PeopleSalaryResult";
 
@@ -34,6 +36,7 @@ function Page({ children }: Readonly<{ children: ReactNode }>) {
 
 export const MySalaryPage = () => <SalaryGate><MySalaryContent /></SalaryGate>;
 function MySalaryContent() {
+  const phone = usePhoneFrame();
   // Asked once per visit: every answer is recorded as an opening.
   const q = useQuery({ queryKey: [...HR_SALARY_KEY, "mine"], queryFn: hrSalaryApi.mine, ...SALARY_QUERY, staleTime: Infinity, refetchOnReconnect: false });
   if (q.isLoading) return <Page><Skeleton className="h-48 w-full" aria-busy="true" aria-label="Loading your salary" /></Page>;
@@ -45,6 +48,7 @@ function MySalaryContent() {
     );
   }
   if (!q.data) return <Page><HrLoadError error={q.error} fallback="Your salary could not be loaded." onRetry={() => q.refetch()} /></Page>;
+  if (phone) return <PhoneSalary data={q.data} />;
   return (
     <Page>
       <TrialNote text={q.data.notChecked} />
@@ -84,6 +88,7 @@ function MySalaryContent() {
 export const MySalaryMonthPage = () => <SalaryGate><MySalaryMonthContent /></SalaryGate>;
 function MySalaryMonthContent() {
   const { month = "" } = useParams();
+  const phone = usePhoneFrame();
   const q = useQuery({ queryKey: [...HR_SALARY_KEY, "mine", month], queryFn: () => hrSalaryApi.myMonth(month), ...SALARY_QUERY, staleTime: Infinity, refetchOnReconnect: false });
   const back = (
     <Button asChild variant="ghost" className="min-h-[44px] justify-self-start px-2">
@@ -92,8 +97,8 @@ function MySalaryMonthContent() {
   );
   if (q.isLoading) return <Skeleton className="h-64 w-full" aria-busy="true" aria-label="Loading your salary" />;
   return (
-    <div className="grid min-w-0 gap-4">
-      {back}
+    <div className={phone ? "pm-page pm-result" : "grid min-w-0 gap-4"}>
+      {!phone && back}
       {q.data && <ResultView result={q.data} own />}
       {!q.data && isClosed(q.error) && <HrEmptyState icon={Lock} title="There is no result to show" description="The month has no approved result of yours, or your company does not show them." />}
       {!q.data && !isClosed(q.error) && <HrLoadError error={q.error} fallback="Your salary could not be loaded." onRetry={() => q.refetch()} />}

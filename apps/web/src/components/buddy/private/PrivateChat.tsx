@@ -9,6 +9,7 @@ import { keyChanges, retry, showChat, usePrivate, type ChatRef, type KeptMessage
 import { firstName } from "../../../lib/buddy/format";
 import { useOutage } from "../../../lib/buddy/outage";
 import { useBuddy } from "../../../lib/buddy/store";
+import { usePhoneFrame } from "../../../lib/phone-look";
 import { runInBackground } from "../../../lib/run-in-background";
 import { useMediaQuery } from "../../../lib/use-media-query";
 import { cn } from "../../../lib/utils";
@@ -134,6 +135,8 @@ function Conversation({ chat, onBack }: Readonly<{ chat: Chat; onBack?: () => vo
     };
   }, [id]);
   const phone = Boolean(onBack);
+  // In the phone design a chat that has the screen to itself is the page: its name is the heading.
+  const Title = usePhoneFrame() && phone ? "h1" : "h2";
   useEffect(() => {
     if (phone) title.current?.focus();
   }, [id, phone]);
@@ -154,7 +157,7 @@ function Conversation({ chat, onBack }: Readonly<{ chat: Chat; onBack?: () => vo
           <div className="flex min-w-0 items-center gap-1.5">
             <Lock className="h-4 w-4 shrink-0 text-(--buddy-ink)" aria-hidden="true" />
             {/* Given the focus by code only, for screen readers: no ring. */}
-            <h2 ref={title} tabIndex={-1} className="truncate font-bold outline-hidden">{person.name}</h2>
+            <Title ref={title} tabIndex={-1} className="truncate font-bold outline-hidden">{person.name}</Title>
           </div>
           <Subtitle chat={chat} onCompare={() => setComparing(true)} />
           {chat.contact?.nameBefore && (

@@ -28,10 +28,19 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { runInBackground } from "../lib/run-in-background";
+import type { TicketDrafts } from "./phone/ticket/drafts";
 
 const NONE = "__none__";
 
-export function TicketCustomFields({ ticketId, ticketType, canEdit }: Readonly<{ ticketId: string; ticketType: string; canEdit: boolean }>) {
+/** What is typed, with the text of one field kept, or let go once it is saved. */
+function withText(all: Record<string, string>, key: string, text: string | undefined): Record<string, string> {
+  if (text !== undefined) return { ...all, [key]: text };
+  return Object.fromEntries(Object.entries(all).filter(([other]) => other !== key));
+}
+
+export function TicketCustomFields({ ticketId, ticketType, canEdit, drafts }: Readonly<{ ticketId: string; ticketType: string; canEdit: boolean; drafts: TicketDrafts }>) {
+  // Text not saved yet is held by the ticket sheet, so it survives the change between the phone and the desktop page.
+  const [typed, setTyped] = drafts.field("customFields");
   const queryClient = useQueryClient();
   // Definitions are shared across every ticket and change once a quarter: one cache entry.
   const defs = useQuery({ queryKey: ["custom-fields"], queryFn: () => planningApi.listCustomFields(), staleTime: 5 * 60_000 });
@@ -48,12 +57,14 @@ export function TicketCustomFields({ ticketId, ticketType, canEdit }: Readonly<{
       <div className="grid gap-3 sm:grid-cols-2">
         {fields.map((field) => (
           <FieldEditor
-            key={field.id}
+            key={`${ticketId}:${field.id}`}
             ticketId={ticketId}
             field={field}
             value={values.data?.[field.key]}
             users={users.data as Array<{ id: string; name: string }> | undefined}
             canEdit={canEdit}
+            typed={typed[field.key]}
+            onTyped={(text) => setTyped((all) => withText(all, field.key, text))}
             onSaved={(next) => {
               queryClient.setQueryData(["ticket", ticketId, "custom-fields"], next);
               runInBackground(queryClient.invalidateQueries({ queryKey: ["tickets"] }));
@@ -71,6 +82,8 @@ function FieldEditor({
   value,
   users,
   canEdit,
+  typed,
+  onTyped,
   onSaved
 }: Readonly<{
   ticketId: string;
@@ -78,14 +91,18 @@ function FieldEditor({
   value: unknown;
   users?: ReadonlyArray<{ id: string; name: string }>;
   canEdit: boolean;
+  typed: string | undefined;
+  onTyped: (text: string | undefined) => void;
   onSaved: (all: Record<string, unknown>) => void;
 }>) {
-  const [draft, setDraft] = useState<string | string[] | boolean>(() => editorValue(field, value));
+  const [draft, setDraft] = useState<string | string[] | boolean>(() => typed ?? editorValue(field, value));
   const [error, setError] = useState<string | null>(null);
+  // Text brought over from the other layout: nobody has left the field since, so it is not saved.
+  const [broughtOver] = useState(typed !== undefined);
   // A save elsewhere (another field's read-back, another tab) refreshes what this editor holds —
   // unless the person is mid-edit with a rejected value they are still fixing.
   useEffect(() => {
-    if (!error) setDraft(editorValue(field, value));
+    if (!error && typed === undefined) setDraft(editorValue(field, value));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- resync on stored value only
   }, [value]);
 
@@ -93,6 +110,7 @@ function FieldEditor({
     mutationFn: (next: unknown) => ticketApi.customFields.set(ticketId, { [field.key]: next }),
     onSuccess: (all) => {
       setError(null);
+      onTyped(undefined);
       onSaved(all);
     },
     onError: (err: any) => setError(err?.response?.data?.message ?? "Could not save this field.")
@@ -124,9 +142,14 @@ function FieldEditor({
       // stored value back, the field is correct again and the message must go. Found live: the
       // early return kept "must be a number" beside a field that now held 12000.
       setError(null);
+      onTyped(undefined);
       return;
     }
     save.mutate(draft === "" ? null : draft);
+  };
+  const onText = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setDraft(e.target.value);
+    onTyped(e.target.value);
   };
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") (e.target as HTMLInputElement).blur();
@@ -195,17 +218,17 @@ function FieldEditor({
       );
       break;
     case "DATE":
-      control = <Input id={id} type="date" value={draft as string} onChange={(e) => setDraft(e.target.value)} onBlur={commitText} onKeyDown={onKey} />;
+      control = <Input id={id} type="date" value={draft as string} onChange={onText} onBlur={commitText} onKeyDown={onKey} />;
       break;
     case "NUMBER":
     case "CURRENCY":
-      control = <Input id={id} inputMode="decimal" value={draft as string} onChange={(e) => setDraft(e.target.value)} onBlur={commitText} onKeyDown={onKey} placeholder={field.type === "CURRENCY" ? "0.00" : "0"} />;
+      control = <Input id={id} inputMode="decimal" value={draft as string} onChange={onText} onBlur={commitText} onKeyDown={onKey} placeholder={field.type === "CURRENCY" ? "0.00" : "0"} />;
       break;
     case "URL":
-      control = <Input id={id} type="url" value={draft as string} onChange={(e) => setDraft(e.target.value)} onBlur={commitText} onKeyDown={onKey} placeholder="https://" />;
+      control = <Input id={id} type="url" value={draft as string} onChange={onText} onBlur={commitText} onKeyDown={onKey} placeholder="https://" />;
       break;
     default:
-      control = <Input id={id} value={draft as string} onChange={(e) => setDraft(e.target.value)} onBlur={commitText} onKeyDown={onKey} />;
+      control = <Input id={id} value={draft as string} onChange={onText} onBlur={commitText} onKeyDown={onKey} />;
   }
 
   return (
@@ -213,6 +236,7 @@ function FieldEditor({
       {label}
       {control}
       {field.description && !error && <p className="text-[11px] text-muted-foreground">{field.description}</p>}
+      {broughtOver && typed !== undefined && !error && <p className="text-[11px] text-warning-ink">Not saved yet. Press Enter in the field to save it.</p>}
       {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
     </div>
   );

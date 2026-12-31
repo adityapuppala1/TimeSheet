@@ -15,6 +15,9 @@ import { sayError } from "../lib/buddy/errors";
 import { useBuddy } from "../lib/buddy/store";
 import { useBuddyShell } from "../lib/buddy-shell";
 import { runInBackground } from "../lib/run-in-background";
+import { usePhoneFrame } from "../lib/phone-look";
+import { cn } from "../lib/utils";
+import "../components/phone/chat/chat.css";
 import { buddyChatApi } from "../services/buddy-chat-api";
 
 function Section({ title, empty, children }: Readonly<{ title: string; empty?: string; children: ReactNode[] }>) {
@@ -42,6 +45,7 @@ function Row({ person, note, children }: Readonly<{ person: BuddyPersonView; not
 export function BuddyPeoplePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const frame = usePhoneFrame();
   const writable = useBuddy((s) => Boolean(s.status?.available));
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
@@ -83,7 +87,7 @@ export function BuddyPeoplePage() {
   const data = contacts.data;
 
   return (
-    <div className="mx-auto grid w-full max-w-3xl gap-4 p-3 pb-32 sm:p-6 lg:pb-6">
+    <div className={cn("mx-auto grid w-full max-w-3xl gap-4 p-3 pb-32 sm:p-6 lg:pb-6", frame && "pchat-people")}>
       <div className="flex items-center gap-2">
         <Link to="/app/chat" aria-label="Back to chats" className="focus-ring grid h-[44px] w-[44px] shrink-0 place-items-center rounded-lg hover:bg-muted">
           <ArrowLeft className="h-5 w-5" aria-hidden="true" />

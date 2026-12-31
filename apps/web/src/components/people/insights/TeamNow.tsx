@@ -10,13 +10,14 @@ const NOTHING = () => {};
 const NO_ACTIONS = () => ({ approve: NOTHING, reject: NOTHING });
 const NO_TIMESHEETS = { requestApprove: NOTHING, requestReject: NOTHING };
 
-function Counted() {
+function Counted({ noWaiting }: Readonly<{ noWaiting?: boolean }>) {
   const { sources } = useApprovalSources(NO_ACTIONS, NO_TIMESHEETS);
   // A total that is still loading, or that failed, is not shown rather than shown short.
-  const whole = sources.every((s) => !s.loading && !s.error);
+  const whole = !noWaiting && sources.every((s) => !s.loading && !s.error);
   return <TeamNowCard waiting={whole ? sources.reduce((n, s) => n + s.total, 0) : undefined} />;
 }
 
-export function TeamNow() {
-  return useInsightsThere() ? <Counted /> : null;
+/** `noWaiting`: the page says the number itself. */
+export function TeamNow({ noWaiting }: Readonly<{ noWaiting?: boolean }>) {
+  return useInsightsThere() ? <Counted noWaiting={noWaiting} /> : null;
 }

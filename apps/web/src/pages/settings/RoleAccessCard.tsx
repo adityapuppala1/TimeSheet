@@ -24,6 +24,7 @@ import {
   type RoleModuleDenies,
   type RoleName
 } from "@timesheet/shared";
+import { PhoneAccess } from "../../components/phone/admin/PhoneAccess";
 import { AccessDetails } from "../../components/access/AccessDetails";
 import { AccessFilters } from "../../components/access/AccessFilters";
 import { LeaveGuard } from "../../components/access/LeaveGuard";
@@ -57,6 +58,7 @@ import { Skeleton } from "../../components/ui/skeleton";
 import { StatCard } from "../../components/ui/stat-card";
 import { toast } from "../../components/ui/toaster";
 import { useMediaQuery } from "../../lib/use-media-query";
+import { usePhoneFrame } from "../../lib/phone-look";
 import { runInBackground } from "../../lib/run-in-background";
 import { ROLE_ACCESS_KEY, roleAccessApi } from "../../services/role-access-api";
 
@@ -114,7 +116,9 @@ interface Draft {
 
 function Editor({ view, reload }: Readonly<{ view: RoleAccessView; reload: () => Promise<RoleAccessView | undefined> }>) {
   const queryClient = useQueryClient();
-  const phone = useMediaQuery("(max-width: 767px)");
+  const frame = usePhoneFrame();
+  const phone = useMediaQuery("(max-width: 767px)") || frame;
+  const [allShown, setAllShown] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [reviewing, setReviewing] = useState(false);
@@ -221,15 +225,40 @@ function Editor({ view, reload }: Readonly<{ view: RoleAccessView; reload: () =>
     caption: "Which modules each role can use"
   };
 
+  const listShown = !frame || allShown;
+  const unreadable = view.unreadable && (
+    <Alert variant="warning">
+      <AlertTriangle />
+      <AlertTitle>The saved choices could not be read</AlertTitle>
+      <AlertDescription>Nothing is switched off by them at the moment. Saving puts it right.</AlertDescription>
+    </Alert>
+  );
+
   return (
     <>
+      {frame && unreadable}
+      {frame && (
+        <PhoneAccess
+          role={focusRole}
+          onRole={setFocusRole}
+          cellFor={table.cellFor}
+          changed={changed}
+          onDetails={table.onDetails}
+          actions={<PhoneRoleActions role={focusRole} view={view} denies={denies} onView={() => setViewAs(focusRole)} onChange={edit} />}
+          all={allShown}
+          onAll={setAllShown}
+        />
+      )}
+      {!frame && (
       <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
         <StatCard label="Modules" value={ACCESS_MODULES.length} hint={`${parts} parts inside them`} />
         <StatCard label="Switched off" value={offModules} hint="Modules a role has lost, in full or in part" />
         <StatCard label="Roles changed" value={changedRoles} hint="Roles that differ from standard" />
         <StatCard label="Not in your plan" value={notInPlan} hint="Modules your plan leaves out" />
       </div>
+      )}
 
+      {listShown && (
       <Card className="min-w-0">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
@@ -242,13 +271,7 @@ function Editor({ view, reload }: Readonly<{ view: RoleAccessView; reload: () =>
           </CardDescription>
         </CardHeader>
         <CardContent className="grid min-w-0 gap-3">
-          {view.unreadable && (
-            <Alert variant="warning">
-              <AlertTriangle />
-              <AlertTitle>The saved choices could not be read</AlertTitle>
-              <AlertDescription>Nothing is switched off by them at the moment. Saving puts it right.</AlertDescription>
-            </Alert>
-          )}
+          {!frame && unreadable}
 
           <AccessFilters search={search} onSearch={setSearch} status={status} statuses={STATUS_FILTERS} onStatus={setStatus} area={area} onArea={setArea}>
             <Button variant="outline" className="min-h-[44px]" onClick={() => setViewAs(phone ? focusRole : "MANAGER")}>
@@ -261,7 +284,7 @@ function Editor({ view, reload }: Readonly<{ view: RoleAccessView; reload: () =>
             </Button>
           </AccessFilters>
 
-          {phone && (
+          {phone && !frame && (
             <div className="grid gap-1.5">
               <Label htmlFor="access-role">Role</Label>
               <Select value={focusRole} onValueChange={(v) => setFocusRole(v as RoleName)}>
@@ -286,6 +309,7 @@ function Editor({ view, reload }: Readonly<{ view: RoleAccessView; reload: () =>
           <StateLegend />
         </CardContent>
       </Card>
+      )}
 
       {conflict && (
         <Alert variant="warning">

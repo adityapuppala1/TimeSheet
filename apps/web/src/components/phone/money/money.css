@@ -1,0 +1,28 @@
+/* HR's money pages and reports in the phone design. Only drawn inside a usePhoneFrame() branch. */
+@import "../me/me.css";
+.mn-rows { display: grid; gap: 8px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.mn-row { display: grid; gap: 8px; min-width: 0; padding: 12px 14px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+.mn-row[data-dim] { color: hsl(var(--muted-foreground)); }
+.mn-row[data-strong] { border-color: hsl(var(--foreground) / 0.45); font-weight: 700; }
+.mn-title { min-width: 0; font-size: 15.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.mn-pairs { display: grid; min-width: 0; }
+.mn-pairs > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; padding: 4px 0; font-size: 14.5px; line-height: 1.4; }
+.mn-pairs dt { color: hsl(var(--muted-foreground)); font-size: 13.5px; }
+.mn-pairs dd { min-width: 0; margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mn-fold > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; list-style: none; cursor: pointer; border-radius: 8px; color: hsl(var(--primary)); font-size: 14.5px; font-weight: 600; }
+.mn-fold > summary::-webkit-details-marker { display: none; }
+.mn-fold > summary svg { width: 18px; height: 18px; flex: none; }
+.mn-fold[open] > summary svg { rotate: 180deg; }
+.mn-lead { display: flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; color: hsl(var(--muted-foreground)); font-weight: 500; }
+.mn-lead strong { color: hsl(var(--foreground)); font-variant-numeric: tabular-nums; }
+.mn-row .mn-fold > summary { margin-block: -6px; }
+.phone-foot .mn-acts > * { flex: 1 1 130px; }
+.mn-fold-body { display: grid; gap: 10px; min-width: 0; padding-top: 6px; }
+.mn-wide { max-width: 100%; overflow: auto; max-height: 70vh; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+.mn-wide table { width: max-content; min-width: 100%; font-size: 14px; }
+.mn-wide th, .mn-wide td { max-width: 220px; padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid hsl(var(--border)); }
+.mn-wide [data-right] { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mn-switch { justify-self: start; min-height: 44px; border-radius: 8px; color: hsl(var(--primary)); font-size: 14.5px; font-weight: 600; }
+.mn-acts { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.mn-acts > * { flex: 1 1 auto; min-height: 48px; }
+.mn-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }

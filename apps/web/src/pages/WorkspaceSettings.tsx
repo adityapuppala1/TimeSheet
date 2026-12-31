@@ -119,6 +119,12 @@ import { PlanningSettingsCard } from "./settings/PlanningSettingsCard";
 import { StorageAndLogsCard } from "./settings/StorageAndLogsCard";
 import { AISettingsTab } from "./settings/AISettingsTab";
 import { PageHeader } from "../components/PageHeader";
+import { PhoneEmailChannels } from "../components/phone/settings/PhoneEmailChannels";
+import { PhoneAreas, PhoneSettingsHead, useSettingsPlace } from "../components/phone/settings/SettingsPlace";
+import { areaName } from "../components/phone/settings/areas";
+import { SettingsArea } from "../components/settings/settings-area";
+import { askOnPhone, PhoneAskHost } from "../components/phone/settings/phone-ask";
+import { usePhoneFrame } from "../lib/phone-look";
 import { SectionBoard, SettingsSection, useOpenSections, type BoardEntry } from "../components/settings/settings-sections";
 import { VirusScanToggle } from "../components/settings/VirusScanToggle";
 import { countOf, liveOrError, liveOrOff } from "../lib/settings-state";
@@ -277,19 +283,22 @@ export function WorkspaceSettingsPage() {
     const requested = searchParams.get("tab");
     if (requested && settingsTabsFor(user?.role).has(requested)) setTab(requested);
   }, [locationKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { phone, shown, open, back, stays, onFocusCapture } = useSettingsPlace(user?.role, tab, setTab);
   // The long tabs stay mounted once opened: a link to another tab must not drop a staged draft.
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
-  if ((tab === "attendance" || tab === "people" || tab === "access" || tab === "buddy") && !seen.has(tab)) setSeen(new Set([...seen, tab]));
+  if (["attendance", "people", "access", "buddy"].includes(shown) && !seen.has(shown)) setSeen(new Set([...seen, shown]));
+  // On the phone every area stays once opened: going back to the list must not drop a draft, or a key that is shown only once.
+  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
+  if (stays && shown && !kept.has(shown)) setKept(new Set([...kept, shown]));
+  const keep = (value: string, className = "") =>
+    kept.has(value) ? { forceMount: true as const, className: `${className} data-[state=inactive]:hidden`.trim() } : { className: className || undefined };
+  const description = isSuperAdmin
+    ? "Tune workspace-wide reminders, notification channels, and BCC behavior. Changes apply to everyone."
+    : "Attendance, leave and People (HR) for this workspace. Changes apply to everyone. A super admin runs the other settings.";
 
   return (
     <div className="grid min-w-0 gap-5">
-      <PageHeader
-        title="Workspace settings"
-        icon={ShieldCheck}
-        description={<>{isSuperAdmin
-              ? "Tune workspace-wide reminders, notification channels, and BCC behavior. Changes apply to everyone."
-              : "Attendance, leave and People (HR) for this workspace. Changes apply to everyone. A super admin runs the other settings."}</>}
-      />
+      {phone ? <PhoneSettingsHead area={shown} onBack={back} description={description} /> : <PageHeader title="Workspace settings" icon={ShieldCheck} description={description} />}
 
       {/* `grid-cols-[minmax(0,1fr)]` is load-bearing, not tidying — and `min-w-0` alone is NOT
           enough here, which is the subtle part. A grid ITEM defaults to `min-width: auto`, so the
@@ -300,8 +309,11 @@ export function WorkspaceSettingsPage() {
           390px phone while the page-level overflow test stayed green. An explicit `minmax(0,1fr)`
           track lets the column shrink below min-content, making each panel responsible for its
           own overflow instead of exporting it to the page. */}
-      <Tabs value={tab} onValueChange={setTab} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
-        <TabsList data-tour="settings-tabs" className="h-auto w-full justify-start sm:w-auto [&>[role=tab]]:min-h-[44px]">
+      <Tabs value={shown} onValueChange={setTab} onFocusCapture={onFocusCapture} className={phone ? "phone-set-tabs grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4" : "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4"}>
+        {phone && !shown && <PhoneAreas role={user?.role} onOpen={open} />}
+        {/* On the phone the list above chooses; this unseen trigger only gives the open panel its name. */}
+        {phone && shown && <div hidden><TabsList><TabsTrigger value={shown}>{areaName(shown)}</TabsTrigger></TabsList></div>}
+        {!phone && <TabsList data-tour="settings-tabs" className="h-auto w-full justify-start sm:w-auto [&>[role=tab]]:min-h-[44px]">
           {isSuperAdmin && (
             <>
               {/* First: it is the one tab about what the product LOOKS like rather than what it does,
@@ -342,24 +354,24 @@ export function WorkspaceSettingsPage() {
               <TabsTrigger value="bcc">BCC & forms</TabsTrigger>
             </>
           )}
-        </TabsList>
+        </TabsList>}
 
         {isSuperAdmin && (
           <>
             {/* No readOnly prop: the card's own mutations are SUPER_ADMIN-gated on the server, and a
     non-admin never gets this tab. */}
-            <TabsContent value="branding">
+            <TabsContent value="branding" {...keep("branding")}>
               <div className="grid min-w-0 gap-6">
                 <BrandingSettingsCard />
                 <PhoneDesignCard />
               </div>
             </TabsContent>
 
-            <TabsContent value="reminders">
+            <TabsContent value="reminders" {...keep("reminders")}>
               <ReminderScheduleCard readOnly={!isSuperAdmin} />
             </TabsContent>
 
-            <TabsContent value="emails">
+            <TabsContent value="emails" {...keep("emails")}>
               <div className="grid min-w-0 gap-6">
                 <PushSettingsCard />
                 <EmailChannelsCard readOnly={!isSuperAdmin} />
@@ -368,46 +380,46 @@ export function WorkspaceSettingsPage() {
 
             {/* Kept mounted once opened: staged changes survive a look at another tab. */}
             <TabsContent value="access" forceMount={seen.has("access") || undefined} className="data-[state=inactive]:hidden">
-              <RoleAccessCard />
+              <SettingsArea shown={shown === "access"}><RoleAccessCard /></SettingsArea>
             </TabsContent>
 
             <TabsContent value="buddy" forceMount={seen.has("buddy") || undefined} className="data-[state=inactive]:hidden">
               <div className="grid min-w-0 gap-6">
                 {/* Also out of the plan: what was counted before stays, with the reason. */}
-                <UsageAndHealth active={tab === "buddy"} />
-                {buddyMine ? <BuddyChatSettingsCard active={tab === "buddy"} /> : <PartClosed part="buddy.setup" />}
+                <UsageAndHealth active={shown === "buddy"} />
+                {buddyMine ? <SettingsArea shown={shown === "buddy"}><BuddyChatSettingsCard active={shown === "buddy"} /></SettingsArea> : <PartClosed part="buddy.setup" />}
               </div>
             </TabsContent>
 
-            <TabsContent value="mail-server">
-              <MailServerSettingsCard readOnly={!isSuperAdmin} />
+            <TabsContent value="mail-server" {...keep("mail-server")}>
+              <SettingsArea shown={shown === "mail-server"}><MailServerSettingsCard readOnly={!isSuperAdmin} /></SettingsArea>
             </TabsContent>
 
-            <TabsContent value="ticketing">
+            <TabsContent value="ticketing" {...keep("ticketing")}>
               <TicketingSettingsCard readOnly={!isSuperAdmin} />
             </TabsContent>
 
-            <TabsContent value="changes">
+            <TabsContent value="changes" {...keep("changes")}>
               <ChangeManagementSettingsCard readOnly={!isSuperAdmin} />
             </TabsContent>
 
-            <TabsContent value="planning">
+            <TabsContent value="planning" {...keep("planning")}>
               <PlanningSettingsCard readOnly={!isSuperAdmin} />
             </TabsContent>
 
-            <TabsContent value="ai">
+            <TabsContent value="ai" {...keep("ai")}>
               <AISettingsTab readOnly={!isSuperAdmin} />
             </TabsContent>
 
-            <TabsContent value="email-intake">
+            <TabsContent value="email-intake" {...keep("email-intake")}>
               <EmailIntakeSettingsCard readOnly={!isSuperAdmin} />
             </TabsContent>
 
-            <TabsContent value="chat-integrations">
+            <TabsContent value="chat-integrations" {...keep("chat-integrations")}>
               <ChatIntegrationsSettingsCard readOnly={!isSuperAdmin} />
             </TabsContent>
 
-            <TabsContent value="face-verification">
+            <TabsContent value="face-verification" {...keep("face-verification")}>
               <FaceVerificationSettingsCard readOnly={!isSuperAdmin} />
             </TabsContent>
           </>
@@ -424,47 +436,48 @@ export function WorkspaceSettingsPage() {
 
         {isSuperAdmin && (
           <>
-            <TabsContent value="security-devops">
+            <TabsContent value="security-devops" {...keep("security-devops")}>
               <SecurityDevOpsSettingsCard readOnly={!isSuperAdmin} />
             </TabsContent>
 
-            <TabsContent value="integrations">
-              <IntegrationsSettingsCard readOnly={!isSuperAdmin} onGoToSso={() => setTab("sso")} />
+            <TabsContent value="integrations" {...keep("integrations")}>
+              <IntegrationsSettingsCard readOnly={!isSuperAdmin} onGoToSso={() => open("sso")} />
             </TabsContent>
 
-            <TabsContent value="billing">
+            <TabsContent value="billing" {...keep("billing")}>
               <BillingSettingsCard readOnly={!isSuperAdmin} />
             </TabsContent>
 
-            <TabsContent value="public-api">
+            <TabsContent value="public-api" {...keep("public-api")}>
               <PublicApiSettingsCard readOnly={!isSuperAdmin} />
             </TabsContent>
 
-            <TabsContent value="mcp">
+            <TabsContent value="mcp" {...keep("mcp")}>
               <McpServerSettingsCard readOnly={!isSuperAdmin} />
             </TabsContent>
 
-            <TabsContent value="sso" className="grid gap-5">
+            <TabsContent value="sso" {...keep("sso", "grid gap-5")}>
               <SsoSettingsCard readOnly={!isSuperAdmin} />
               <CompanyDomainsCard />
             </TabsContent>
 
-            <TabsContent value="maintenance">
-              <MaintenanceSettingsCard readOnly={!isSuperAdmin} />
+            <TabsContent value="maintenance" {...keep("maintenance")}>
+              <SettingsArea shown={shown === "maintenance"}><MaintenanceSettingsCard readOnly={!isSuperAdmin} /></SettingsArea>
             </TabsContent>
 
             {/* No readOnly prop: this tab is diagnostics only — the paths are env-managed and there
                 is nothing on it to write. See StorageAndLogsCard's header for why. */}
-            <TabsContent value="storage">
+            <TabsContent value="storage" {...keep("storage")}>
               <StorageAndLogsCard />
             </TabsContent>
 
-            <TabsContent value="bcc">
+            <TabsContent value="bcc" {...keep("bcc")}>
               <BccAndFormsCard readOnly={!isSuperAdmin} />
             </TabsContent>
           </>
         )}
       </Tabs>
+      <PhoneAskHost key={shown} />
     </div>
   );
 }
@@ -673,6 +686,10 @@ function ReminderScheduleCard({ readOnly }: { readOnly: boolean }) {
 function EmailChannelsCard({ readOnly }: { readOnly: boolean }) {
   const settings = useSettings();
   const update = useUpdate();
+  const phone = usePhoneFrame();
+  // The phone's two sheets, held here so that turning the phone does not close them.
+  const [phonePicked, setPhonePicked] = useState<string | null>(null);
+  const [phoneColumns, setPhoneColumns] = useState(false);
 
   const allOff = settings.data ? notificationPreferenceKeys.every((key) => !settings.data?.[key]) : false;
   const mutes: EmailRoleMutes = (settings.data?.emailRoleMutes as EmailRoleMutes | null) ?? {};
@@ -701,7 +718,7 @@ function EmailChannelsCard({ readOnly }: { readOnly: boolean }) {
 
   // Collapsed sections are held as a set of what's CLOSED, so a group added later opens by
   // default rather than being invisible until someone thinks to look for it.
-  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<ToggleRow["group"]>>(new Set());
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<ToggleRow["group"]>>(() => new Set(phone ? EMAIL_GROUP_ORDER : []));
   const toggleGroup = (group: ToggleRow["group"]) =>
     setCollapsedGroups((previous) => {
       const next = new Set(previous);
@@ -716,6 +733,24 @@ function EmailChannelsCard({ readOnly }: { readOnly: boolean }) {
     emailRows
       .filter((row) => row.group === group)
       .reduce((total, row) => total + MATRIX_ROLES.filter((c) => isEmailRoleMuted(mutes, row.key, c.role)).length, 0);
+
+  const isSaving = (key: keyof NotificationPreferences) =>
+    update.isPending && !!update.variables && Object.prototype.hasOwnProperty.call(update.variables, key);
+  const phoneRow = (row: (typeof emailRows)[number]) => ({
+    key: row.key,
+    label: row.label,
+    description: row.description,
+    enabled: Boolean(settings.data?.[row.key]),
+    saving: isSaving(row.key),
+    receives: MATRIX_ROLES.map((c) => !isEmailRoleMuted(mutes, row.key, c.role))
+  });
+  const phoneGroups = () =>
+    EMAIL_GROUP_ORDER.map((name) => ({
+      name,
+      open: !collapsedGroups.has(name),
+      muted: mutedCountIn(name),
+      rows: emailRows.filter((row) => row.group === name).map(phoneRow)
+    })).filter((group) => group.rows.length > 0);
 
   return (
     <Card>
@@ -752,7 +787,28 @@ function EmailChannelsCard({ readOnly }: { readOnly: boolean }) {
 
         {settings.isError && !settings.data && <SettingsLoadError onRetry={() => settings.refetch()} />}
 
-        {!settings.isLoading && !settings.isError && settings.data && (
+        {phone && !settings.isLoading && !settings.isError && settings.data && (
+          <PhoneEmailChannels
+            groups={phoneGroups()}
+            roles={MATRIX_ROLES.map((c) => ({ role: c.role, label: c.label, all: columnFullyOn(c.role) }))}
+            readOnly={readOnly}
+            onFold={(name) => toggleGroup(name as ToggleRow["group"])}
+            onSwitch={(key, on) => update.mutate({ [key]: on } as Partial<GlobalSettings>)}
+            onCell={(key, role, receives) => toggleCell(key as keyof NotificationPreferences, role, receives)}
+            onColumn={(role, receives) =>
+              askOnPhone(receives ? "Send every category to this role?" : "Mute every category for this role?", () => toggleColumn(role, receives), {
+                text: "The choices made for single emails are replaced for this role.",
+                yes: receives ? "Send all" : "Mute all"
+              })
+            }
+            picked={phonePicked}
+            onPick={setPhonePicked}
+            columns={phoneColumns}
+            onColumns={setPhoneColumns}
+          />
+        )}
+
+        {!phone && !settings.isLoading && !settings.isError && settings.data && (
           // Horizontal scroll is contained HERE rather than on the page: seven columns cannot fit
           // a phone, and letting the page scroll sideways breaks every other card on the tab.
           <div className="overflow-x-auto rounded-lg border border-border">
@@ -840,8 +896,7 @@ function EmailChannelsCard({ readOnly }: { readOnly: boolean }) {
                     ...(collapsed ? [] : rowsInGroup.map((row) => {
                   const enabled = Boolean(settings.data?.[row.key]);
                   const inputId = `gns-${row.key}`;
-                  const isUpdatingThis =
-                    update.isPending && update.variables && Object.prototype.hasOwnProperty.call(update.variables, row.key);
+                  const isUpdatingThis = isSaving(row.key);
                   // No zebra striping: the frozen first column has to be OPAQUE to occlude the
                   // cells sliding under it, which rules out the usual translucent `bg-muted/10`
                   // stripe — an opaque stripe that matched would have to be repeated here by
@@ -924,7 +979,7 @@ function EmailChannelsCard({ readOnly }: { readOnly: boolean }) {
         )}
 
         <p className="text-xs text-muted-foreground">
-          Tip: click a role name to mute or unmute that whole column. Managers and super admins normally approve time
+          {phone ? "Tip: \"A role, for every email\" mutes or unmutes it everywhere." : "Tip: click a role name to mute or unmute that whole column."} Managers and super admins normally approve time
           rather than log it, so muting them on the two reminder rows removes the bulk of their inbox traffic without
           touching escalations they still need.
         </p>
@@ -1108,7 +1163,7 @@ function TicketingSettingsCard({ readOnly }: { readOnly: boolean }) {
   ];
   const shell = (id: string) => {
     const e = board.find((b) => b.id === id)!;
-    return { id, prefix: "ticketing", name: e.name, blurb: e.blurb, state: e.state, stateLabel: e.stateLabel, Icon: e.Icon, open: sections.isOpen(id), onToggle: () => sections.toggle(id) };
+    return { id, prefix: "ticketing", name: e.name, blurb: e.blurb, state: e.state, stateLabel: e.stateLabel, Icon: e.Icon, value: e.value, open: sections.isOpen(id), onToggle: () => sections.toggle(id) };
   };
 
   return (
@@ -1359,7 +1414,7 @@ function TicketingSettingsCard({ readOnly }: { readOnly: boolean }) {
                 <span className="h-2 w-2 rounded-full" style={{ backgroundColor: l.color ?? "#94A3B8" }} />
                 {l.name}
                 {!readOnly && (
-                  <button type="button" aria-label={`Remove ${l.name} label`} onClick={() => removeLabel.mutate(l.id)} className="ml-1 text-muted-foreground hover:text-destructive">
+                  <button type="button" aria-label={`Remove ${l.name} label`} onClick={() => askOnPhone(`Remove the label ${l.name}?`, () => removeLabel.mutate(l.id))} className="ml-1 text-muted-foreground hover:text-destructive">
                     <X className="h-3 w-3" />
                   </button>
                 )}
@@ -1494,7 +1549,7 @@ function TicketRulesCard({ readOnly }: { readOnly: boolean }) {
                       variant="ghost"
                       size="icon"
                       className="h-8 w-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      onClick={() => remove.mutate(rule.id)}
+                      onClick={() => askOnPhone(`Remove the rule ${rule.name}?`, () => remove.mutate(rule.id))}
                       disabled={remove.isPending}
                     >
                       <Trash2 className="h-4 w-4" />
@@ -1994,7 +2049,7 @@ function EmailIntakeSettingsCard({ readOnly }: { readOnly: boolean }) {
                     <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => startEditRule(rule)}>
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
-                    <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" onClick={() => removeRule.mutate(rule.id)}>
+                    <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" onClick={() => askOnPhone(`Remove the rule for ${rule.matchValue}?`, () => removeRule.mutate(rule.id))}>
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   </>
@@ -2065,7 +2120,7 @@ function EmailIntakeSettingsCard({ readOnly }: { readOnly: boolean }) {
                 <span className="flex-1">{rule.module.name}</span>
                 <span className="text-muted-foreground">&rarr; {rule.defaultAssignee.name}</span>
                 {!readOnly && (
-                  <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" onClick={() => removeAssigneeRule.mutate(rule.id)}>
+                  <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" onClick={() => askOnPhone(`Remove the rule for ${rule.module.name}?`, () => removeAssigneeRule.mutate(rule.id))}>
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 )}

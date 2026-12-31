@@ -1,0 +1,85 @@
+/*
+ * What every page inside the frame of the phone design gets without being drawn anew: its head, figures, tabs, cards of a table, and
+ * letters that can be read. A page with its own phone layout (components/phone/) stands on the same rules.
+ * As in phone-frame.css nothing here acts without data-look on <html> or from 1024px on. `:where` keeps the weight of the wide rules at
+ * nothing, so that a part's own class wins; they stand outside of a layer, so they win over the utilities.
+ */
+@media screen and (max-width: 1023.98px) {
+  :where(html[data-look] [data-phone-page]) h1 { font-size: 26px; font-weight: 700; line-height: 1.2; letter-spacing: -0.015em; }
+  /* The mark before the title says what the title says. */
+  html[data-look] [data-phone-page] h1 > svg { display: none; }
+  :where(html[data-look] [data-phone-page], html[data-look] [data-phone-sheet]) .font-black { font-weight: 700; }
+  :where(html[data-look] [data-phone-page], html[data-look] [data-phone-sheet]) .uppercase:not(input, textarea) { text-transform: none; letter-spacing: normal; }
+  :where(html[data-look] [data-phone-page], html[data-look] [data-phone-sheet]) :is(.text-\[9px\], .text-\[10px\], .text-\[11px\]) { font-size: 12.5px; line-height: 1.35; }
+
+  /* Nothing to press is smaller than a finger. A part that has its own larger area to press says data-dense. */
+  :where(html[data-look] [data-phone-page], html[data-look] [data-phone-sheet]) :is(button:not([role="checkbox"], [role="switch"], [role="radio"], [data-dense]), [role="combobox"], select) { min-height: 44px; }
+  /* A choice drawn as a row of buttons is pressed like a button; a round radio mark (it has data-state) keeps its size. */
+  :where(html[data-look] [data-phone-page], html[data-look] [data-phone-sheet]) button[role="radio"]:not([data-state]) { min-height: 44px; }
+  :where(html[data-look] [data-phone-page], html[data-look] [data-phone-sheet]) :is(button, a)[data-size="icon"] { min-width: 44px; min-height: 44px; }
+  :where(html[data-look] [data-phone-page], html[data-look] [data-phone-sheet]) :is([role="checkbox"], [role="switch"], [role="radio"]):not([data-dense]) { position: relative; }
+  :where(html[data-look] [data-phone-page], html[data-look] [data-phone-sheet]) :is([role="checkbox"], [role="switch"], [role="radio"]):not([data-dense])::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%; }
+
+  html[data-look] [data-phone-sheet] > [data-sheet-close] { display: grid; place-items: center; right: 4px; top: 4px; width: 44px; height: 44px; }
+  /* The words of a sheet begin at its left edge, and its title ends before the close button. */
+  html[data-look] [data-phone-sheet] .text-center.sm\:text-left { text-align: left; }
+  html[data-look] [data-phone-sheet]:has(> [data-sheet-close]) .text-center.sm\:text-left > :first-child { padding-right: 36px; }
+  /* Fields above a list, with their names over them, fill the line together. */
+  html[data-look] [data-phone-page] .flex.flex-wrap.items-end > .grid:has(> label) { flex: 1 1 150px; }
+  html[data-look] [data-phone-page] .phone-see-all { display: inline-flex; min-height: 44px; align-items: center; margin-block: -12px; gap: 4px; }
+  html[data-look] [role="checkbox"] { border-radius: 5px; }
+
+  /* The reminder to punch in, without the band; on the dark head it takes the head's ground. */
+  html[data-look] .phone-remind { flex-wrap: nowrap; margin: 0; padding: 0 10px 4px 16px; border: 0; background: none; color: inherit; }
+  html[data-look] .phone-remind > :last-child { flex: none; gap: 0; }
+  html[data-look] .phone-remind [class*="bg-warning"] { background: none; }
+  html[data-look]:has(.phone-hero) .phone-remind { background: var(--hero-top, var(--hero)); color: var(--hero-ink); }
+  html[data-look]:has(.phone-hero) .phone-remind :is(svg, button, a, span) { color: inherit; }
+  html[data-look]:has(.phone-hero) .phone-remind :is(button, a)[data-size="sm"] { border-color: transparent; background: rgb(255 255 255 / 0.16); }
+
+  .phone-page-head { display: grid; gap: 4px; padding: 4px 0 2px; }
+  .phone-page-lead { color: hsl(var(--muted-foreground)); font-size: 15px; line-height: 1.4; }
+  .phone-page-lead[data-short] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .phone-page-lead + button { justify-self: start; min-width: 44px; min-height: 44px; margin: -10px 0 -6px; border-radius: 8px; text-align: left; font-size: 14.5px; font-weight: 600; color: hsl(var(--primary)); }
+  .phone-page-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin-top: 8px; }
+  .phone-page-acts > * { max-width: 100%; }
+
+  /* The HR pages' tinted grounds and moving tab mark. */
+  html[data-look] .hr-header { border: 0; border-radius: 0; padding: 4px 0 2px; background: none; }
+  html[data-look] .hr-empty { background: none; }
+  html[data-look] .hr-empty > span:first-child { box-shadow: none; }
+  html[data-look] .hr-tabs[data-indicator]:has(> [role="tab"]:nth-of-type(4))::before { content: none; }
+
+  html[data-look] .phone-stat { padding: 12px 14px; border-radius: var(--radius); }
+  html[data-look] .phone-stat-label { overflow: visible; white-space: normal; font-size: 13.5px; font-weight: 500; line-height: 1.25; }
+  html[data-look] .phone-stat-value { font-family: var(--look-heading), sans-serif; font-size: 23px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  html[data-look] .phone-stat-note { font-size: 13px; line-height: 1.35; }
+
+  /* Two or three tabs share the width. More of them stand in one row that is pushed sideways, never in two. */
+  html[data-look] [role="tablist"][data-orientation="horizontal"] { display: flex; flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  html[data-look] [role="tablist"][data-orientation="horizontal"] > [role="tab"] { flex: 1 0 auto; font-size: 14.5px; font-weight: 600; }
+  html[data-look] [role="tablist"][data-orientation="horizontal"]:has(> [role="tab"]:nth-of-type(4)) { gap: 8px; padding: 2px 0; border-radius: 0; background: none; }
+  html[data-look] [role="tablist"][data-orientation="horizontal"]:has(> [role="tab"]:nth-of-type(4)) > [role="tab"] { flex: none; padding-inline: 15px; border: 1px solid hsl(var(--border)); border-radius: 22px; background: hsl(var(--card)); color: hsl(var(--foreground)); box-shadow: none; }
+  html[data-look] [role="tablist"][data-orientation="horizontal"]:has(> [role="tab"]:nth-of-type(4)) > [role="tab"][data-state="active"] { border-color: hsl(var(--foreground)); background: hsl(var(--foreground)); color: hsl(var(--background)); }
+  html[data-look] [role="tablist"][data-orientation="horizontal"]:has(> [role="tab"]:nth-of-type(4)) > [role="tab"][data-state="active"] * { color: inherit; }
+
+  /* A row of a table as a card: what it is, then the rest in pairs. */
+  .phone-record { display: grid; gap: 10px; padding: 14px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); text-align: left; }
+  .phone-record[role="button"] { cursor: pointer; touch-action: manipulation; }
+  .phone-record[role="button"]:active { background: hsl(var(--muted)); }
+  .phone-record-head { display: flex; align-items: center; gap: 10px; }
+  .phone-record-title { flex: 1; min-width: 0; font-size: 15.5px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  .phone-record-pairs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); gap: 10px 14px; }
+  .phone-record-pairs > div { min-width: 0; }
+  .phone-record-pairs dt { font-size: 13px; line-height: 1.3; color: hsl(var(--muted-foreground)); }
+  .phone-record-pairs dd { margin-top: 2px; font-size: 14.5px; line-height: 1.4; overflow-wrap: anywhere; }
+  .phone-record-pairs .text-right { text-align: left; }
+  .phone-record :is(.phone-record-pairs, .phone-record-acts) .justify-end { justify-content: flex-start; }
+  .phone-record-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+}
+
+@media screen and (max-width: 639.98px) {
+  /* Figures stand two in a row, whatever the page's own columns are. */
+  html[data-look] .grid:has(> .phone-stat) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 8px; }
+  html[data-look] .grid:has(> .phone-stat:nth-child(3):last-child) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr)); }
+}

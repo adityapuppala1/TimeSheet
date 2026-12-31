@@ -42,6 +42,8 @@ import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
 import { Textarea } from "../components/ui/textarea";
 import { toast } from "../components/ui/toaster";
+import { ASK_RECEIPTS, AskWrites, PhoneAsk, PhoneSuggestions } from "../components/phone/ask/PhoneAsk";
+import { usePhoneFrame } from "../lib/phone-look";
 import { runInBackground } from "../lib/run-in-background";
 
 const serverMessage = (err: any, fallback: string) => err?.response?.data?.message ?? fallback;
@@ -58,6 +60,7 @@ export function AskAi() {
   // A record carried in from another page's panel (?context=ticket:<id>), until the person removes it.
   const [pageCtx, setPageCtx] = useState(() => parseContextParam(searchParams.get("context")));
   const feedRef = useRef<HTMLDivElement>(null);
+  const phone = usePhoneFrame();
 
   const history = useQuery({ queryKey: ["ask-ai", "history"], queryFn: () => askAiApi.history() });
 
@@ -171,7 +174,7 @@ export function AskAi() {
       <Button variant="outline" onClick={() => history.refetch()}>Retry AI history</Button>
     </div>
   );
-  else if (rows.length === 0 && !ask.isPending) historyContent = <EmptyState />;
+  else if (rows.length === 0 && !ask.isPending) historyContent = phone ? <PhoneSuggestions suggestions={suggestions} onPick={(q) => ask.mutate(q)} /> : <EmptyState />;
   else historyContent = (
     <div className="grid gap-5">
       {history.isError && <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/5 p-3 text-sm">
@@ -197,6 +200,60 @@ export function AskAi() {
     </div>
   );
 
+  const onPromptKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // The menu gets first refusal on the key: while it is open, Enter picks a
+    // capability rather than sending a half-typed "/tick".
+    if (slash.handleKey(e)) return;
+    if (e.key === "Escape" && slash.open) {
+      setPrompt("");
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
+  };
+  const removeContext = () => {
+    setPageCtx(null);
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete("context");
+      return next;
+    }, { replace: true });
+  };
+  const stylePicker = (
+    <Select value={answerStyle} onValueChange={(value) => saveStyle.mutate(value as AiAnswerStyle)}>
+      <SelectTrigger className="w-36" aria-label="Answer style"><SelectValue /></SelectTrigger>
+      <SelectContent>{AI_ANSWER_STYLES.map((style) => <SelectItem key={style} value={style}>{style.charAt(0).toUpperCase() + style.slice(1)}</SelectItem>)}</SelectContent>
+    </Select>
+  );
+
+  if (phone) {
+    return (
+      <PhoneAsk
+        rows={rows}
+        feed={historyContent}
+        feedRef={feedRef}
+        onFeedScroll={onFeedScroll}
+        chips={showChips && rows.length > 0 && (
+          <div className="ask-chips">
+            {suggestions.slice(0, 3).map((s) => <SuggestionChip key={s} text={s} onPick={(q) => ask.mutate(q)} />)}
+          </div>
+        )}
+        context={pageCtx && <PageContextChip context={pageCtx} onRemove={removeContext} />}
+        slash={<SlashMenu menu={slash} />}
+        options={<>{stylePicker}<AskAiCapabilitiesButton />{rows.length > 0 && <ClearHistoryButton />}</>}
+        dialog={openUi.dialog}
+        prompt={prompt}
+        setPrompt={setPrompt}
+        onKeyDown={onPromptKey}
+        promptRef={promptRef}
+        onSend={submit}
+        sending={ask.isPending}
+      />
+    );
+  }
+
   return (
     <div className="flex h-[calc(100vh-7.5rem)] flex-col">
       {openUi.dialog}
@@ -208,16 +265,12 @@ export function AskAi() {
           <div>
             <h1 className="text-xl font-black tracking-tight">Ask AI</h1>
             <p className="text-xs text-muted-foreground">
-              Reads this workspace as you. The one thing it writes is a <em>draft</em> timesheet entry — you review and
-              submit it.
+              <AskWrites />
             </p>
           </div>
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-1">
-          <Select value={answerStyle} onValueChange={(value) => saveStyle.mutate(value as AiAnswerStyle)}>
-            <SelectTrigger className="w-36" aria-label="Answer style"><SelectValue /></SelectTrigger>
-            <SelectContent>{AI_ANSWER_STYLES.map((style) => <SelectItem key={style} value={style}>{style.charAt(0).toUpperCase() + style.slice(1)}</SelectItem>)}</SelectContent>
-          </Select>
+          {stylePicker}
           <AskAiCapabilitiesButton />
           {rows.length > 0 && <ClearHistoryButton />}
         </div>
@@ -239,17 +292,7 @@ export function AskAi() {
         )}
         {pageCtx && (
           <div className="mb-2">
-            <PageContextChip
-              context={pageCtx}
-              onRemove={() => {
-                setPageCtx(null);
-                setSearchParams((current) => {
-                  const next = new URLSearchParams(current);
-                  next.delete("context");
-                  return next;
-                }, { replace: true });
-              }}
-            />
+            <PageContextChip context={pageCtx} onRemove={removeContext} />
           </div>
         )}
         {/* `relative` is what the slash menu anchors to — it opens upward, because the composer is
@@ -262,19 +305,7 @@ export function AskAi() {
               ref={promptRef}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={(e) => {
-                // The menu gets first refusal on the key: while it is open, Enter picks a
-                // capability rather than sending a half-typed "/tick".
-                if (slash.handleKey(e)) return;
-                if (e.key === "Escape" && slash.open) {
-                  setPrompt("");
-                  return;
-                }
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  submit();
-                }
-              }}
+              onKeyDown={onPromptKey}
               placeholder="Ask about your tickets, timesheets or changes… (/ for capabilities, Enter to send)"
               className="max-h-40 min-h-11 flex-1 resize-none border-0 bg-transparent focus-visible:ring-0"
               aria-label="Ask AI"
@@ -287,8 +318,7 @@ export function AskAi() {
         </BorderGlow>
         </div>
         <p className="mt-1.5 text-center text-[10px] text-muted-foreground">
-          Answers show the tools consulted, the model, tokens, cost and time. Ratings feed the workspace's AI quality
-          datasets.
+          {ASK_RECEIPTS}
         </p>
       </div>
     </div>
@@ -348,7 +378,7 @@ function DaySeparator({ current, previous }: { current: string; previous?: strin
 function UserBubble({ text }: { text: string }) {
   return (
     <div className="flex justify-end">
-      <p className="max-w-[80%] whitespace-pre-wrap wrap-break-word rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground">
+      <p data-ask="mine" className="max-w-[80%] whitespace-pre-wrap wrap-break-word rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground">
         {text}
       </p>
     </div>
@@ -360,7 +390,7 @@ function UserBubble({ text }: { text: string }) {
 function AssistantRow({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex items-start gap-2.5">
-      <div className="mt-1 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-linear-to-br from-primary/20 to-info/20 text-primary">
+      <div data-ask="avatar" className="mt-1 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-linear-to-br from-primary/20 to-info/20 text-primary">
         <Sparkles className="h-4 w-4" />
       </div>
       <div className="min-w-0 flex-1">{children}</div>
@@ -370,10 +400,10 @@ function AssistantRow({ children }: { children: React.ReactNode }) {
 
 function Exchange({ row, onAction, followUps }: { row: AiAskExchangeRow; onAction: (event: OpenUiActionEvent) => void; followUps?: { allowed: ReadonlySet<string>; onPick: (q: string) => void } }) {
   return (
-    <div className="grid gap-3">
+    <div data-exchange={row.id} className="grid gap-3">
       <UserBubble text={row.prompt} />
       <AssistantRow>
-        <div className={cn("grid gap-2.5 rounded-2xl rounded-tl-md border bg-card px-4 py-3 shadow-xs", row.error ? "border-destructive/30" : "border-border/70")}>
+        <div data-ask="answer" className={cn("grid gap-2.5 rounded-2xl rounded-tl-md border bg-card px-4 py-3 shadow-xs", row.error ? "border-destructive/30" : "border-border/70")}>
           {row.error ? (
             <p className="flex min-w-0 items-start gap-2 wrap-break-word text-sm text-destructive">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />

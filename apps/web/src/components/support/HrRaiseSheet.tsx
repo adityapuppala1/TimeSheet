@@ -17,12 +17,12 @@ import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
 import { FileField } from "./support-ui";
 
-export function HrRaiseSheet({ suggest, onClose }: Readonly<{ suggest: boolean; onClose: () => void }>) {
+export function HrRaiseSheet({ suggest, category: chosen = "", onClose }: Readonly<{ suggest: boolean; category?: string; onClose: () => void }>) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const options = useQuery({ queryKey: [...HR_HELP_KEY, "options"], queryFn: hrHelpApi.options, retry: false });
-  const [categoryId, setCategoryId] = useState("");
+  const [categoryId, setCategoryId] = useState(chosen);
   const [subject, setSubject] = useState("");
   const [details, setDetails] = useState("");
   const [priority, setPriority] = useState<HrCasePriority>("NORMAL");

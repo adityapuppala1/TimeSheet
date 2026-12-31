@@ -34,7 +34,7 @@ const columnsOf = (runId: string, waits: ReadonlyMap<string, string>): Column<Hr
   },
   { head: "Gross", right: true, cell: (r) => <span className="tabular-nums">{r.own ? "Hidden" : inr(r.gross)}</span> },
   { head: "Deductions", right: true, cell: (r) => <span className="tabular-nums">{r.own ? "Hidden" : inr(r.deductions)}</span> },
-  { head: "Net pay", right: true, cell: (r) => <span className="font-medium tabular-nums">{r.own ? "Hidden" : inr(r.netPay)}</span> },
+  { head: "Net pay", right: true, lead: true, cell: (r) => <span className="font-medium tabular-nums">{r.own ? "Hidden" : inr(r.netPay)}</span> },
   {
     head: "",
     right: true,

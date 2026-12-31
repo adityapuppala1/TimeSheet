@@ -45,6 +45,7 @@ import { HR_HIRING_KEY, hrHiringApi, refreshRecruiting } from "../services/hr-hi
 import { HR_OFFERS_KEY, hrOffersApi } from "../services/hr-offers-api";
 import { useAuthStore } from "../store/auth";
 import { offerKey } from "./HiringOffer";
+import { ActionBar } from "../components/phone/hire/HireActs";
 
 const PLACEHOLDERS = hrLetterPlaceholders.map((x) => `{{${x}}}`).join(" ");
 const PLACEHOLDER_HELP = `Placeholders: ${PLACEHOLDERS}`;
@@ -366,12 +367,12 @@ function OfferForm({ start, options, department, reload }: Readonly<{ start: Sta
         </div>
       </Enter>
       <HrProblem text={problem} onReload={stale ? () => { saved.current = true; void reload(); } : undefined} />
-      <div className="flex min-w-0 flex-wrap justify-end gap-2">
+      <ActionBar className="flex min-w-0 flex-wrap justify-end gap-2">
         <Button asChild variant="ghost" className="min-h-[44px]">
           <Link to={start.offerId ? `/app/hiring/offers/${encodeURIComponent(start.offerId)}` : `/app/hiring/candidates/${encodeURIComponent(start.applicationId)}`}>Cancel</Link>
         </Button>
         <Button type="submit" className="min-h-[44px]" disabled={save.isPending}>{save.isPending ? "Saving..." : "Save draft"}</Button>
-      </div>
+      </ActionBar>
       <HrConfirmDialog open={blocker.state === "blocked"} title="Leave without saving?" body="What you changed here will be lost." action="Leave" onClose={() => blocker.reset?.()} onConfirm={() => blocker.proceed?.()} />
     </form>
   );

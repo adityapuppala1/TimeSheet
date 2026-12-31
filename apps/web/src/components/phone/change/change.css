@@ -1,0 +1,30 @@
+/* Change pages of the phone design. Only drawn in the phone frame. */
+.change-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.change-words { font-size: 14.5px; line-height: 1.5; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; white-space: pre-line; }
+.change-notices { display: grid; gap: 10px; margin-top: 12px; }
+.change-notices:empty { display: none; }
+.change-notices :is(button, a) { min-height: 44px; }
+.change-facts { display: grid; gap: 10px; }
+.change-facts > div { display: flex; justify-content: space-between; gap: 12px; font-size: 14.5px; }
+.change-facts dt { color: hsl(var(--muted-foreground)); }
+.change-facts dd { min-width: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+.change-moves { display: flex; flex-wrap: wrap; gap: 8px; }
+.change-moves > button { flex: 1 1 140px; min-height: 48px; height: auto; white-space: normal; }
+/* The form's own parts, at the size of a finger. */
+html[data-look] .change-sheet :is(input:not([type="checkbox"]), [role="combobox"], [role="tab"], button:not([role="switch"])) { min-height: 44px; min-width: 44px; }
+html[data-look] .change-sheet [role="switch"] { position: relative; }
+html[data-look] .change-sheet [role="switch"]::after { content: ""; position: absolute; inset: -12px -2px; }
+html[data-look] .change-sheet :is(.grid) > * { min-width: 0; }
+html[data-look] .change-sheet table { font-size: 14px; }
+.change-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.change-tools > button { flex: 1 1 auto; min-height: 44px; }
+.change-phone .change-tools + .phone-chips { margin-top: 8px; }
+.change-row { display: grid; gap: 3px; width: 100%; padding: 12px 14px; text-align: left; touch-action: manipulation; }
+.change-row:active { background: hsl(var(--muted)); }
+.change-row:focus-visible { outline-offset: -2px; }
+.change-row .change-pills { margin-top: 4px; }
+.change-day { margin-top: 6px; }
+.change-day-head { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.change-day-head h2 { font-size: 15px; font-weight: 700; }
+.change-phone .phone-figures { display: flex; flex-wrap: wrap; }
+.change-phone .phone-figures > div { flex: 1 1 88px; }

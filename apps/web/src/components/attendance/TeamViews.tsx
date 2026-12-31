@@ -37,6 +37,8 @@ import { AutoClosedBadge } from "./AutoClosedBadge";
 import { WorkMarkerChip } from "./WorkHours";
 import { autoClosedSummary } from "../../lib/auto-punch-out";
 import { TeamMapView } from "./TeamMapView";
+import { PhoneWhosInChoices } from "../phone/team/PhoneWhosInChoices";
+import { usePhoneFrame } from "../../lib/phone-look";
 
 const ALL = "ALL";
 const PAGE_SIZES = [25, 50, 100] as const;
@@ -76,6 +78,7 @@ interface Tile {
 
 export function WhosInBoard({ leaveOn, lateness, filters }: Readonly<{ leaveOn: boolean; lateness: { enabled: boolean; expectedStartMinute: number } | null; filters: TeamFiltersApi }>) {
   const userId = useAuthStore((s) => s.user?.id);
+  const phone = usePhoneFrame();
   const [view, setView] = useRememberedView<CardsOrTable | "map">(`attendance.team.view.${userId ?? "anon"}`, "cards", TEAM_VIEWS);
   const [date, setDate] = useState(todayKey);
   const [status, setStatus] = useState<TeamDayStatus | "LATE" | typeof ALL>(ALL);
@@ -131,9 +134,46 @@ export function WhosInBoard({ leaveOn, lateness, filters }: Readonly<{ leaveOn: 
   let emptyText = "No one has this status. Pick the tile again to clear it.";
   if (status === ALL) emptyText = filtered ? "No one in your team matches these filters for this day." : "No one in your team for this day.";
 
+  const dayPicker = <DatePicker value={date} onChange={setDate} className="w-full sm:w-44" />;
+  const searchBox = (
+    <div className="relative min-w-0 flex-1 sm:max-w-xs">
+      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+      <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search people" aria-label="Search people" className="pl-8" />
+    </div>
+  );
+  const viewChoices = (
+    <>
+      <Select value={source} onValueChange={(v) => setSource(v as PunchSourceKind | typeof ALL)}>
+        <SelectTrigger className="w-full sm:w-40" aria-label="Filter by source">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ALL}>All sources</SelectItem>
+          <SelectItem value="WEB">Web</SelectItem>
+          <SelectItem value="API">API</SelectItem>
+          <SelectItem value="WEBHOOK">Integration</SelectItem>
+          <SelectItem value="MCP">AI assistant</SelectItem>
+          <SelectItem value="CSV">Import</SelectItem>
+        </SelectContent>
+      </Select>
+      <Segmented
+        label="View"
+        value={view}
+        onChange={setView}
+        className="ml-auto"
+        options={[
+          { value: "cards", label: "Cards" },
+          { value: "table", label: "Table" },
+          { value: "map", label: "Map" }
+        ]}
+      />
+    </>
+  );
+  const teamFilters = <TeamFilterBar filters={filters} showSort={view !== "map"} showGroup={view !== "map"} />;
+
   return (
     <div className="grid min-w-0 content-start gap-4">
-      {view !== "map" && <div role="group" aria-label="Filter by status" className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-6">
+      {!phone && view !== "map" && <div role="group" aria-label="Filter by status" className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-6">
         {tiles.map((t) => {
           const active = status === t.filter;
           const meta = STATUS_META[t.key];
@@ -166,38 +206,30 @@ export function WhosInBoard({ leaveOn, lateness, filters }: Readonly<{ leaveOn: 
         </p>
       )}
 
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <DatePicker value={date} onChange={setDate} className="w-full sm:w-44" />
-        <div className="relative min-w-0 flex-1 sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search people" aria-label="Search people" className="pl-8" />
-        </div>
-        <Select value={source} onValueChange={(v) => setSource(v as PunchSourceKind | typeof ALL)}>
-          <SelectTrigger className="w-full sm:w-40" aria-label="Filter by source">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL}>All sources</SelectItem>
-            <SelectItem value="WEB">Web</SelectItem>
-            <SelectItem value="API">API</SelectItem>
-            <SelectItem value="WEBHOOK">Integration</SelectItem>
-            <SelectItem value="MCP">AI assistant</SelectItem>
-            <SelectItem value="CSV">Import</SelectItem>
-          </SelectContent>
-        </Select>
-        <Segmented
-          label="View"
-          value={view}
-          onChange={setView}
-          className="ml-auto"
-          options={[
-            { value: "cards", label: "Cards" },
-            { value: "table", label: "Table" },
-            { value: "map", label: "Map" }
-          ]}
-        />
-      </div>
-      <TeamFilterBar filters={filters} showSort={view !== "map"} showGroup={view !== "map"} />
+      {phone && (
+        <PhoneWhosInChoices
+          status={view === "map" ? null : status}
+          onStatus={(v) => setStatus(v as TeamDayStatus | "LATE" | typeof ALL)}
+          tiles={tiles.map((t) => ({ value: t.filter, label: STATUS_META[t.key].label, count: team.isLoading ? 0 : t.count }))}
+          search={searchBox}
+          date={date}
+          today={date === todayKey()}
+        >
+          {dayPicker}
+          {viewChoices}
+          {teamFilters}
+        </PhoneWhosInChoices>
+      )}
+      {!phone && (
+        <>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {dayPicker}
+            {searchBox}
+            {viewChoices}
+          </div>
+          {teamFilters}
+        </>
+      )}
 
       {view === "map" && (
         <TeamMapView

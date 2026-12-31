@@ -1,0 +1,34 @@
+/* The hiring pages of the phone design. Only drawn inside a branch that usePhoneFrame() opened. */
+@media screen and (max-width: 1023.98px) {
+  html[data-look] [data-phone-sheet].hire-more { max-height: 88dvh; overflow-y: auto; }
+  .hire-more-list { display: flex; flex-direction: column; gap: 8px; }
+  .hire-more-list > * { width: 100%; min-height: 48px; justify-content: center; }
+
+  .hire-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 14px; }
+  .hire-row > a { display: flex; flex: 1; min-width: 0; min-height: 48px; align-items: center; gap: 12px; border-radius: 8px; }
+  .hire-row > button { flex: none; }
+
+  .hire-bar { display: flex; gap: 6px; }
+  .hire-bar > i { flex: 1; height: 4px; border-radius: 2px; background: hsl(var(--border)); }
+  .hire-bar > i[data-on] { background: hsl(var(--primary)); }
+
+  .hire-meter { height: 6px; overflow: hidden; border-radius: 3px; background: hsl(var(--muted)); }
+  .hire-meter > i { display: block; height: 100%; border-radius: 3px; background: hsl(var(--primary)); }
+
+  html[data-look] [data-phone-page] button[aria-label^="Remove pay line"] { min-width: 44px; }
+}
+
+/* The foot inside a form's card keeps to the card; the board's search stands on its own line. */
+@media screen and (max-width: 1023.98px) {
+  html[data-look] [data-phone-page] form.rounded-xl .phone-foot { margin-inline: -12px; }
+  html[data-look] [data-phone-page] input[aria-label="Search candidates"] { flex-basis: 100%; }
+}
+
+@media screen and (max-width: 1023.98px) {
+  [data-phone-page] .hire-slot .phone-foot > .contents > * { justify-content: flex-end; }
+  [data-phone-page] .hire-slot .phone-foot > .contents button { flex: 1; min-height: 50px; border-radius: 14px; }
+  [data-phone-page] .hire-slot:has(.contents:empty) { display: none; }
+  /* The scorecard: the card is as high as what is in it, and a rating is as wide as a finger. */
+  html[data-look] [data-phone-page] form.rounded-xl:has(.phone-foot) { flex: none; }
+  html[data-look] [data-phone-page] form[aria-label="Scorecard"] button:not([role="checkbox"]) { min-width: 44px; }
+}

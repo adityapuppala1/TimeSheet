@@ -97,6 +97,11 @@ import { runInBackground } from "../lib/run-in-background";
 import { cn } from "../lib/utils";
 import { EMAIL_TEMPLATE_CATEGORIES, categoryOf, type EmailTemplateCategoryId } from "../lib/email-template-categories";
 import { EmailTemplateBrowser } from "../components/email/EmailTemplateBrowser";
+import { usePhoneFrame } from "../lib/phone-look";
+import { Chips } from "../components/phone/kit";
+import { PhoneFailed } from "../components/phone/settings/PhoneEntities";
+import { askOnPhone, PhoneAskHost } from "../components/phone/settings/phone-ask";
+import "../components/phone/settings/settings.css";
 import {
   AXIS_STYLE,
   DayComparisonCard,
@@ -188,6 +193,8 @@ export function EmailTemplatesPage() {
   // never re-queries and the badge can never disagree with the table behind it.
   const analytics = useQuery({ queryKey: ["email-templates", "analytics"], queryFn: emailTemplateApi.analytics });
   const [editing, setEditing] = useState<EmailTemplateRow | null>(null);
+  const phone = usePhoneFrame();
+  const failed = phone && templates.isError && !templates.data;
 
   const volumeByKey = useMemo(
     () => new Map((analytics.data?.perTemplate ?? []).map((row) => [row.key, row])),
@@ -208,28 +215,34 @@ export function EmailTemplatesPage() {
 
       <TransportStatusBanner status={transport.data} loading={transport.isLoading} />
 
-      <Tabs defaultValue="templates" className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+      <Tabs defaultValue="templates" className={phone ? "phone-set-tabs grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4" : "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4"}>
         <TabsList className="w-full justify-start sm:w-auto">
           <TabsTrigger value="templates" className="gap-1.5"><Mail className="h-3.5 w-3.5" />Templates</TabsTrigger>
           <TabsTrigger value="analytics" className="gap-1.5"><BarChart3 className="h-3.5 w-3.5" />Analytics</TabsTrigger>
         </TabsList>
 
         <TabsContent value="templates">
-          <EmailTemplateBrowser
-            templates={templates.data}
-            loading={templates.isLoading}
-            volumeByKey={volumeByKey}
-            volumeLoading={analytics.isLoading}
-            onOpen={setEditing}
-          />
+          {failed ? (
+            <PhoneFailed what="The templates" onRetry={() => templates.refetch()} />
+          ) : (
+            <EmailTemplateBrowser
+              templates={templates.data}
+              loading={templates.isLoading}
+              volumeByKey={volumeByKey}
+              volumeLoading={analytics.isLoading}
+              onOpen={setEditing}
+            />
+          )}
         </TabsContent>
 
-        <TabsContent value="analytics">
+        <TabsContent value="analytics" className={phone ? "phone-tpl-stats" : undefined}>
+          {phone && analytics.isError && !analytics.data && <PhoneFailed what="The statistics" onRetry={() => analytics.refetch()} />}
           <AnalyticsTab data={analytics.data} loading={analytics.isLoading} />
         </TabsContent>
       </Tabs>
 
       <EditorDialog template={editing} onClose={() => setEditing(null)} />
+      <PhoneAskHost />
     </div>
   );
 }
@@ -1478,6 +1491,8 @@ function EditorDialog({ template, onClose }: { template: EmailTemplateRow | null
   const [body, setBody] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [testTo, setTestTo] = useState("");
+  const phone = usePhoneFrame();
+  const [pane, setPane] = useState<"edit" | "preview">("edit");
 
   // Re-initialize when the *template being edited* changes (different key),
   // not on every refetch of the same template. Otherwise a polling refresh
@@ -1491,6 +1506,7 @@ function EditorDialog({ template, onClose }: { template: EmailTemplateRow | null
     setBody(template.bodyHtml ?? template.defaultHtml ?? FALLBACK_DEFAULT);
     setEnabled(template.enabled);
     setTestTo("");
+    setPane("edit");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [template?.key]);
 
@@ -1551,9 +1567,16 @@ function EditorDialog({ template, onClose }: { template: EmailTemplateRow | null
   const previewSubject = useMemo(() => renderPreview(subject, samples), [subject, samples]);
   const previewBody = useMemo(() => renderPreview(body, samples), [body, samples]);
 
+  // The phone's sheet closes with a swipe: typed words are not dropped without asking.
+  const close = () => {
+    const changed = !!template && (subject !== (template.subject ?? defaultSubject(template)) || body !== (template.bodyHtml ?? template.defaultHtml ?? FALLBACK_DEFAULT) || enabled !== template.enabled);
+    if (changed) askOnPhone("Leave without saving?", onClose, { text: "What you changed in this email is lost.", yes: "Leave" });
+    else onClose();
+  };
+
   return (
-    <Dialog open={open} onOpenChange={(value) => !value && onClose()}>
-      <DialogContent className="max-h-[92vh] w-[min(96vw,1100px)] max-w-none overflow-y-auto sm:rounded-xl">
+    <Dialog open={open} onOpenChange={(value) => !value && close()}>
+      <DialogContent className={phone ? "max-h-[92vh] w-[min(96vw,1100px)] max-w-none overflow-y-auto overflow-x-hidden sm:rounded-xl" : "max-h-[92vh] w-[min(96vw,1100px)] max-w-none overflow-y-auto sm:rounded-xl"}>
         {template && (
           <>
             <DialogHeader>
@@ -1564,8 +1587,10 @@ function EditorDialog({ template, onClose }: { template: EmailTemplateRow | null
               <DialogDescription>{template.description}</DialogDescription>
             </DialogHeader>
 
-            <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
-              <div className="grid gap-4">
+            {phone && <Chips label="What to see" value={pane} onChange={setPane} options={[{ value: "edit", label: "Edit" }, { value: "preview", label: "Preview" }]} />}
+
+            <div className={phone ? "phone-set-tabs grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4" : "grid gap-5 lg:grid-cols-[1.4fr_1fr]"}>
+              <div className="grid gap-4" hidden={phone && pane !== "edit"}>
                 <div className="grid gap-1.5">
                   <Label htmlFor="tpl-subject">Subject</Label>
                   <Input id="tpl-subject" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={255} />
@@ -1609,7 +1634,7 @@ function EditorDialog({ template, onClose }: { template: EmailTemplateRow | null
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+                <div className={phone ? "phone-tpl-save" : "flex flex-wrap items-center gap-2 pt-1"}>
                   <Button onClick={() => save.mutate()} disabled={save.isPending || subject.length < 3 || body.length < 20}>
                     {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Save template
                   </Button>
@@ -1621,7 +1646,7 @@ function EditorDialog({ template, onClose }: { template: EmailTemplateRow | null
                     {enabled ? "Disable" : "Enable"}
                   </Button>
                   {template.hasOverride && (
-                    <Button variant="ghost" onClick={() => revert.mutate()} disabled={revert.isPending}>
+                    <Button variant="ghost" onClick={() => askOnPhone("Revert to defaults?", () => revert.mutate(), { text: "Your version of this email is deleted.", yes: "Revert" })} disabled={revert.isPending}>
                       <RotateCcw className="h-4 w-4" />Revert to defaults
                     </Button>
                   )}
@@ -1674,7 +1699,7 @@ function EditorDialog({ template, onClose }: { template: EmailTemplateRow | null
                 </div>
               </div>
 
-              <Tabs defaultValue="preview" className="grid gap-3">
+              <Tabs defaultValue="preview" className={phone ? "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3" : "grid gap-3"} hidden={phone && pane !== "preview"}>
                 <TabsList className="w-full justify-start">
                   <TabsTrigger value="preview" className="gap-1">
                     <Eye className="h-3.5 w-3.5" />Preview
@@ -1690,12 +1715,12 @@ function EditorDialog({ template, onClose }: { template: EmailTemplateRow | null
                       <p className="text-muted-foreground">Subject</p>
                       <p className="mt-0.5 font-semibold">{previewSubject || <em className="text-muted-foreground">— empty —</em>}</p>
                     </div>
-                    <ScrollArea className="max-h-[420px]">
+                    <PreviewBox phone={phone}>
                       <div
                         className="prose prose-sm max-w-none p-4 dark:prose-invert"
                         dangerouslySetInnerHTML={safeHtml(previewBody)}
                       />
-                    </ScrollArea>
+                    </PreviewBox>
                   </div>
                   <p className="text-xs text-muted-foreground">
                     Preview uses sample values for each variable. Real sends substitute live data.
@@ -1746,7 +1771,7 @@ function EditorDialog({ template, onClose }: { template: EmailTemplateRow | null
             </div>
 
             <DialogFooter>
-              <Button variant="ghost" onClick={onClose}>Close</Button>
+              <Button variant="ghost" onClick={close}>Close</Button>
             </DialogFooter>
             {save.isSuccess && <CheckCircle2 className="sr-only" />}
           </>
@@ -1754,6 +1779,12 @@ function EditorDialog({ template, onClose }: { template: EmailTemplateRow | null
       </DialogContent>
     </Dialog>
   );
+}
+
+/** An email is often 600px wide: on the phone it moves inside its own box, so the page never does. */
+function PreviewBox({ phone, children }: Readonly<{ phone: boolean; children: ReactNode }>) {
+  if (phone) return <div className="phone-tpl-preview focus-ring" tabIndex={0} role="region" aria-label="Email preview">{children}</div>;
+  return <ScrollArea className="max-h-[420px]">{children}</ScrollArea>;
 }
 
 /**

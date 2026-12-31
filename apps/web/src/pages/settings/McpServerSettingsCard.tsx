@@ -18,6 +18,8 @@
  * its first line and folds the rest, because the row is read once when deciding and the switch is
  * what is used after.
  */
+import { askOnPhone } from "../../components/phone/settings/phone-ask";
+import { SecretCopied } from "../../components/phone/settings/SecretCopied";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, ChevronRight, Copy, Eye, KeyRound, Plus, ShieldAlert, Trash2, Wrench } from "lucide-react";
 import { useState } from "react";
@@ -231,7 +233,7 @@ export function McpServerSettingsCard({ readOnly }: { readOnly: boolean }) {
   ];
   const shell = (id: string) => {
     const e = board.find((b) => b.id === id)!;
-    return { id, prefix: PREFIX, name: e.name, blurb: e.blurb, state: e.state, stateLabel: e.stateLabel, Icon: e.Icon, open: sections.isOpen(id), onToggle: () => sections.toggle(id) };
+    return { id, prefix: PREFIX, name: e.name, blurb: e.blurb, state: e.state, stateLabel: e.stateLabel, Icon: e.Icon, value: e.value, open: sections.isOpen(id), onToggle: () => sections.toggle(id) };
   };
 
   if (mcp.isLoading) return <Skeleton className="h-40 w-full" />;
@@ -393,6 +395,7 @@ export function McpServerSettingsCard({ readOnly }: { readOnly: boolean }) {
               <div className="grid gap-1.5 rounded-md border border-warning/40 bg-warning/5 p-3">
                 <p className="text-xs font-semibold text-warning">Copy this token now — it won't be shown again.</p>
                 <CopyableSecret value={revealedToken} />
+                <SecretCopied onDone={() => setRevealedToken(null)} />
               </div>
             )}
 
@@ -426,7 +429,7 @@ export function McpServerSettingsCard({ readOnly }: { readOnly: boolean }) {
                       variant="ghost"
                       size="icon"
                       className="h-9 w-9 text-destructive"
-                      onClick={() => revokeCredential.mutate(c.id)}
+                      onClick={() => askOnPhone(`Revoke the credential ${c.name}?`, () => revokeCredential.mutate(c.id), { yes: "Revoke" })}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>

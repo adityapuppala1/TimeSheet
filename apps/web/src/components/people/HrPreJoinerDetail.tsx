@@ -27,6 +27,7 @@ import { HrDocumentsTab } from "./HrDocumentsTab";
 import { HrPreJoinerConvertDialog } from "./HrPreJoinerConvertDialog";
 import { HrPreJoinerDialog } from "./HrPreJoinerDialog";
 import { HrPreJoinerWithdrawDialog } from "./HrPreJoinerWithdrawDialog";
+import { PhoneJoinerSteps } from "../phone/people/PhoneJoinerSteps";
 import { runInBackground } from "../../lib/run-in-background";
 import { hrPreJoinersApi } from "../../services/hr-api";
 import { toast } from "../ui/toaster";
@@ -200,6 +201,7 @@ export function HrPreJoinerDetail({ preJoiner: p }: Readonly<{ preJoiner: HrPreJ
         </CardContent>
       </Card>
 
+      <PhoneJoinerSteps runId={p.checklist?.runId}>
       <Card className="rounded-xl shadow-xs">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Joining checklist</CardTitle>
@@ -229,6 +231,7 @@ export function HrPreJoinerDetail({ preJoiner: p }: Readonly<{ preJoiner: HrPreJ
           )}
         </CardContent>
       </Card>
+      </PhoneJoinerSteps>
 
       {canWrite && (
         <>

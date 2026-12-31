@@ -1,4 +1,5 @@
 /** The choices people sent. The list has no family data and no amounts; opening one is on record. */
+import { Filters } from "../phone/money/parts";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { HR_BENEFIT_END_LABELS, HR_BENEFIT_LEVEL_LABELS, HR_BENEFIT_OCCASION_LABELS, HR_BENEFIT_PAGE_SIZE, HR_BENEFIT_STATUS_LABELS, hrBenefitStatuses, type HrBenefitDeskRow, type HrBenefitPlanRow, type HrBenefitStatus } from "@timesheet/shared";
@@ -19,6 +20,14 @@ import { ChoiceSheet } from "./ChoiceSheet";
 const ROW = "grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1.5 p-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,2fr)_minmax(0,2fr)_12rem_5rem]";
 export const OPEN_NOTE = "Opening a choice shows family and nominee details. Each opening is recorded.";
 
+const statusWord = (s: HrBenefitStatus) => (s === "SUBMITTED" ? "To decide" : HR_BENEFIT_STATUS_LABELS[s]);
+
+/** Which filters are on, for the line that folds them. */
+export function filterWords(filters: { status: HrBenefitStatus | ""; planId: string; q: string }, plans: ReadonlyArray<{ id: string; name: string }>): string {
+  const on = [filters.status && statusWord(filters.status), plans.find((plan) => plan.id === filters.planId)?.name, filters.q.trim()].filter(Boolean);
+  return on.length === 0 ? "Filters" : `Filters: ${on.join(", ")}`;
+}
+
 export function ChoicesTab({ plans }: Readonly<{ plans: HrBenefitPlanRow[] }>) {
   const [filters, setFilters] = useState({ status: "SUBMITTED" as HrBenefitStatus | "", planId: "", q: "" });
   const [page, setPage] = useState(1);
@@ -32,12 +41,13 @@ export function ChoicesTab({ plans }: Readonly<{ plans: HrBenefitPlanRow[] }>) {
   };
   return (
     <div className="grid min-w-0 gap-4">
+      <Filters summary={filterWords(filters, plans)}>
       <div className="grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-3">
         <HrField label="Status">
           {(p) => (
             <select {...p} className={HR_SELECT_CLASS} value={filters.status} onChange={(e) => set({ status: e.target.value as HrBenefitStatus | "" })}>
               <option value="">Every status</option>
-              {hrBenefitStatuses.map((s) => <option key={s} value={s}>{s === "SUBMITTED" ? "To decide" : HR_BENEFIT_STATUS_LABELS[s]}</option>)}
+              {hrBenefitStatuses.map((s) => <option key={s} value={s}>{statusWord(s)}</option>)}
             </select>
           )}
         </HrField>
@@ -51,6 +61,7 @@ export function ChoicesTab({ plans }: Readonly<{ plans: HrBenefitPlanRow[] }>) {
         </HrField>
         <HrField label="Name">{(p) => <Input {...p} type="search" maxLength={100} value={filters.q} onChange={(e) => set({ q: e.target.value })} />}</HrField>
       </div>
+      </Filters>
       <HrReadOnlyNote><span id="benefit-open-note">{OPEN_NOTE}</span></HrReadOnlyNote>
       <Load q={list} fallback="The choices could not be loaded.">
         {(found) => (

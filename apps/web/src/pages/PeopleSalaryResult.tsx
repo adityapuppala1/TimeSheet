@@ -15,10 +15,13 @@ import { ApprovalEnded, Facts, TrialNote } from "../components/salary/salary-ui"
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
 import { hasAmount, inr, monthName, WAGE_CLASS_LABELS } from "../lib/hr-salary";
+import { usePhoneFrame } from "../lib/phone-look";
+import "../components/phone/money/money.css";
 import { HR_SALARY_KEY, SALARY_QUERY, hrSalaryApi } from "../services/hr-salary-api";
 
 export const PeopleSalaryResultPage = () => <SalaryGate><PeopleSalaryResultContent /></SalaryGate>;
 function PeopleSalaryResultContent() {
+  const phone = usePhoneFrame();
   const { id = "", userId = "" } = useParams();
   // Asked once per visit: every answer is recorded as an opening.
   const q = useQuery({ queryKey: [...HR_SALARY_KEY, "result", id, userId], queryFn: () => hrSalaryApi.result(id, userId), ...SALARY_QUERY, staleTime: Infinity, refetchOnReconnect: false });
@@ -26,7 +29,7 @@ function PeopleSalaryResultContent() {
   if (q.isLoading) return <Skeleton className="h-64 w-full" aria-busy="true" aria-label="Loading the result" />;
   if (!q.data) return <HrLoadError error={q.error} fallback="The result could not be loaded." onRetry={() => q.refetch()} />;
   return (
-    <div className="grid min-w-0 gap-4">
+    <div className={phone ? "pm-result grid min-w-0 gap-4" : "grid min-w-0 gap-4"}>
       <Button asChild variant="ghost" className="min-h-[44px] justify-self-start px-2">
         <Link to={`/app/people/salary/runs/${encodeURIComponent(id)}`}><ArrowLeft className="h-4 w-4" aria-hidden="true" />Back to the run</Link>
       </Button>

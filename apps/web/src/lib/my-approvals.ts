@@ -73,6 +73,10 @@ export interface ApprovalRow {
   subject: string;
   since: string | null | undefined;
   details: Array<string | null | undefined | false>;
+  /** What in `details` is worth a second look; a phone marks the row with it. */
+  flags?: Array<string | null | undefined | false>;
+  /** The checks behind `flags` did not answer, so no flags does not mean nothing to look at. */
+  flagsUnknown?: boolean;
   /** Absent when this person has no page to open it on. */
   open?: string;
   approve?: () => void;

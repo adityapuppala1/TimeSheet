@@ -33,6 +33,9 @@ import { useEffect, useState } from "react";
 import { permissions } from "@timesheet/shared";
 import { HrReportTile } from "../components/dashboards/HrReportTile";
 import { PageHeader } from "../components/PageHeader";
+import { AskFirst, MoveButtons } from "../components/phone/admin/DashboardBits";
+import { QueryError } from "../components/QueryState";
+import { usePhoneFrame } from "../lib/phone-look";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
@@ -194,11 +197,33 @@ function TileGrid({ widgets }: Readonly<{ widgets: ResolvedWidget[] }>) {
   );
 }
 
+/** On a phone nothing stands here without an answer: the page shows what failed. */
+function Tiles({ phone, answer }: Readonly<{ phone: boolean; answer: { widgets: ResolvedWidget[] } | undefined }>) {
+  if (phone && !answer) return null;
+  return <TileGrid widgets={answer?.widgets ?? []} />;
+}
+
+/** On a phone it says so only once the list was read: the page shows what failed. */
+function NoDashboards({ phone, query }: Readonly<{ phone: boolean; query: { data: unknown; isLoading: boolean } }>) {
+  if (phone && query.isLoading) return <Skeleton className="h-28" />;
+  if (phone && !query.data) return null;
+  return (
+    <Card>
+      <CardContent className="grid gap-2 p-10 text-center">
+        <LayoutDashboard className="mx-auto h-8 w-8 text-muted-foreground" />
+        <p className="text-sm font-medium">No dashboards yet</p>
+        <p className="text-xs text-muted-foreground">Build one from the tiles above.</p>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function DashboardsPage() {
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const { features } = usePlanningFeatures();
   const canShare = Boolean(user?.permissions.includes(permissions.DASHBOARDS_SHARE));
+  const phone = usePhoneFrame();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<false | "new" | "saved">(false);
@@ -294,7 +319,7 @@ export function DashboardsPage() {
   const isMine = selected?.ownerId === user?.id;
 
   return (
-    <div className="grid min-w-0 gap-5">
+    <div className="grid min-w-0 gap-5" data-dashboards>
       <PageHeader
         title="Dashboards"
         description="Your own view. Sharing a dashboard shares its layout, never the data."
@@ -331,6 +356,9 @@ export function DashboardsPage() {
         </TabsList>
 
         <TabsContent value="view" className="grid gap-4">
+          {/* A failed answer must not read as "no dashboards" or as an empty one. */}
+          {phone && dashboards.isError && <QueryError what="your dashboards" onRetry={() => dashboards.refetch()} />}
+          {phone && data.isError && <QueryError what="this dashboard" onRetry={() => data.refetch()} />}
           {editing ? (
             <Card>
               <CardHeader className="pb-3">
@@ -385,6 +413,7 @@ export function DashboardsPage() {
                         <span className="min-w-0 flex-1 text-xs text-muted-foreground">
                           {(catalogue.data ?? []).find((c) => c.type === widget.type)?.description}
                         </span>
+                        {phone && <MoveButtons index={index} list={draft.widgets} onMove={(widgets) => setDraft({ ...draft, widgets })} />}
                         <Button
                           size="sm"
                           variant="ghost"
@@ -423,13 +452,7 @@ export function DashboardsPage() {
               </CardContent>
             </Card>
           ) : !selectedId ? (
-            <Card>
-              <CardContent className="grid gap-2 p-10 text-center">
-                <LayoutDashboard className="mx-auto h-8 w-8 text-muted-foreground" />
-                <p className="text-sm font-medium">No dashboards yet</p>
-                <p className="text-xs text-muted-foreground">Build one from the tiles above.</p>
-              </CardContent>
-            </Card>
+            <NoDashboards phone={phone} query={dashboards} />
           ) : data.isLoading ? (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {[0, 1, 2, 3, 4, 5].map((i) => (
@@ -447,9 +470,13 @@ export function DashboardsPage() {
                     <Button size="sm" variant="outline" className="min-h-[44px]" onClick={() => selected && startEdit(selected)}>
                       Edit
                     </Button>
-                    <Button size="sm" variant="ghost" className="h-[44px] w-[44px] p-0" aria-label={`Delete ${selected?.name}`} disabled={remove.isPending} onClick={() => remove.mutate(selected!.id)}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                    <AskFirst phone={phone} title={`Delete ${selected?.name}?`} onYes={() => remove.mutate(selected!.id)}>
+                      {(press) => (
+                        <Button size="sm" variant="ghost" className="h-[44px] w-[44px] p-0" aria-label={`Delete ${selected?.name}`} disabled={remove.isPending} onClick={press}>
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </AskFirst>
                   </>
                 )}
                 {!isMine && selected && (
@@ -468,7 +495,7 @@ export function DashboardsPage() {
                 )}
               </div>
 
-              <TileGrid widgets={data.data?.widgets ?? []} />
+              <Tiles phone={phone} answer={data.data} />
             </>
           )}
         </TabsContent>
@@ -483,6 +510,7 @@ export function DashboardsPage() {
 
 function Deliveries({ dashboards }: { dashboards: DashboardRow[] }) {
   const queryClient = useQueryClient();
+  const phone = usePhoneFrame();
   const subscriptions = useQuery({ queryKey: ["dashboards", "subscriptions"], queryFn: dashboardApi.subscriptions });
   const [form, setForm] = useState({ name: "", dashboardId: "", cadence: "WEEKLY", hourUtc: "7", recipients: "" });
 
@@ -536,10 +564,11 @@ function Deliveries({ dashboards }: { dashboards: DashboardRow[] }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
+        {phone && subscriptions.isError && <QueryError what="the scheduled deliveries" onRetry={() => subscriptions.refetch()} compact />}
         {subscriptions.isLoading ? (
           <Skeleton className="h-24 w-full" />
         ) : (subscriptions.data ?? []).length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nothing scheduled.</p>
+          !(phone && !subscriptions.data) && <p className="text-sm text-muted-foreground">Nothing scheduled.</p>
         ) : (
           <div className="grid gap-1.5">
             {subscriptions.data!.map((sub) => (
@@ -572,16 +601,13 @@ function Deliveries({ dashboards }: { dashboards: DashboardRow[] }) {
                     {sub.isActive ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
                     {sub.isActive ? "Pause" : "Resume"}
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-1.5"
-                    aria-label={`Remove ${sub.name}`}
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate(sub.id)}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </Button>
+                  <AskFirst phone={phone} title={`Remove ${sub.name}?`} onYes={() => remove.mutate(sub.id)}>
+                    {(press) => (
+                      <Button size="sm" variant="ghost" className="h-6 px-1.5" aria-label={`Remove ${sub.name}`} disabled={remove.isPending} onClick={press}>
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    )}
+                  </AskFirst>
                 </div>
                 {/* A paused delivery says "check the recipients" — so show them, not just a count. */}
                 {!sub.isActive && (sub.recipients ?? []).length > 0 && (

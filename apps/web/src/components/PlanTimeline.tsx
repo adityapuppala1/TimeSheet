@@ -121,6 +121,8 @@ interface Props {
   showUnscheduled?: boolean;
   /** 7.4: "create items from the Gantt sidebar" — an Add row at the foot of the tree; absent = no row. */
   onAddItem?: () => void;
+  /** The phone design asks for the chart itself at any width, sideways inside its own box. */
+  wide?: boolean;
 }
 
 export function PlanTimeline({
@@ -132,7 +134,8 @@ export function PlanTimeline({
   showCriticalOnly,
   showBaseline,
   showUnscheduled,
-  onAddItem
+  onAddItem,
+  wide
 }: Props) {
   const queryClient = useQueryClient();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -333,7 +336,7 @@ export function PlanTimeline({
   return (
     <>
       {/* Desktop/laptop: the real chart. */}
-      <div className="hidden overflow-hidden rounded-xl border border-border bg-card lg:block">
+      <div className={wide ? "plan-wide-box rounded-xl border border-border bg-card" : "hidden overflow-hidden rounded-xl border border-border bg-card lg:block"}>
         <div className="flex">
           {/* Tree pane — sticky, never scrolls horizontally with the chart. */}
           <div className="shrink-0 border-r border-border" style={{ width: TREE_WIDTH }}>
@@ -620,7 +623,7 @@ export function PlanTimeline({
 
       {/* Below lg: the same plan as a list. Not a shrunken chart — a 3-month Gantt on a phone is
           not a small Gantt, it is an unusable one. */}
-      <div className="grid gap-2 lg:hidden">
+      <div className={wide ? "hidden" : "grid gap-2 lg:hidden"}>
         {visible.map((item) => (
           <button
             key={item.id}

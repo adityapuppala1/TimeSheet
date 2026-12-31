@@ -21,7 +21,7 @@ export function PasswordChangeBanner() {
   if (!user?.mustChangePassword) return null;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/40 bg-warning/10 px-4 py-2 text-sm">
+    <div className="phone-remind flex flex-wrap items-center justify-between gap-2 border-b border-warning/40 bg-warning/10 px-4 py-2 text-sm">
       <p className="flex min-w-0 items-center gap-2">
         <KeyRound className="h-4 w-4 shrink-0 text-warning" />
         <span className="min-w-0">

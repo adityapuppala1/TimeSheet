@@ -10,6 +10,7 @@ import { useBuddy } from "../../lib/buddy/store";
 import { runInBackground } from "../../lib/run-in-background";
 import { Button } from "../ui/button";
 import { toast } from "../ui/toaster";
+import { usePhoneFrame } from "../../lib/phone-look";
 import { SummaryPanel } from "./ai/SummaryPanel";
 import { useSummary } from "./ai/use-summary";
 import { BlockNotice } from "./BlockNotice";
@@ -90,6 +91,8 @@ export function Conversation({ chatId, onBack, onDetails, detailsOpen, onSearch,
   const [ticketFrom, setTicketFrom] = useState<BuddyMessageView | null>(null);
   const sendFiles = useBuddy((s) => Boolean(s.status?.can.sendFiles));
   const summary = useSummary(chatId);
+  // In the phone design a chat that has the screen to itself is the page: its name is the heading.
+  const Title = usePhoneFrame() && onBack ? "h1" : "h2";
   useChatOpen(chatId, covered);
   usePeopleShown(!covered && view ? view.memberIds : [], true);
 
@@ -116,12 +119,12 @@ export function Conversation({ chatId, onBack, onDetails, detailsOpen, onSearch,
 
   return (
     <DropZone chatId={chatId} on={Boolean(sendFiles && view && writable && !view.sendBlock && !editing)} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-    <section aria-label={view ? `Chat with ${view.name}` : "Chat"} className="@container flex h-full min-h-0 min-w-0 flex-1 flex-col bg-card">
+    <section aria-label={view ? `Chat with ${view.name}` : "Chat"} className="@container flex h-full min-h-0 min-w-0 flex-1 flex-col bg-card" data-direct={view?.kind === "DIRECT" || undefined}>
       <header className="in-data-short:hidden flex min-h-[60px] items-center gap-2 border-b border-border px-2 py-1.5">
         {onBack && <IconButton icon={ArrowLeft} label="Back to chats" onClick={onBack} data-back />}
         {view && <ChatAvatar chat={view} url={people[view.otherId ?? ""]?.avatarUrl} personId={view.otherId} />}
         <div className="min-w-0 flex-1">
-          <h2 className="truncate font-bold" tabIndex={-1} data-chat-title>{view?.name ?? "Loading…"}</h2>
+          <Title className="truncate font-bold" tabIndex={-1} data-chat-title>{view?.name ?? "Loading…"}</Title>
           <p className="truncate text-sm text-muted-foreground">{subtitle()}</p>
         </div>
         {onSearch && <IconButton icon={Search} label="Search in this chat" aria-pressed={searchOpen} onClick={onSearch} />}

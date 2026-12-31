@@ -13,6 +13,8 @@ import {
   type HrExpenseRow,
   type HrExpenseStatus
 } from "@timesheet/shared";
+import { PhoneFoot } from "../components/phone/kit";
+import { PhoneExpenses } from "../components/phone/me/PhoneExpenses";
 import { HrPager } from "../components/hiring/HrPager";
 import { HrConfirmDialog, HrField, HrLoadError, HR_SELECT_CLASS } from "../components/people/hr-org-ui";
 import { HrEmptyState, HrPageHeader, HrSheet, revealProps } from "../components/people/ui";
@@ -29,6 +31,7 @@ import { monthName, thisMonth } from "../lib/hr-salary";
 import { EXPENSE_TONES, money, shortDate, todayKey, totalsByCurrency } from "../lib/hr-support";
 import { serverMessage } from "../lib/payroll";
 import { runInBackground } from "../lib/run-in-background";
+import { usePhoneFrame } from "../lib/phone-look";
 import { useSalaryModule } from "../lib/use-hr-salary";
 import { useExpenseAccess } from "../lib/use-support";
 import { HR_EXPENSES_KEY, hrExpensesApi, refreshExpenses } from "../services/hr-expenses-api";
@@ -44,7 +47,13 @@ export function ExpensesPage() {
   const q = useDebouncedValue(search.trim(), 250);
   const filters = { scope, status: status || undefined, q: q || undefined, page };
   const list = useQuery({ queryKey: [...HR_EXPENSES_KEY, "list", filters], queryFn: () => hrExpensesApi.list(filters), retry: false });
+  const phone = usePhoneFrame();
   const a = access.data;
+  if (phone) {
+    const accessError = access.isError ? { error: access.error, retry: () => access.refetch() } : null;
+    const numbers = scope === "all" && a?.seesAll && <Numbers />;
+    return <PhoneExpenses {...{ access: a, accessError, scope, setScope, status, setStatus, search, setSearch, page, setPage, list, numbers }} />;
+  }
   const actions = (
     <div className="flex min-w-0 flex-wrap gap-2">
       {a?.pays && (
@@ -174,6 +183,7 @@ const SALARY_RULES = [
 ];
 
 function Pay() {
+  const phone = usePhoneFrame();
   const qc = useQueryClient();
   const ids = useId();
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
@@ -213,6 +223,7 @@ function Pay() {
       else next.delete(id);
       return next;
     });
+  const createButton = <Button className={phone ? "min-h-[44px]" : "min-h-[44px] justify-self-start"} disabled={create.isPending || picked.length === 0} onClick={submit}>Create batch</Button>;
   return (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader title="Pay expenses" icon={Wallet} description="Put approved claims into a batch, pay them in your bank, then mark the batch paid." />
@@ -252,7 +263,7 @@ function Pay() {
           </fieldset>
         )}
         {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
-        <Button className="min-h-[44px] justify-self-start" disabled={create.isPending || picked.length === 0} onClick={submit}>Create batch</Button>
+        {!phone && createButton}
       </SupportCard>
       <SupportCard title="Batches" order={1}>
         {batches.isError && <HrLoadError error={batches.error} fallback="The batches could not be loaded." onRetry={() => batches.refetch()} />}
@@ -271,6 +282,8 @@ function Pay() {
           ))}
         </ul>
       </SupportCard>
+      {/* In the phone design the main button stands at the foot, always at hand. */}
+      {phone && rows.length > 0 && <PhoneFoot>{createButton}</PhoneFoot>}
       {open && <Batch id={open} onClose={() => setOpen(null)} />}
     </div>
   );

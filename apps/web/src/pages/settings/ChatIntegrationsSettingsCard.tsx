@@ -15,6 +15,7 @@
  * the kind of thing that ends with them disagreeing. Sections whose platform is set up open by
  * default; the rest stay folded, which is the whole point on a workspace that uses one of four.
  */
+import { askOnPhone } from "../../components/phone/settings/phone-ask";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -104,7 +105,7 @@ export function ChatIntegrationsSettingsCard({ readOnly }: { readOnly: boolean }
   const entry = (id: string) => board.find((b) => b.id === id)!;
   const shell = (id: string) => {
     const e = entry(id);
-    return { id, prefix: PREFIX, name: e.name, blurb: e.blurb, state: e.state, stateLabel: e.stateLabel, Icon: e.Icon, open: sections.isOpen(id), onToggle: () => sections.toggle(id) };
+    return { id, prefix: PREFIX, name: e.name, blurb: e.blurb, state: e.state, stateLabel: e.stateLabel, Icon: e.Icon, value: e.value, open: sections.isOpen(id), onToggle: () => sections.toggle(id) };
   };
 
   if (settings.isLoading) return <Skeleton className="h-40 w-full" />;
@@ -464,7 +465,7 @@ function RoutingRuleRow({
       {!readOnly && (
         <>
           <Switch checked={rule.isActive} onCheckedChange={(v) => toggle.mutate(v)} />
-          <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" onClick={() => remove.mutate()}>
+          <Button variant="ghost" size="icon" className="h-9 w-9 text-destructive" onClick={() => askOnPhone(`Remove the routing rule for ${rule.matchValue}?`, () => remove.mutate())}>
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </>

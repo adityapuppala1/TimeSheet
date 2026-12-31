@@ -11,6 +11,8 @@ import type { HrDocumentQueueItem, HrDocumentView } from "@timesheet/shared";
 import { documentName } from "../../lib/hr-document-list";
 import { documentsChanged, refreshIfStale } from "../../lib/hr-documents-changed";
 import { HR_DOCUMENTS_OFF_BANNER, HR_DOCUMENT_STATUS_TEXT, documentErrorMessage, documentStatusTone, downloadErrorMessage } from "../../lib/hr-documents";
+import { cn } from "../../lib/utils";
+import { usePhoneTarget } from "../phone/people/use-phone-wrap";
 import { runInBackground } from "../../lib/run-in-background";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { hrDocumentQueueKey, hrDocumentsApi } from "../../services/hr-api";
@@ -34,6 +36,7 @@ function uploadedLine(doc: HrDocumentQueueItem): string {
 }
 
 export function HrDocumentQueue() {
+  const target = usePhoneTarget();
   const qc = useQueryClient();
   const status = useHrmsStatus();
   const on = status?.enabled.documents === true;
@@ -130,7 +133,7 @@ export function HrDocumentQueue() {
                 <div className="grid min-w-0 gap-1.5">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <PersonAvatar name={doc.subject.name} />
-                    <Link to={personPath(doc.subject.id)} className="focus-ring inline-flex min-h-[44px] min-w-0 items-center break-words text-sm font-medium underline-offset-2 hover:underline md:min-h-0">
+                    <Link to={personPath(doc.subject.id)} className={cn("focus-ring inline-flex min-h-[44px] min-w-0 items-center break-words text-sm font-medium underline-offset-2 hover:underline md:min-h-0", target)}>
                       {doc.subject.name}
                     </Link>
                     <span className="min-w-0 break-words text-sm text-muted-foreground">{name}</span>

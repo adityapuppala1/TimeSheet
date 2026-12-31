@@ -11,6 +11,8 @@ import { HrPager } from "../components/hiring/HrPager";
 import { Load } from "../components/joining/joining-ui";
 import { HrEmptyState, HrPageHeader } from "../components/people/ui";
 import { Button } from "../components/ui/button";
+import { PhoneItem, PhoneList } from "../components/phone/kit";
+import { usePhoneFrame } from "../lib/phone-look";
 import { longDateTime } from "../lib/local-moment";
 import { HR_ANNOUNCEMENTS_KEY, hrAnnouncementsApi } from "../services/hr-announcements-api";
 
@@ -41,7 +43,18 @@ export function PeopleAnnouncementsPage() {
 const ROW = "grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 p-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)_9rem_8rem]";
 
 function Rows({ list, page, onPage, onOpen }: Readonly<{ list: HrAnnouncementList; page: number; onPage: (page: number) => void; onOpen: (id: string) => void }>) {
+  const phone = usePhoneFrame();
   if (list.total === 0) return <HrEmptyState title="No announcements yet" description="Write the first one. It stays a draft until you publish it." />;
+  if (phone) {
+    return (
+      <div className="grid min-w-0 gap-3">
+        <PhoneList label="Announcements">
+          {list.items.map((row) => <PhoneItem key={row.id} title={row.title} text={<>{`${row.audience.text}. Shown from: ${row.publishAt ? longDateTime(row.publishAt) : "When published"}. Read: ${readLine(row)}`}<span className="mt-1 block"><StateBadge state={row.state} /></span></>} onClick={() => onOpen(row.id)} />)}
+        </PhoneList>
+        <HrPager page={page} total={list.total} size={list.pageSize} onPage={onPage} />
+      </div>
+    );
+  }
   return (
     <div className="grid min-w-0 gap-3">
       <div className="min-w-0 rounded-xl border border-border bg-card shadow-xs">

@@ -5,6 +5,8 @@ import { cn } from "../../../lib/utils";
 import { Segmented } from "../../attendance/attendance-ui";
 import { HR_CARD_CLASS } from "../hr-org-ui";
 import { InsightBars, InsightLine } from "./Charts";
+import { usePhoneFrame } from "../../../lib/phone-look";
+import { PhoneRows, type PhoneColumn } from "../../phone/money/PhoneRows";
 import { cellText, withFilter } from "./logic";
 
 interface Point {
@@ -65,7 +67,19 @@ export function ReportChart({ view, summary, low }: Readonly<{ view: HrReportVie
 const numeric = (kind: HrReportColumnKind) => kind !== "TEXT" && kind !== "DAY";
 const ROW_CLASS: Record<HrReportRow["kind"], string> = { ROW: "", OTHERS: "text-muted-foreground", TOTAL: "font-semibold" };
 
+function cellOf(view: HrReportView, row: HrReportRow, i: number) {
+  const text = cellText(row.cells[i] ?? null, view.columns[i]!.kind);
+  if (i > 0 || !row.link) return text;
+  return <Link to={row.link} className="focus-ring inline-flex min-h-[44px] items-center text-primary underline-offset-4 hover:underline">{text}</Link>;
+}
+
+function PhoneTable({ view, caption }: Readonly<{ view: HrReportView; caption: string }>) {
+  const columns: PhoneColumn<HrReportRow>[] = view.columns.map((c, i) => ({ head: c.label, right: numeric(c.kind), cell: (row) => cellOf(view, row, i) }));
+  return <PhoneRows label={caption} columns={columns} rows={view.rows} keyOf={(r) => `${view.rows.indexOf(r)}-${String(r.cells[0])}`} dim={(r) => r.kind === "OTHERS"} strong={(r) => r.kind === "TOTAL"} />;
+}
+
 function Table({ view, caption }: Readonly<{ view: HrReportView; caption: string }>) {
+  if (usePhoneFrame()) return <PhoneTable view={view} caption={caption} />;
   return (
     <div className="max-w-full overflow-x-auto rounded-lg border border-border">
       <table className="w-full text-sm">
@@ -80,18 +94,11 @@ function Table({ view, caption }: Readonly<{ view: HrReportView; caption: string
         <tbody>
           {view.rows.map((row, r) => (
             <tr key={`${r}-${String(row.cells[0])}`} className={cn("border-b border-border last:border-0", ROW_CLASS[row.kind])}>
-              {view.columns.map((c, i) => {
-                const text = cellText(row.cells[i] ?? null, c.kind);
-                return (
-                  <td key={c.key} className={cn("px-3 py-2 tabular-nums", numeric(c.kind) ? "text-right" : "text-left")}>
-                    {i === 0 && row.link ? (
-                      <Link to={row.link} className="focus-ring inline-flex min-h-[44px] items-center text-primary underline-offset-4 hover:underline">{text}</Link>
-                    ) : (
-                      text
-                    )}
-                  </td>
-                );
-              })}
+              {view.columns.map((c, i) => (
+                <td key={c.key} className={cn("px-3 py-2 tabular-nums", numeric(c.kind) ? "text-right" : "text-left")}>
+                  {cellOf(view, row, i)}
+                </td>
+              ))}
             </tr>
           ))}
         </tbody>

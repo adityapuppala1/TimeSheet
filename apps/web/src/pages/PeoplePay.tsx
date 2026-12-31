@@ -27,6 +27,8 @@ import { monthDay, shortDay } from "../lib/hr-exit-work";
 import { HR_PAY_KEY, hrPayApi } from "../services/hr-pay-api";
 import { hrSettingsHref } from "../lib/hr-settings-section";
 import { useAuthStore } from "../store/auth";
+import { usePhoneFrame } from "../lib/phone-look";
+import { PhonePayPeople } from "../components/phone/money/ListPages";
 import { Pager } from "./ExitWork";
 
 const FILTER_LABELS: Record<HrPayListFilter, string> = { ALL: "Everybody", MISSING: "No pay record", WAITING: "Waiting for approval", UPCOMING: "A change from a later day" };
@@ -73,6 +75,15 @@ const columns: Column<HrPayPersonRow>[] = [
   }
 ];
 
+function PeopleList({ rows }: Readonly<{ rows: HrPayPersonRow[] }>) {
+  if (usePhoneFrame()) return <PhonePayPeople rows={rows} />;
+  return (
+    <div className="rounded-xl border border-border bg-card p-3 shadow-xs">
+      <RTable label="People and their pay records" columns={columns} rows={rows} keyOf={(r) => r.person.id} />
+    </div>
+  );
+}
+
 function People() {
   // Pay settings are in Workspace settings, which a super admin and an HR Admin can open.
   const maySet = useAuthStore((s) => canChangeHrSettings(s.user));
@@ -113,9 +124,7 @@ function People() {
       {items.length === 0 ? (
         <HrEmptyState icon={IndianRupee} title="Nobody matches" description="Change the search or the filter." />
       ) : (
-        <div className="rounded-xl border border-border bg-card p-3 shadow-xs">
-          <RTable label="People and their pay records" columns={columns} rows={items} keyOf={(r) => r.person.id} />
-        </div>
+        <PeopleList rows={items} />
       )}
       {total > HR_PAY_PAGE_SIZE && <Pager page={page} total={total} size={HR_PAY_PAGE_SIZE} onPage={setPage} />}
     </div>

@@ -52,6 +52,9 @@ import {
 } from "@timesheet/shared";
 import { HR_INSIGHTS_KEY, hrInsightsApi, useInsightsLibrary } from "../lib/hr-insights-api";
 import { serverMessage } from "../lib/payroll";
+import { usePhoneFrame } from "../lib/phone-look";
+import { PhoneLibrary } from "../components/phone/money/ListPages";
+import { ActsBar, Filters } from "../components/phone/money/parts";
 
 const ICONS: Record<HrReportKey, LucideIcon> = {
   HEADCOUNT: Users,
@@ -127,6 +130,7 @@ function rowTag(item: HrReportListItem): { text: string; variant: "warning" | "s
 }
 
 function Library({ items }: Readonly<{ items: HrReportListItem[] }>) {
+  if (usePhoneFrame()) return <PhoneLibrary items={items} icons={ICONS} tag={rowTag} />;
   return (
     <div className="grid min-w-0 items-stretch gap-4 lg:grid-cols-2">
       {hrReportGroups.map((group, index) => {
@@ -173,8 +177,11 @@ function Report({ report }: Readonly<{ report: HrReportKey }>) {
   const [params, setParams] = useSearchParams();
   const [mailing, setMailing] = useState(false);
   const library = useInsightsLibrary();
+  const phone = usePhoneFrame();
   const values = filtersFromParams(report, params);
   const complete = filtersComplete(values);
+  // The period stands under the title in words; the others make it less than the whole company.
+  const narrowed = Object.keys(values).filter((name) => !["period", "from", "to", "by"].includes(name)).length;
   const options = useQuery({ queryKey: [...HR_INSIGHTS_KEY, "options", report], queryFn: () => hrInsightsApi.options(report), retry: false });
   const view = useQuery({
     queryKey: [...HR_INSIGHTS_KEY, "report", report, values],
@@ -195,6 +202,19 @@ function Report({ report }: Readonly<{ report: HrReportKey }>) {
 
   if (statusOf(view.error) === 404) return <NotFound />;
   const askOn = Boolean(library.data?.askOn && data?.can.ask && definition.askable);
+  const mayMail = data?.can.schedule && filters && filters.period !== "CUSTOM";
+  const download = data?.can.csv && (
+    <Button variant="outline" className="min-h-[44px]" disabled={csv.isPending || !complete} onClick={() => csv.mutate()}>
+      <Download className="mr-1.5 h-4 w-4" aria-hidden="true" />
+      Download CSV
+    </Button>
+  );
+  const mail = mayMail && (
+    <Button className="min-h-[44px]" onClick={() => setMailing(true)}>
+      <Mail className="mr-1.5 h-4 w-4" aria-hidden="true" />
+      Send by mail
+    </Button>
+  );
   return (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader
@@ -202,7 +222,7 @@ function Report({ report }: Readonly<{ report: HrReportKey }>) {
         icon={ICONS[report]}
         crumbLabel={definition.label}
         description={data?.periodText ? `${data.periodText}.` : definition.description}
-        actions={
+        actions={phone ? undefined : (
           <div className="flex flex-wrap gap-2">
             <Button asChild variant="outline" className="min-h-[44px]">
               <Link to="/app/people/reports">
@@ -210,22 +230,14 @@ function Report({ report }: Readonly<{ report: HrReportKey }>) {
                 All reports
               </Link>
             </Button>
-            {data?.can.csv && (
-              <Button variant="outline" className="min-h-[44px]" disabled={csv.isPending || !complete} onClick={() => csv.mutate()}>
-                <Download className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                Download CSV
-              </Button>
-            )}
-            {data?.can.schedule && filters && filters.period !== "CUSTOM" && (
-              <Button className="min-h-[44px]" onClick={() => setMailing(true)}>
-                <Mail className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                Send by mail
-              </Button>
-            )}
+            {download}
+            {mail}
           </div>
-        }
+        )}
       />
-      <ReportFilterBar report={report} values={values} used={data?.filters} options={options.data} onChange={setFilter} />
+      <Filters summary={narrowed > 0 ? `Filters, ${narrowed} on` : "Filters"} startOpen={!complete}>
+        <ReportFilterBar report={report} values={values} used={data?.filters} options={options.data} onChange={setFilter} />
+      </Filters>
       {!complete && <Note>Choose both dates, two years apart at most.</Note>}
       {view.isLoading && <Skeleton className="h-96 w-full" />}
       {view.isError && (
@@ -235,6 +247,12 @@ function Report({ report }: Readonly<{ report: HrReportKey }>) {
         </div>
       )}
       {data && !view.isError && <Body view={data} onClear={clear} />}
+      {phone && (
+        <ActsBar className="">
+          {mail}
+          {download}
+        </ActsBar>
+      )}
       {askOn && filters && <AskCard key={JSON.stringify(values)} about={{ about: report, filters }} />}
       {csv.isError && <p role="alert" className="text-sm text-destructive">{serverMessage(csv.error, "The file could not be made. Try again.")}</p>}
       {mailing && filters && (

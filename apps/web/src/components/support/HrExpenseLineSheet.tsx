@@ -12,6 +12,7 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { CameraButton, PhoneFirst } from "../phone/me/when";
 import { FileField, ReceiptFill, SupportAiCard } from "./support-ui";
 
 const NOT_READ = "The receipt could not be read. Type the details yourself.";
@@ -91,6 +92,9 @@ export function HrExpenseLineSheet({
 
   return (
     <HrSheetForm title={line ? "Change expense" : "Add receipt"} onClose={onClose} onSubmit={submit} saving={saving} problem={problem} action={line ? "Save expense" : "Add expense"}>
+      <PhoneFirst
+        then={
+          <>
       <HrField label="Category" required error={errors.categoryId}>
         {(p) => (
           <select {...p} className={HR_SELECT_CLASS} value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
@@ -100,10 +104,15 @@ export function HrExpenseLineSheet({
         )}
       </HrField>
       <HrField label="Date" required error={errors.date}>{(p) => <Input {...p} type="date" max={todayKey()} className="min-h-[44px]" value={date} onChange={(e) => setDate(e.target.value)} />}</HrField>
+          </>
+        }
+        first={
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_7rem] gap-3">
         <HrField label="Amount" required error={errors.amount}>{(p) => <Input {...p} inputMode="decimal" autoComplete="off" className="min-h-[44px] tabular-nums" value={amount} onChange={(e) => { moneyTyped.current = true; setAmount(e.target.value); }} />}</HrField>
         <HrField label="Currency" required error={errors.currency}>{(p) => <Input {...p} autoComplete="off" maxLength={3} className="min-h-[44px] uppercase" value={code} onChange={(e) => { moneyTyped.current = true; setCode(e.target.value.toUpperCase()); }} />}</HrField>
       </div>
+        }
+      />
       {unit && <HrField label={`Number of ${unit}${unit === "km" ? "" : "s"}`} error={errors.units}>{(p) => <Input {...p} inputMode="decimal" className="min-h-[44px]" value={units} onChange={(e) => setUnits(e.target.value)} />}</HrField>}
       <HrField label="Note" error={errors.note}>{(p) => <Input {...p} maxLength={300} className="min-h-[44px]" value={note} onChange={(e) => setNote(e.target.value)} />}</HrField>
       {hasProject && (
@@ -122,6 +131,7 @@ export function HrExpenseLineSheet({
           ))}
         </ul>
       )}
+      <CameraButton files={files} onChange={chooseFiles} max={room} />
       {room > 0 && <FileField files={files} onChange={chooseFiles} max={room} />}
       {offerRead && !claimId && <p className="text-sm text-muted-foreground">Save the claim as a draft first, and AI can read the receipt for you.</p>}
       {offerRead && claimId && (

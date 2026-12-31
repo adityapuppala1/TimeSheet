@@ -8,17 +8,16 @@ import { ArrowLeftRight, ChevronRight, CircleHelp, Compass, Download, FileClock,
 import { useState, type ReactNode } from "react";
 import { Link, Navigate } from "react-router";
 import type { RoleName } from "@timesheet/shared";
-import { initialsFor, useAccountActions } from "../components/AccountMenu";
+import { useAccountActions } from "../components/AccountMenu";
 import { navLabel, NavLinkRow, SECTION_ORDER, useVisibleNav } from "../components/Sidebar";
 import { AnimatedThemeToggler } from "../components/ui/animated-theme-toggler";
-import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
+import { MeFigures, MeHero, MeSections } from "../components/phone/me/MeParts";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { rememberTheme } from "../lib/remember-theme";
 import { usePhoneFrame } from "../lib/phone-look";
 import { runInBackground } from "../lib/run-in-background";
 import { install } from "../lib/pwa/install";
-import { fileUrl } from "../services/api";
 import { useAuthStore } from "../store/auth";
 
 function Group({ title, children }: Readonly<{ title?: string; children: ReactNode }>) {
@@ -52,21 +51,11 @@ export function PhoneMePage() {
   const own = useVisibleNav().filter((item) => item.section === "My space");
   const account = useAccountActions();
   if (!phone || !user) return <Navigate to="/app" replace />;
-  const photo = fileUrl(user.avatarUrl);
   return (
-    <div className="grid gap-5 pt-1">
-      <h1 className="sr-only">Me</h1>
-      <Link to="/app/profile" className="focus-ring flex items-center gap-3 rounded-lg border border-border bg-card p-4">
-        <Avatar className="h-14 w-14">
-          {photo ? <AvatarImage src={photo} alt="" /> : null}
-          <AvatarFallback>{initialsFor(user.name)}</AvatarFallback>
-        </Avatar>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-lg font-bold">{user.name}</span>
-          <span className="block truncate text-xs text-muted-foreground">{user.email}</span>
-        </span>
-        <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-      </Link>
+    <div className="grid gap-5">
+      <MeHero user={user} />
+      <MeFigures />
+      <MeSections items={own} user={user} />
       {user.heldRoles.length > 1 && (
         <label className="grid gap-1.5 px-1 text-sm font-semibold">
           Your role
@@ -81,13 +70,6 @@ export function PhoneMePage() {
             ))}
           </select>
         </label>
-      )}
-      {own.length > 0 && (
-        <Group title="My space">
-          {own.map((item) => (
-            <NavLinkRow key={item.to} item={item} />
-          ))}
-        </Group>
       )}
       <Group>
         <Link to="/app/pages" className="phone-row focus-ring"><RowBody icon={LayoutGrid} label="All pages" note="Everything you can open" /></Link>

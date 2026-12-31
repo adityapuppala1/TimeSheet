@@ -134,7 +134,7 @@ export function CelebrationsStrip() {
     <section aria-label="Birthdays and work anniversaries this week" className="min-w-0 rounded-lg border bg-card p-3">
       <div className="mb-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-medium">This week</h2>
-        <Link to="/app/celebrations" className="focus-ring rounded-sm text-sm font-medium text-primary hover:underline">
+        <Link to="/app/celebrations" className="phone-see-all focus-ring rounded-sm text-sm font-medium text-primary hover:underline">
           See all <span aria-hidden="true">→</span>
         </Link>
       </div>

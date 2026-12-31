@@ -2,6 +2,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ClipboardList } from "lucide-react";
 import { useState } from "react";
+import { PhoneSurveySteps } from "../components/phone/self/PhoneSurveySteps";
+import { usePhoneFrame } from "../lib/phone-look";
 import { useSearchParams } from "react-router";
 import { hrSurveyProblems, type HrMySurvey, type HrMySurveys, type HrSurveyAnswerItem } from "@timesheet/shared";
 import { PlainText } from "../components/announcements/PlainText";
@@ -72,12 +74,16 @@ function AnswerForm({ s }: Readonly<{ s: HrMySurvey }>) {
   const [value, setValue] = useState<Answered>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [asking, setAsking] = useState(false);
+  const phone = usePhoneFrame();
+  const [at, setAt] = useState(0);
   const send = useHrWrite<HrMySurveys>("Your answers were not sent. Try again.");
   const reload = () => runInBackground(qc.invalidateQueries({ queryKey: HR_MY_SURVEYS_KEY }));
+  const change = (id: string, answer: string) => setValue((now) => ({ ...now, [id]: answer }));
   const check = () => {
     const problems = hrSurveyProblems(s.questions, itemsOf(s, value));
     setErrors(Object.fromEntries(problems.map((p) => [p.questionId, p.message])));
     const first = problems[0];
+    if (first && phone) return setAt(s.questions.findIndex((q) => q.id === first.questionId));
     if (first) return document.getElementById(`question-${first.questionId}`)?.scrollIntoView?.({ block: "center" });
     setAsking(true);
   };
@@ -96,14 +102,22 @@ function AnswerForm({ s }: Readonly<{ s: HrMySurvey }>) {
       className="grid min-w-0 gap-4"
       onSubmit={(e) => {
         e.preventDefault();
-        check();
+        if (!phone || at >= s.questions.length - 1) check();
       }}
     >
       {s.intro && <PlainText text={s.intro} />}
       <SurveyPromise anonymous={s.anonymous} />
-      <SurveyQuestions questions={s.questions} value={value} anonymous={s.anonymous} errors={errors} onChange={(id, answer) => setValue((now) => ({ ...now, [id]: answer }))} />
-      <HrProblem text={send.problem} onReload={send.conflict ? reload : undefined} />
-      <Button type="submit" className="min-h-[44px] justify-self-start" disabled={send.pending}>{send.pending ? "Sending..." : "Send my answers"}</Button>
+      {phone ? (
+        <PhoneSurveySteps total={s.questions.length} at={at} onAt={setAt} problem={<HrProblem text={send.problem} onReload={send.conflict ? reload : undefined} />} sending={send.pending} onSend={check}>
+          <SurveyQuestions questions={s.questions.slice(at, at + 1)} first={at + 1} value={value} anonymous={s.anonymous} errors={errors} onChange={change} />
+        </PhoneSurveySteps>
+      ) : (
+        <>
+          <SurveyQuestions questions={s.questions} value={value} anonymous={s.anonymous} errors={errors} onChange={change} />
+          <HrProblem text={send.problem} onReload={send.conflict ? reload : undefined} />
+          <Button type="submit" className="min-h-[44px] justify-self-start" disabled={send.pending}>{send.pending ? "Sending..." : "Send my answers"}</Button>
+        </>
+      )}
       <HrConfirmDialog open={asking} title="Send your answers?" body={s.anonymous ? "You can't change them or read them again afterwards: the app does not know which ones are yours." : "You can't change them afterwards. HR sees your name next to them."} action="Send" onConfirm={go} onClose={() => setAsking(false)} />
     </form>
   );

@@ -15,6 +15,8 @@ import { HrMoveMenu } from "../components/hiring/HrMoveMenu";
 import { HrOfferCard } from "../components/hiring/HrOfferCard";
 import { HrServiceCard } from "../components/hiring/HrServiceCard";
 import { APPLICATION_VARIANTS } from "../components/hiring/HrApplicationRows";
+import { CandidateFoot, CandidateSections, StageBar } from "../components/phone/hire/PhoneCandidate";
+import { usePhoneFrame } from "../lib/phone-look";
 import { HrConfirmDialog, HrLoadError, HR_CARD_CLASS } from "../components/people/hr-org-ui";
 import { HrPageHeader } from "../components/people/ui";
 import { Badge } from "../components/ui/badge";
@@ -51,6 +53,7 @@ function Candidate({ a }: Readonly<{ a: HrApplicationView }>) {
   const [duplicate, setDuplicate] = useState<HrApplicationView["possibleDuplicates"][number] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [evidenceProblem, setEvidenceProblem] = useState<string | null>(null);
+  const phone = usePhoneFrame();
   const key = [...HR_HIRING_KEY, "application", a.id];
   // The reasons for a rejection. Only asked for by someone who may reject.
   const options = useQuery({ queryKey: [...HR_HIRING_KEY, "options"], queryFn: hrHiringApi.options, enabled: a.can.reject, retry: false });
@@ -131,9 +134,9 @@ function Candidate({ a }: Readonly<{ a: HrApplicationView }>) {
   const stageLine = at < 0 ? "" : `${stages[at].name} stage`;
   const cameFrom = a.referral?.by ? `Referred by ${a.referral.by.name}` : a.source.name;
   const description = [a.job.title, stageLine, cameFrom].filter(Boolean).join(" · ");
-  const actions = (
-    <div className="flex min-w-0 flex-wrap gap-2">
-      {a.can.reject && <Button variant="outline" className="min-h-[44px] text-destructive" disabled={busy} onClick={() => setSheet("reject")}>Reject</Button>}
+  const reject = a.can.reject && <Button variant="outline" className="min-h-[44px] text-destructive" disabled={busy} onClick={() => setSheet("reject")}>Reject</Button>;
+  const rest = (
+    <>
       {a.can.withdraw && <Button variant="ghost" className="min-h-[44px]" disabled={busy} onClick={() => step.mutate({ run: () => hrHiringApi.withdraw(a.id, a.stageId), done: "Marked as withdrawn" })}>They withdrew</Button>}
       {a.can.reopen && <Button variant="outline" className="min-h-[44px]" disabled={busy} onClick={() => step.mutate({ run: () => hrHiringApi.reopen(a.id), done: "Reopened" })}>Reopen</Button>}
       {a.can.email && <Button variant="outline" className="min-h-[44px]" onClick={() => setSheet("email")}>Write an email</Button>}
@@ -143,18 +146,113 @@ function Candidate({ a }: Readonly<{ a: HrApplicationView }>) {
           Schedule interview
         </Button>
       )}
-      {mayMove && following && <Button className="min-h-[44px]" disabled={busy} onClick={() => moveTo(following.id)}>{`Move to ${following.name}`}</Button>}
+    </>
+  );
+  const next = mayMove && following && <Button className="min-h-[44px]" disabled={busy} onClick={() => moveTo(following.id)}>{`Move to ${following.name}`}</Button>;
+  const actions = (
+    <div className="flex min-w-0 flex-wrap gap-2">
+      {reject}
+      {rest}
+      {next}
     </div>
+  );
+  const hasRest = [a.can.withdraw, a.can.reopen, a.can.email, canSchedule].some(Boolean);
+
+  const work = (
+    <>
+    {(a.evidence || a.can.readEvidence) && <HrEvidenceCard evidence={a.evidence} canRead={a.can.readEvidence} reading={evidence.isPending} problem={evidenceProblem} onRead={() => evidence.mutate()} />}
+    <HrInterviewCard applicationId={a.id} candidateName={a.name} data={interviews} />
+    <HrOfferCard applicationId={a.id} data={offers} />
+    <HrServiceCard kind="BACKGROUND_CHECK" id={a.id} />
+    </>
+  );
+  const answers = (
+    <>
+    {a.answers.length > 0 && (
+      <HrCard title="Answers">
+        <dl className="grid min-w-0 gap-2">
+          {a.answers.map((x) => (
+            <div key={x.question} className="min-w-0">
+              <dt className="break-words text-xs text-muted-foreground">{x.question}</dt>
+              <dd className="whitespace-pre-wrap break-words text-sm">{x.answer}</dd>
+            </div>
+          ))}
+        </dl>
+      </HrCard>
+    )}
+    </>
+  );
+  const history = (
+    <>
+    <HrTimelineCard
+      events={a.timeline}
+      source={a.source}
+      canNote={a.can.note}
+      saving={step.isPending}
+      onNote={async (text) => {
+        try {
+          await step.mutateAsync({ run: () => hrHiringApi.note(a.id, text), done: "Note saved" });
+          return true;
+        } catch {
+          return false;
+        }
+      }}
+    />
+    </>
+  );
+  const about = (
+    <>
+    <HrCard title="Details" action={a.can.edit ? <Button variant="ghost" className="min-h-[44px]" onClick={() => setSheet("details")}>Edit</Button> : undefined}>
+      <dl className="grid min-w-0 grid-cols-[minmax(0,7rem)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
+        <Detail label="Email" value={a.contact?.email} />
+        <Detail label="Phone" value={a.contact?.phone} />
+        <Detail label="Experience" value={a.experienceYears === null ? "" : `${a.experienceYears} years`} />
+        <Detail label="Now at" value={a.currentCompany} />
+        <Detail label="Title" value={a.currentTitle} />
+        <Detail label="Notice" value={a.noticeDays === null ? "" : `${a.noticeDays} days`} />
+        <Detail label="Location" value={a.location} />
+        <Detail label="Expected pay" value={a.expectedPay ?? undefined} />
+      </dl>
+    </HrCard>
+    {a.referral && (
+      <HrCard title="Referral">
+        <p className="break-words text-sm">{`Referred by ${a.referral.by?.name ?? "a colleague"}. ${a.referral.relationship}`}</p>
+        {a.referral.note && <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{a.referral.note}</p>}
+      </HrCard>
+    )}
+    <DocumentViewer document={viewing} onClose={() => setViewing(null)} />
+    <HrFilesCard application={a} busy={busy} onOpen={openResume} onPick={() => setProblem(null)} onReplace={(file) => step.mutate({ run: () => hrHiringApi.replaceResume(a.id, file), done: "Résumé saved" })} />
+    {a.otherApplications.length > 0 && <HrOtherApplicationsCard items={a.otherApplications} />}
+    {a.possibleDuplicates.length > 0 && (
+      <HrCard title="Possible duplicates">
+        <p className="text-xs text-muted-foreground">Same phone number, another email. Check before you merge.</p>
+        <ul className="grid min-w-0 gap-2">
+          {a.possibleDuplicates.map((d) => (
+            <li key={d.candidateId} className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <Link to={`/app/hiring/candidates/${encodeURIComponent(d.applicationId)}`} className="focus-ring inline-flex min-h-[44px] min-w-0 items-center break-words rounded-sm text-sm text-primary underline">{d.name}</Link>
+              {a.can.merge && <Button variant="outline" className="min-h-[44px]" disabled={busy} onClick={() => setDuplicate(d)}>Merge</Button>}
+            </li>
+          ))}
+        </ul>
+      </HrCard>
+    )}
+    </>
+  );
+  const privacy = (
+    <>
+    <HrPrivacyCard application={a} busy={busy} onExport={exportData} onErase={() => setSheet("erase")} />
+    </>
   );
 
   return (
     <>
       <Enter>
-        <HrPageHeader title={a.name} icon={UserRound} description={description} crumbLabel={a.name} actions={actions} />
+        <HrPageHeader title={a.name} icon={UserRound} description={description} crumbLabel={a.name} actions={phone ? undefined : actions} />
       </Enter>
       {problem && <p role="alert" className="rounded-lg border border-destructive/30 px-3 py-2 text-sm text-destructive">{problem}</p>}
       <Enter as="section" delay={0.05} aria-label="Stage" className={HR_CARD_CLASS}>
-        <HrStageSteps stages={stages} current={a.status === "HIRED" ? stages.length : at} events={a.timeline} interviewNote={roundNote} />
+        {phone && <StageBar stages={stages} current={a.status === "HIRED" ? stages.length : at} note={roundNote} />}
+        {!phone && <HrStageSteps stages={stages} current={a.status === "HIRED" ? stages.length : at} events={a.timeline} interviewNote={roundNote} />}
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Badge variant={APPLICATION_VARIANTS[a.status]}>{HR_APPLICATION_STATUS_LABELS[a.status]}</Badge>
           {a.waiting && <Badge variant="warning">Waiting on us</Badge>}
@@ -171,77 +269,8 @@ function Candidate({ a }: Readonly<{ a: HrApplicationView }>) {
         )}
       </Enter>
 
-      <Enter delay={0.1} className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <div className="grid min-w-0 gap-4">
-          {(a.evidence || a.can.readEvidence) && <HrEvidenceCard evidence={a.evidence} canRead={a.can.readEvidence} reading={evidence.isPending} problem={evidenceProblem} onRead={() => evidence.mutate()} />}
-          <HrInterviewCard applicationId={a.id} candidateName={a.name} data={interviews} />
-          <HrOfferCard applicationId={a.id} data={offers} />
-          <HrServiceCard kind="BACKGROUND_CHECK" id={a.id} />
-          {a.answers.length > 0 && (
-            <HrCard title="Answers">
-              <dl className="grid min-w-0 gap-2">
-                {a.answers.map((x) => (
-                  <div key={x.question} className="min-w-0">
-                    <dt className="break-words text-xs text-muted-foreground">{x.question}</dt>
-                    <dd className="whitespace-pre-wrap break-words text-sm">{x.answer}</dd>
-                  </div>
-                ))}
-              </dl>
-            </HrCard>
-          )}
-          <HrTimelineCard
-            events={a.timeline}
-            source={a.source}
-            canNote={a.can.note}
-            saving={step.isPending}
-            onNote={async (text) => {
-              try {
-                await step.mutateAsync({ run: () => hrHiringApi.note(a.id, text), done: "Note saved" });
-                return true;
-              } catch {
-                return false;
-              }
-            }}
-          />
-        </div>
-        <div className="grid min-w-0 gap-4">
-          <HrCard title="Details" action={a.can.edit ? <Button variant="ghost" className="min-h-[44px]" onClick={() => setSheet("details")}>Edit</Button> : undefined}>
-            <dl className="grid min-w-0 grid-cols-[minmax(0,7rem)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
-              <Detail label="Email" value={a.contact?.email} />
-              <Detail label="Phone" value={a.contact?.phone} />
-              <Detail label="Experience" value={a.experienceYears === null ? "" : `${a.experienceYears} years`} />
-              <Detail label="Now at" value={a.currentCompany} />
-              <Detail label="Title" value={a.currentTitle} />
-              <Detail label="Notice" value={a.noticeDays === null ? "" : `${a.noticeDays} days`} />
-              <Detail label="Location" value={a.location} />
-              <Detail label="Expected pay" value={a.expectedPay ?? undefined} />
-            </dl>
-          </HrCard>
-          {a.referral && (
-            <HrCard title="Referral">
-              <p className="break-words text-sm">{`Referred by ${a.referral.by?.name ?? "a colleague"}. ${a.referral.relationship}`}</p>
-              {a.referral.note && <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{a.referral.note}</p>}
-            </HrCard>
-          )}
-          <DocumentViewer document={viewing} onClose={() => setViewing(null)} />
-          <HrFilesCard application={a} busy={busy} onOpen={openResume} onPick={() => setProblem(null)} onReplace={(file) => step.mutate({ run: () => hrHiringApi.replaceResume(a.id, file), done: "Résumé saved" })} />
-          {a.otherApplications.length > 0 && <HrOtherApplicationsCard items={a.otherApplications} />}
-          {a.possibleDuplicates.length > 0 && (
-            <HrCard title="Possible duplicates">
-              <p className="text-xs text-muted-foreground">Same phone number, another email. Check before you merge.</p>
-              <ul className="grid min-w-0 gap-2">
-                {a.possibleDuplicates.map((d) => (
-                  <li key={d.candidateId} className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                    <Link to={`/app/hiring/candidates/${encodeURIComponent(d.applicationId)}`} className="focus-ring inline-flex min-h-[44px] min-w-0 items-center break-words rounded-sm text-sm text-primary underline">{d.name}</Link>
-                    {a.can.merge && <Button variant="outline" className="min-h-[44px]" disabled={busy} onClick={() => setDuplicate(d)}>Merge</Button>}
-                  </li>
-                ))}
-              </ul>
-            </HrCard>
-          )}
-          <HrPrivacyCard application={a} busy={busy} onExport={exportData} onErase={() => setSheet("erase")} />
-        </div>
-      </Enter>
+      <CandidateSections phone={phone} work={work} answers={answers} history={history} about={about} privacy={privacy} />
+      {phone && <CandidateFoot title={a.name} reject={reject} next={next} rest={rest} hasRest={hasRest} />}
 
       {sheet === "reject" && <HrRejectSheet application={a} reasons={options.data?.rejectionReasons ?? []} write={write} onClose={() => setSheet(null)} />}
       {sheet === "email" && <HrEmailSheet application={a} write={write} onClose={() => setSheet(null)} />}

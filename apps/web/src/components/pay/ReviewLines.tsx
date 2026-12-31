@@ -1,7 +1,7 @@
 /** The lines of one pay review: a decision, a raise in percent and the new total. A line is saved when it is complete. */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Percent, Save } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { Link } from "react-router";
 import { PersonAvatar } from "../attendance/attendance-ui";
 import { Tag } from "../exit-work/exit-ui";
@@ -34,6 +34,39 @@ import { runInBackground } from "../../lib/run-in-background";
 import { HR_ORG_KEY, hrOrgApi } from "../../services/hr-org-api";
 import { HR_PAY_KEY, PAY_QUERY, hrPayApi } from "../../services/hr-pay-api";
 import { RTable, type Column } from "./pay-ui";
+
+/**
+ * The percent of one line, saved when the field is left. A field that is taken away while somebody types in it (a tablet is turned, and the
+ * table becomes cards) gets no blur: it is saved then as well, or the screen would show a raise the server does not have.
+ */
+function RaiseField({ onLeave, onChange, ...props }: Readonly<{ onLeave: () => void } & ComponentProps<typeof Input>>) {
+  const typing = useRef(false);
+  const leave = useRef(onLeave);
+  useEffect(() => {
+    leave.current = onLeave;
+  });
+  useEffect(
+    () => () => {
+      if (typing.current) leave.current();
+    },
+    []
+  );
+  const left = () => {
+    typing.current = false;
+    onLeave();
+  };
+  return (
+    <Input
+      {...props}
+      onChange={(e) => {
+        typing.current = true;
+        onChange?.(e);
+      }}
+      onBlur={left}
+      onKeyDown={(e) => e.key === "Enter" && left()}
+    />
+  );
+}
 
 interface Draft {
   decision: HrPayDecision;
@@ -231,7 +264,7 @@ export function ReviewLines({ round, filter, search, team }: Readonly<{ round: H
         const draft = draftOf(l);
         if (!l.can.edit) return percentOf(l);
         return (
-          <Input
+          <RaiseField
             className="ml-auto min-h-[44px] w-24 text-right"
             inputMode="decimal"
             autoComplete="off"
@@ -239,8 +272,7 @@ export function ReviewLines({ round, filter, search, team }: Readonly<{ round: H
             disabled={!raises(draft.decision) && draft.decision !== "OPEN"}
             value={draft.percent}
             onChange={(e) => change(l, { percent: e.target.value, decision: draft.decision === "OPEN" ? "RAISE" : draft.decision }, false)}
-            onBlur={() => runInBackground(save(l, draftOf(l)))}
-            onKeyDown={(e) => e.key === "Enter" && runInBackground(save(l, draftOf(l)))}
+            onLeave={() => runInBackground(save(l, draftOf(l)))}
           />
         );
       }
@@ -275,7 +307,7 @@ export function ReviewLines({ round, filter, search, team }: Readonly<{ round: H
       )}
       <section aria-label={team ? "My team" : "People in this review"} className="min-w-0 rounded-xl border border-border bg-card p-3 shadow-xs">
         {team && <h2 className="text-base font-semibold">My team</h2>}
-        {items.length === 0 ? <p className="text-sm text-muted-foreground">No lines match.</p> : <RTable label="Pay review lines" columns={shown} rows={items} keyOf={(l) => l.id} />}
+        {items.length === 0 ? <p className="text-sm text-muted-foreground">No lines match.</p> : <RTable label="Pay review lines" columns={shown} rows={items} keyOf={(l) => l.id} all />}
       </section>
       {team && (
         <div>

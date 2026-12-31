@@ -1,4 +1,5 @@
 /** Small pieces shared by the performance screens: errors, the steps line, rating buttons, AI drafts and save status. */
+import "../phone/self/tap.css";
 import { useMutation } from "@tanstack/react-query";
 import { RotateCcw, Sparkles } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -27,7 +28,7 @@ export function PerfCard({ title, aside, index = 0, children, className }: Reado
 
 export function PerfLink({ to, children, label }: Readonly<{ to: string; children: ReactNode; label?: string }>) {
   return (
-    <Link to={to} aria-label={label} className="focus-ring inline-flex min-h-[44px] items-center justify-self-start rounded-sm text-sm font-medium text-primary underline underline-offset-4">
+    <Link to={to} aria-label={label} className="focus-ring phone-tap inline-flex min-h-[44px] items-center justify-self-start rounded-sm text-sm font-medium text-primary underline underline-offset-4">
       {children}
     </Link>
   );
@@ -126,7 +127,7 @@ export function RatingButtons({ scale, value, onChange, label, error, disabled }
             aria-label={`${i + 1} of ${scale.levels.length}, ${level.label}`}
             title={level.description || level.label}
             onClick={() => onChange(i + 1)}
-            className={`focus-ring h-11 w-11 rounded-lg border text-sm font-semibold transition-colors ${value === i + 1 ? "border-transparent bg-primary text-primary-foreground" : "border-border bg-card hover:bg-muted"}`}
+            className={`focus-ring phone-tap h-11 w-11 rounded-lg border text-sm font-semibold transition-colors ${value === i + 1 ? "border-transparent bg-primary text-primary-foreground" : "border-border bg-card hover:bg-muted"}`}
           >
             {i + 1}
           </button>

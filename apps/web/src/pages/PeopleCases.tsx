@@ -10,6 +10,8 @@ import { HrEmptyState, HrPageHeader, HrStatTile, revealProps } from "../componen
 import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
 import { Skeleton } from "../components/ui/skeleton";
+import { PhoneCaseFigures, PhoneCaseRows, PhoneCasesTop } from "../components/phone/people/PhoneCases";
+import { usePhoneFrame } from "../lib/phone-look";
 import { useDebouncedValue } from "../hooks/use-debounced-value";
 import { CASE_TONES, replyByLine } from "../lib/hr-support";
 import { useHelpAccess } from "../lib/use-support";
@@ -33,8 +35,14 @@ function Desk() {
   const filters = { state, categoryId: categoryId || undefined, q: q || undefined, page };
   const list = useQuery({ queryKey: [...HR_HELP_KEY, "desk", filters], queryFn: () => hrHelpApi.cases(filters), retry: false });
   const options = useQuery({ queryKey: [...HR_HELP_KEY, "options"], queryFn: hrHelpApi.options, retry: false });
+  const phone = usePhoneFrame();
+  const numbers = useNumbers();
   return (
     <div className="grid min-w-0 gap-5">
+      {phone ? (
+        <PhoneCasesTop numbers={numbers.data} labels={STATE_LABELS} search={search} onSearch={(v) => { setSearch(v); setPage(1); }} state={state} onState={(v) => { setState(v); setPage(1); }} categoryId={categoryId} onCategory={(v) => { setCategoryId(v); setPage(1); }} categories={options.data?.categories ?? []} />
+      ) : (
+      <>
       <HrPageHeader title="HR cases" icon={Inbox} description="Requests you may work on, with their target times." />
       <Numbers />
       <div {...revealProps(1, "flex min-w-0 flex-wrap gap-2")}>
@@ -47,21 +55,28 @@ function Desk() {
           {options.data?.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </div>
+      </>
+      )}
       {list.isLoading && <Skeleton className="h-40 w-full" />}
       {list.isError && <HrLoadError error={list.error} fallback="The cases could not be loaded." onRetry={() => list.refetch()} />}
       {list.data?.items.length === 0 && <HrEmptyState icon={Inbox} title="No cases here" description="Change the filter, or come back later." />}
-      {list.data && list.data.items.length > 0 && (
+      {phone && list.data && list.data.items.length > 0 && <PhoneCaseRows rows={list.data.items} />}
+      {!phone && list.data && list.data.items.length > 0 && (
         <ul className="grid min-w-0 grid-cols-1 gap-2">
           {list.data.items.map((row, i) => <Row key={row.id} row={row} index={i} />)}
         </ul>
       )}
       <HrPager page={page} total={list.data?.total ?? 0} size={HR_CASE_PAGE_SIZE} onPage={setPage} />
+      {phone && numbers.isError && <HrLoadError error={numbers.error} fallback="The numbers could not be loaded." onRetry={() => numbers.refetch()} />}
+      {phone && numbers.data && <PhoneCaseFigures numbers={numbers.data} />}
     </div>
   );
 }
 
+const useNumbers = () => useQuery({ queryKey: [...HR_HELP_KEY, "numbers", 30], queryFn: () => hrHelpApi.numbers(30), retry: false });
+
 function Numbers() {
-  const numbers = useQuery({ queryKey: [...HR_HELP_KEY, "numbers", 30], queryFn: () => hrHelpApi.numbers(30), retry: false });
+  const numbers = useNumbers();
   const n = numbers.data;
   if (numbers.isError) return <HrLoadError error={numbers.error} fallback="The numbers could not be loaded." onRetry={() => numbers.refetch()} />;
   if (!n) return null;

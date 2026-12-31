@@ -1,4 +1,5 @@
 /** /app/people/salary/bonus/:id: the statutory bonus of one accounting year. Notices link here. What may be done comes from the server. */
+import { ActsBar } from "../../phone/money/parts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Gift } from "lucide-react";
 import { useState } from "react";
@@ -101,14 +102,14 @@ function Bonus({ view, reload }: Readonly<{ view: HrSalaryBonusView; reload: () 
           {view.state === "APPROVED" && d && <NoteBox>{`Approved. The salary run of ${monthName(d.payMonth)} pays it, under the pay line "${HR_SALARY_BONUS_PART}". Somebody who has left is refused by that run: a payroll professional has to decide.`}</NoteBox>}
           {view.state === "DISCARDED" && <p className="text-sm">This was thrown away. What was decided stays on record, and the year can be started again.</p>}
           <Refusal text={asking ? null : write.problem} />
-          <div className="flex flex-wrap gap-2">
+          <ActsBar className="flex flex-wrap gap-2">
             {view.can.decide && <Button className="min-h-[44px]" variant={d ? "outline" : "default"} onClick={() => open({ kind: "decide" })}>{d ? "Change decisions" : "Enter decisions"}</Button>}
             {view.can.calculate && <Button className="min-h-[44px]" variant={view.state === "NEW" ? "default" : "outline"} aria-disabled={write.pending || undefined} onClick={() => act(() => hrSalaryLeavingApi.actOnBonus(view.id, "calculate", view.seen))}>{view.state === "NEW" ? "Work out" : "Work out again"}</Button>}
             {view.can.send && <Button className="min-h-[44px]" onClick={() => open({ kind: "send" })}>Send for approval</Button>}
             {view.can.approve && <Button className="min-h-[44px]" onClick={() => open({ kind: "approve" })}>Approve…</Button>}
             {view.can.sendBack && <Button variant="outline" className="min-h-[44px]" onClick={() => open({ kind: "back" })}>Send back</Button>}
             {view.can.discard && <Button variant="ghost" className="min-h-[44px]" onClick={() => open({ kind: "discard" })}>Throw away</Button>}
-          </div>
+          </ActsBar>
         </WorkCard>
       </section>
 

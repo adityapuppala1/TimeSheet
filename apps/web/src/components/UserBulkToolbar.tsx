@@ -14,7 +14,7 @@
  * undone from this screen, and the count is the thing people misread — "3" and "30" look alike in
  * a toolbar. Typing the number is a deliberate re-reading of it.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { accountTypeLabels, accountTypes } from "@timesheet/shared";
 import { AlertTriangle, ChevronDown, Download, Loader2, X } from "lucide-react";
 
@@ -181,7 +181,28 @@ export function UserFilterBar({
   );
 }
 
+/**
+ * The bar's open question and what was typed in it. Held by the page, because the bar stands in another place on a phone and
+ * would lose it on a turn. `active`: somebody is selected; without a selection nothing may wait for the next one.
+ */
+export function useBulkQuestion(active: boolean) {
+  const [confirming, setConfirming] = useState<UserBulkAction | null>(null);
+  const [typed, setTyped] = useState("");
+  // Empty by default: the server then generates a random one-time password PER PERSON and
+  // returns the list once. The old default here was the fixed "Admin@12345" — documented in
+  // this repo's README, so effectively public.
+  const [password, setPassword] = useState("");
+  useEffect(() => {
+    if (active) return;
+    setConfirming(null);
+    setTyped("");
+    setPassword("");
+  }, [active]);
+  return { confirming, setConfirming, typed, setTyped, password, setPassword };
+}
+
 export function UserBulkBar({
+  question,
   selectedCount,
   total,
   pageCount,
@@ -191,6 +212,7 @@ export function UserBulkBar({
   onRun,
   running
 }: {
+  question: ReturnType<typeof useBulkQuestion>;
   selectedCount: number;
   total: number;
   /** Rows on the current page — used to decide whether "select all matching" is worth offering. */
@@ -201,12 +223,7 @@ export function UserBulkBar({
   onRun: (action: UserBulkAction, password?: string) => void;
   running: boolean;
 }) {
-  const [confirming, setConfirming] = useState<UserBulkAction | null>(null);
-  const [typed, setTyped] = useState("");
-  // Empty by default: the server then generates a random one-time password PER PERSON and
-  // returns the list once. The old default here was the fixed "Admin@12345" — documented in
-  // this repo's README, so effectively public.
-  const [password, setPassword] = useState("");
+  const { confirming, setConfirming, typed, setTyped, password, setPassword } = question;
 
   const effectiveCount = allMatchingSelected ? total : selectedCount;
   const needsTyping = confirming ? DESTRUCTIVE.includes(confirming) : false;

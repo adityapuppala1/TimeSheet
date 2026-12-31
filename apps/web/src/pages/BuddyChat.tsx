@@ -22,6 +22,8 @@ import { scopeTo } from "../lib/buddy/search";
 import { useBuddy } from "../lib/buddy/store";
 import { runInBackground } from "../lib/run-in-background";
 import { useMediaQuery } from "../lib/use-media-query";
+import { usePhoneFrame } from "../lib/phone-look";
+import "../components/phone/chat/chat.css";
 import { cn } from "../lib/utils";
 
 /** When a pane changes, the focus goes with it (on a phone and for the panel, where the old place is gone). `fromList`: the search was
@@ -116,6 +118,13 @@ const columns = (phone: boolean, three: boolean) => {
   return three ? "grid-cols-[300px_minmax(0,1fr)_320px]" : "grid-cols-[minmax(240px,300px)_minmax(0,1fr)]";
 };
 
+/** In the phone design an open chat or panel has the whole screen (`alone`: nothing else stands beside it), without the top bar. */
+function usePhoneDesign(alone: boolean) {
+  const frame = usePhoneFrame();
+  const full = frame && alone;
+  return { full, className: cn(frame && "pchat", full && "pchat-full") };
+}
+
 function NothingOpen({ onNew }: Readonly<{ onNew?: () => void }>) {
   return (
     <div className="flex min-h-0 flex-col bg-background">
@@ -141,7 +150,6 @@ export function BuddyChatPage() {
   const writable = useBuddy((s) => Boolean(s.status?.available));
   const [adding, setAdding] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const fill = useFillHeight(box);
 
   // The page says itself that the server is away, and goes on working.
   useEffect(() => {
@@ -175,6 +183,8 @@ export function BuddyChatPage() {
   };
   const side = sidePane(chatId, threadSeq, details, searching ? { onOpen: openHit } : null, closePanel, { open: library, show: showLibrary, onShow: showAt });
   const showList = !phone || (chatId === null && !side);
+  const design = usePhoneDesign(phone && !showList);
+  const fill = useFillHeight(box, design.full);
   /** On a phone a panel takes the whole screen. The chat stays under it, so that a reply in progress and the place in it are not lost. */
   const covered = phone && chatId !== null && Boolean(side);
   // Only one that was on screen: a link straight to a panel loads no more than the panel needs.
@@ -185,7 +195,7 @@ export function BuddyChatPage() {
     <div
       ref={box}
       {...fill}
-      className={cn("relative grid min-h-0 w-full grid-rows-[minmax(0,1fr)] overflow-hidden bg-card", columns(phone, wide && Boolean(side)))}
+      className={cn("relative grid min-h-0 w-full grid-rows-[minmax(0,1fr)] overflow-hidden bg-card", columns(phone, wide && Boolean(side)), design.className)}
       onKeyDown={(e) => {
         if (side && closesPanel(e)) closePanel();
       }}

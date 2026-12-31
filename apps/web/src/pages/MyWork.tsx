@@ -26,13 +26,16 @@ import { Button } from "../components/ui/button";
 import { Progress } from "../components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { toast } from "../components/ui/toaster";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Skeleton } from "../components/ui/skeleton";
 import { cn } from "../lib/utils";
 import { aiApi, planApi, type MyWorkItem } from "../services/api";
 import { QueryError } from "../components/QueryState";
 import { HrMyTasksCard } from "../components/people/HrMyTasksCard";
 import { HrMyReviewCard } from "../components/performance/HrPerfCards";
+import { usePhoneFrame } from "../lib/phone-look";
+
+const PhoneMyWork = lazy(() => import("../components/phone/work/PhoneMyWork").then((m) => ({ default: m.PhoneMyWork })));
 
 const PRIORITY_VARIANT: Record<string, "secondary" | "info" | "warning" | "destructive"> = {
   LOW: "secondary",
@@ -130,6 +133,22 @@ export function MyWorkPage() {
   const work = useQuery({ queryKey: ["plan", "my-work"], queryFn: planApi.myWork });
   const open = (id: string) => navigate(`/app/tickets?open=${id}`);
   const assigned = work.data?.assignedComments ?? [];
+  const phone = usePhoneFrame();
+  // Held above the branch: a written stand-up stays when the width crosses the desktop size.
+  const standup = useStandupDraft();
+
+  if (phone) {
+    return (
+      <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+        <PhoneMyWork data={work.data} loading={work.isLoading} failed={work.isError && !work.data} onRetry={() => work.refetch()} onOpen={open}>
+          <StandupCard draft={standup} />
+          <HrMyTasksCard />
+          <HrMyReviewCard />
+          <ForYouCard />
+        </PhoneMyWork>
+      </Suspense>
+    );
+  }
 
   if (work.isLoading) {
     return (
@@ -162,7 +181,7 @@ export function MyWorkPage() {
       {/* V12 9.1/9.3: ABOVE the empty branch on purpose. A person whose queue is empty is exactly
           who needs a recap of what they did, and a manager writing a report's stand-up may have
           nothing assigned to them at all — the first version hid the card from precisely them. */}
-      <StandupCard />
+      <StandupCard draft={standup} />
 
       {/* HRMS 4a D18: the viewer's own checklist tasks, above the buckets. Renders nothing when there are none. */}
       <HrMyTasksCard />
@@ -235,17 +254,22 @@ export function MyWorkPage() {
   );
 }
 
-/**
- * V12 9.1 — your own stand-up, phrased by the AI from facts the API gathered under your identity.
- * The availability probe is free and answers first, so a workspace with AI status writing switched
- * off simply never draws the card rather than offering a button that 403s.
- */
-function StandupCard() {
+function useStandupDraft() {
   const [hours, setHours] = useState<"24" | "72" | "168">("72");
   const [subject, setSubject] = useState("me");
   const [text, setText] = useState("");
   const [emptyWindow, setEmptyWindow] = useState(false);
   const [writtenAt, setWrittenAt] = useState<Date | null>(null);
+  return { hours, setHours, subject, setSubject, text, setText, emptyWindow, setEmptyWindow, writtenAt, setWrittenAt };
+}
+
+/**
+ * V12 9.1 — your own stand-up, phrased by the AI from facts the API gathered under your identity.
+ * The availability probe is free and answers first, so a workspace with AI status writing switched
+ * off simply never draws the card rather than offering a button that 403s.
+ */
+function StandupCard({ draft }: Readonly<{ draft: ReturnType<typeof useStandupDraft> }>) {
+  const { hours, setHours, subject, setSubject, text, setText, emptyWindow, setEmptyWindow, writtenAt, setWrittenAt } = draft;
   const allowed = useModuleAllowed("ai.helpers");
   const availability = useQuery({ queryKey: ["ai", "standup", "availability"], queryFn: () => aiApi.standupAvailability(), enabled: allowed });
   // Only fetched once the card is actually drawable — a workspace with AI status writing off has no

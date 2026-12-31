@@ -20,6 +20,8 @@ export interface PrivateRow {
   name: string;
   /** For the order among the other chats. */
   at: string;
+  /** Something new in it; never what. */
+  unread: boolean;
   row: ReactNode;
 }
 
@@ -104,6 +106,7 @@ export function WithPrivateRows({ children }: Readonly<{ children: (rows: Privat
   const chats = usePrivate((s) => s.chats);
   const phase = usePrivate((s) => s.phase);
   const stopped = usePrivate((s) => s.server?.mode === "STOPPED");
+  const waiting = useBuddyShell((s) => Boolean(s.private?.waiting));
   const navigate = useNavigate();
   const shown = Number(useMatch("/app/chat/private/:chatId")?.params.chatId);
   const onPrivatePage = useLocation().pathname.startsWith("/app/chat/private");
@@ -113,9 +116,10 @@ export function WithPrivateRows({ children }: Readonly<{ children: (rows: Privat
     key: `private-${chat.view.id}`,
     name: chat.view.person.name,
     at: chat.view.lastMessageAt ?? "",
+    unread: chat.unread > 0,
     row: <Row chat={chat} selected={chat.view.id === shown} onOpen={() => open(`/app/chat/private/${chat.view.id}`)} />
   }));
-  if (phase !== "OPEN" && !onPrivatePage) rows = [{ key: "private", name: "Private chats", at: "", row: <Closed onOpen={() => open("/app/chat/private")} /> }];
+  if (phase !== "OPEN" && !onPrivatePage) rows = [{ key: "private", name: "Private chats", at: "", unread: waiting, row: <Closed onOpen={() => open("/app/chat/private")} /> }];
   return <>{children(rows, !stopped)}</>;
 }
 

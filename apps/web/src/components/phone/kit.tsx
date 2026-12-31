@@ -108,13 +108,14 @@ export function Pill({ tone = "plain", icon: Icon, children }: Readonly<{ tone?:
 }
 
 /** Two to four numbers side by side. */
-export function Figures({ of }: Readonly<{ of: { value: ReactNode; label: string; to?: string }[] }>) {
+export function Figures({ of }: Readonly<{ of: { value: ReactNode; label: string; to?: string; hint?: string }[] }>) {
   return (
     <dl className="phone-figures">
       {of.map((f) => (
         <div key={f.label}>
           <dt>{f.to ? <Link to={f.to} className="focus-ring">{f.label}</Link> : f.label}</dt>
           <dd>{f.value}</dd>
+          {f.hint && <dd className="phone-figure-hint">{f.hint}</dd>}
         </div>
       ))}
     </dl>

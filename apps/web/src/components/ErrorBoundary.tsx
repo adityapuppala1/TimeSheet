@@ -14,6 +14,7 @@
  */
 import { AlertTriangle } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { usePhoneSignInKept } from "../lib/phone-look";
 import { Button } from "./ui/button";
 
 interface Props {
@@ -22,6 +23,41 @@ interface Props {
 
 interface State {
   error: Error | null;
+}
+
+function Broken({ error, onRetry }: Readonly<{ error: Error; onRetry: () => void }>) {
+  usePhoneSignInKept();
+  return (
+    <div className="phone-state grid min-h-screen place-items-center bg-background p-4">
+      <div className="w-full max-w-lg rounded-lg border border-destructive/40 bg-card p-6 shadow-lg">
+        <div className="flex items-start gap-3">
+          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive-ink">
+            <AlertTriangle className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-base font-bold tracking-tight">Something broke on this screen</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              This is a bug in the app, not something you did. Your data hasn't been touched — the failure happened while
+              drawing the page.
+            </p>
+            {/* The message only; never the stack. A stack trace in the UI is noise to a user and
+                can leak internal paths/identifiers. The full trace goes to the console. */}
+            <p className="mt-3 wrap-break-word rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground">
+              {error.message || "Unknown error"}
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button size="sm" onClick={onRetry}>
+                Try again
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => window.location.assign("/app")}>
+                Back to dashboard
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -41,36 +77,6 @@ export class ErrorBoundary extends Component<Props, State> {
     const { error } = this.state;
     if (!error) return this.props.children;
 
-    return (
-      <div className="grid min-h-screen place-items-center bg-background p-4">
-        <div className="w-full max-w-lg rounded-lg border border-destructive/40 bg-card p-6 shadow-lg">
-          <div className="flex items-start gap-3">
-            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive-ink">
-              <AlertTriangle className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-base font-bold tracking-tight">Something broke on this screen</h1>
-              <p className="mt-1 text-sm text-muted-foreground">
-                This is a bug in the app, not something you did. Your data hasn't been touched — the failure happened while
-                drawing the page.
-              </p>
-              {/* The message only; never the stack. A stack trace in the UI is noise to a user and
-                  can leak internal paths/identifiers. The full trace goes to the console. */}
-              <p className="mt-3 wrap-break-word rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground">
-                {error.message || "Unknown error"}
-              </p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <Button size="sm" onClick={this.reset}>
-                  Try again
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => window.location.assign("/app")}>
-                  Back to dashboard
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+    return <Broken error={error} onRetry={this.reset} />;
   }
 }

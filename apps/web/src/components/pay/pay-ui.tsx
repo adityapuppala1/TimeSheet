@@ -5,6 +5,8 @@ import { Link } from "react-router";
 import { hrPayTotal, type HrPay, type HrPayComponent } from "@timesheet/shared";
 import { cn } from "../../lib/utils";
 import { allParts, basicWarning, money } from "../../lib/hr-pay";
+import { usePhoneFrame } from "../../lib/phone-look";
+import { PhoneRows } from "../phone/money/PhoneRows";
 import { NoteBox, Tag } from "../exit-work/exit-ui";
 import { HrEmptyState } from "../people/ui";
 import { Button } from "../ui/button";
@@ -25,10 +27,16 @@ export function PayNotFound() {
 export interface Column<T> {
   head: string;
   right?: boolean;
+  /** Phone design: the figure in sight while the row is closed. */
+  lead?: boolean;
+  /** Phone design: in sight as well. */
+  pin?: boolean;
   cell: (row: T) => ReactNode;
 }
 
-export function RTable<T>({ label, columns, rows, keyOf, dim }: Readonly<{ label: string; columns: ReadonlyArray<Column<T>>; rows: readonly T[]; keyOf: (row: T) => string; dim?: (row: T) => boolean }>) {
+export function RTable<T>({ label, columns, rows, keyOf, dim, all }: Readonly<{ label: string; columns: ReadonlyArray<Column<T>>; rows: readonly T[]; keyOf: (row: T) => string; dim?: (row: T) => boolean; all?: boolean }>) {
+  const phone = usePhoneFrame();
+  if (phone) return <PhoneRows label={label} columns={columns} rows={rows} keyOf={keyOf} dim={dim} all={all} />;
   return (
     <table aria-label={label} className="w-full min-w-0 text-sm max-md:block">
       <thead className="max-md:hidden">

@@ -13,6 +13,7 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Label } from "../ui/label";
+import { useTypedGuard } from "../phone/money/parts";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
 
@@ -57,14 +58,18 @@ function useLockAction<V>(month: string, run: (v: V) => Promise<unknown>, succes
 }
 
 export function SendLockDialog({ open, month, pendingTotal, onClose }: Readonly<DialogProps & { pendingTotal: number }>) {
+  const guard = useTypedGuard(onClose);
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={SHEET}>{open && <SendForm month={month} pendingTotal={pendingTotal} onClose={onClose} />}</DialogContent>
-    </Dialog>
+    <>
+      <Dialog open={open} onOpenChange={(o) => !o && guard.close()}>
+        <DialogContent className={SHEET}>{open && <SendForm month={month} pendingTotal={pendingTotal} onClose={guard.leave} onTyped={guard.typed} />}</DialogContent>
+      </Dialog>
+      {guard.dialog}
+    </>
   );
 }
 
-function SendForm({ month, pendingTotal, onClose }: Readonly<{ month: string; pendingTotal: number; onClose: () => void }>) {
+function SendForm({ month, pendingTotal, onClose, onTyped }: Readonly<{ month: string; pendingTotal: number; onClose: () => void; onTyped: (text: string) => void }>) {
   const id = useId();
   const [force, setForce] = useState(false);
   const [note, setNote] = useState("");
@@ -108,7 +113,10 @@ function SendForm({ month, pendingTotal, onClose }: Readonly<{ month: string; pe
         )}
         <div className="grid min-w-0 gap-1.5">
           <Label htmlFor={`${id}-note`}>Note for the approver (optional)</Label>
-          <Textarea id={`${id}-note`} rows={3} value={note} aria-describedby={`${id}-help`} aria-invalid={tooLong ? true : undefined} onChange={(e) => setNote(e.target.value)} />
+          <Textarea id={`${id}-note`} rows={3} value={note} aria-describedby={`${id}-help`} aria-invalid={tooLong ? true : undefined} onChange={(e) => {
+              setNote(e.target.value);
+              onTyped(e.target.value);
+            }} />
           <p id={`${id}-help`} className="text-xs text-muted-foreground">
             {tooLong ? `Keep it to ${HR_PAYROLL_NOTE_MAX} characters or fewer.` : "The approver sees this. It isn't emailed or kept in the audit log. Don't type personal details."}
           </p>
@@ -165,14 +173,18 @@ export function ApproveLockDialog({ open, month, view, onClose }: Readonly<Dialo
 }
 
 export function SendBackDialog({ open, month, onClose }: Readonly<DialogProps>) {
+  const guard = useTypedGuard(onClose);
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={SHEET}>{open && <SendBackForm month={month} onClose={onClose} />}</DialogContent>
-    </Dialog>
+    <>
+      <Dialog open={open} onOpenChange={(o) => !o && guard.close()}>
+        <DialogContent className={SHEET}>{open && <SendBackForm month={month} onClose={guard.leave} onTyped={guard.typed} />}</DialogContent>
+      </Dialog>
+      {guard.dialog}
+    </>
   );
 }
 
-function SendBackForm({ month, onClose }: Readonly<{ month: string; onClose: () => void }>) {
+function SendBackForm({ month, onClose, onTyped }: Readonly<{ month: string; onClose: () => void; onTyped: (text: string) => void }>) {
   const id = useId();
   const [reason, setReason] = useState("");
   const [touched, setTouched] = useState(false);
@@ -204,7 +216,10 @@ function SendBackForm({ month, onClose }: Readonly<{ month: string; onClose: () 
             aria-required="true"
             aria-describedby={`${id}-help`}
             aria-invalid={touched && problem ? true : undefined}
-            onChange={(e) => setReason(e.target.value)}
+            onChange={(e) => {
+              setReason(e.target.value);
+              onTyped(e.target.value);
+            }}
           />
           <p id={`${id}-help`} className={touched && problem ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
             {touched && problem ? problem : `${HR_PAYROLL_SEND_BACK_MIN} to ${HR_PAYROLL_SEND_BACK_MAX} characters. It isn't emailed or kept in the audit log.`}

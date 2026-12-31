@@ -34,8 +34,9 @@ export function EmptyState({ title, description, icon: Icon = Inbox, action, com
   return (
     <div
       role="status"
+      data-compact={compact || undefined}
       className={cn(
-        "grid place-items-center gap-2 rounded-lg border border-dashed border-border text-center",
+        "phone-empty grid place-items-center gap-2 rounded-lg border border-dashed border-border text-center",
         compact ? "px-4 py-6" : "px-6 py-10",
         className
       )}

@@ -24,6 +24,7 @@ import { attendanceApi, type DayGridResponse } from "../services/attendance-api"
 import { downloadText, toCsv } from "../lib/csv-export";
 import { STATUS_META } from "../lib/attendance-status";
 import { localDateKey } from "../lib/local-day";
+import { usePhoneFrame } from "../lib/phone-look";
 import { cn } from "../lib/utils";
 
 /** The 1st of this month to today — the default window. */
@@ -149,22 +150,38 @@ function Chip({ status, text }: { status: "PRESENT" | "ABSENT" | "LEAVE" | "HOLI
   );
 }
 
-export function AttendanceLeaveSummary() {
-  const [range, setRange] = useState<DateRangeValue>(thisMonthRange);
-  const valid = Boolean(range.from && range.to);
-  const q = useQuery({
+function useDayGrid(range: DateRangeValue, ask = true) {
+  return useQuery({
     queryKey: ["attendance", "day-grid", range.from, range.to],
     queryFn: () => attendanceApi.dayGrid(range.from, range.to),
-    enabled: valid,
+    enabled: ask && Boolean(range.from && range.to),
     staleTime: 60_000,
     retry: false,
     placeholderData: (prev) => prev
   });
+}
+
+/** Whether there is such a summary here, for a list that leads to it. */
+export function useHasAttendanceSummary(ask: boolean): boolean {
+  return useDayGrid(thisMonthRange(), ask).data?.enabled === true;
+}
+
+/** Whether the card is drawn. A phone opens it as a page of its own, so there a failed read has to be told: the card tells it, and keeps the range at hand. */
+function cardShown(phone: boolean, data: DayGridResponse | undefined): boolean {
+  return data ? data.enabled : phone;
+}
+
+export function AttendanceLeaveSummary() {
+  const phone = usePhoneFrame();
+  const [range, setRange] = useState<DateRangeValue>(thisMonthRange);
+  const q = useDayGrid(range);
 
   // Module off / not entitled / not loaded yet: the section does not exist, not even as a skeleton,
   // so with the module off the page is exactly what it was. The previous range's data is kept while
   // a new range loads (placeholderData), so changing the range never makes the card vanish.
-  if (!q.data?.enabled) return null;
+  if (phone && q.isLoading) return <Skeleton className="h-40 w-full" />;
+  if (phone && q.data?.enabled === false) return <p className="phone-card text-sm text-muted-foreground">Attendance and leave are not available in this workspace.</p>;
+  if (!cardShown(phone, q.data)) return null;
 
   const data = q.data?.enabled ? q.data : undefined;
   const types = data?.leaveTypes ?? [];

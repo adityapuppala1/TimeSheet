@@ -845,8 +845,9 @@ export interface TimesheetEntryDetail {
   identityVerified: boolean;
   identityVerifiedAt: string | null;
   identityVerificationApplies: boolean;
-  /** The approver brief — facts worth a second look (approval queue only). Never a decision. */
-  reviewSignals?: { code: "NO_TICKET" | "LONG_DAY" | "NO_ACTIVITY" | "THIN_NOTE"; label: string }[];
+  /** The approver brief — facts worth a second look (approval queue only). Never a decision.
+   *  Null when they could not be worked out, which is not the same as an empty list. */
+  reviewSignals?: { code: "NO_TICKET" | "LONG_DAY" | "NO_ACTIVITY" | "THIN_NOTE"; label: string }[] | null;
 }
 
 /** Everything PATCH /timesheets/:id accepts. Every field optional — the server merges onto the
@@ -3859,6 +3860,7 @@ export const ticketApi = {
     reporterId?: string;
     source?: TicketSourceValue;
     labelId?: string;
+    sprintId?: string;
     aiOnly?: boolean;
   }) => (await api.get<TicketRow[]>("/tickets", { params })).data,
   get: async (id: string) => (await api.get<TicketDetail>(`/tickets/${id}`)).data,

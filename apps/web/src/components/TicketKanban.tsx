@@ -28,7 +28,7 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { toast } from "./ui/toaster";
 
-const COLUMN_LABEL: Record<TicketStatus, string> = {
+export const COLUMN_LABEL: Record<TicketStatus, string> = {
   OPEN: "Open",
   IN_PROGRESS: "In progress",
   IN_REVIEW: "In review",
@@ -153,7 +153,7 @@ interface Swimlane {
  *  (Team page) reads, just grouping tickets by it instead of listing people. A ticket with no
  *  assignee, or an assignee with no manager, lands in a trailing "Unassigned / no manager" lane
  *  rather than being dropped — every ticket must appear in exactly one lane. */
-function buildSwimlanes(tickets: TicketRow[]): Swimlane[] {
+export function buildSwimlanes(tickets: TicketRow[]): Swimlane[] {
   const lanes = new Map<string, Swimlane>();
 
   function emptyByStatus(): Record<TicketStatus, TicketRow[]> {
@@ -183,12 +183,9 @@ function buildSwimlanes(tickets: TicketRow[]): Swimlane[] {
 
 const SINGLE_LANE_KEY = "__all__";
 
-export function TicketKanban({ tickets, onOpenTicket }: { tickets: TicketRow[]; onOpenTicket: (id: string) => void }) {
+/** A move from one column to another, by drag and drop here and by the "Move" button of the phone's board. */
+export function useBoardMove() {
   const queryClient = useQueryClient();
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [grouped, setGrouped] = useState(false);
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
-
   const moveStatus = useMutation({
     mutationFn: ({ id, status, faceVerificationId }: { id: string; status: TicketStatus; faceVerificationId?: string }) =>
       ticketApi.updateStatus(id, status, faceVerificationId),
@@ -210,6 +207,34 @@ export function TicketKanban({ tickets, onOpenTicket }: { tickets: TicketRow[]; 
   // verification id.
   const faceStatus = useFaceStatus();
   const [pendingMove, setPendingMove] = useState<{ id: string; status: TicketStatus } | null>(null);
+  const move = (id: string, status: TicketStatus) => {
+    if (faceStatus.data?.requiredForTicket) {
+      setPendingMove({ id, status });
+      return;
+    }
+    moveStatus.mutate({ id, status });
+  };
+  const faceDialog = (
+    <FaceVerificationDialog
+      open={pendingMove !== null}
+      onOpenChange={(open) => !open && setPendingMove(null)}
+      context="TICKET"
+      actionLabel="move this ticket"
+      onVerified={(verificationId) => {
+        const parked = pendingMove;
+        setPendingMove(null);
+        if (parked) moveStatus.mutate({ ...parked, faceVerificationId: verificationId });
+      }}
+    />
+  );
+  return { move, faceDialog, moving: moveStatus.isPending };
+}
+
+export function TicketKanban({ tickets, onOpenTicket }: { tickets: TicketRow[]; onOpenTicket: (id: string) => void }) {
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [grouped, setGrouped] = useState(false);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
+  const { move, faceDialog } = useBoardMove();
 
   const activeTicket = tickets.find((t) => t.id === activeId) ?? null;
 
@@ -233,11 +258,7 @@ export function TicketKanban({ tickets, onOpenTicket }: { tickets: TicketRow[]; 
     // manager's lane doesn't reassign the ticket, only a status column change does anything).
     const newStatus = String(over.id).split("::").pop() as TicketStatus;
     if (!ticket || ticket.status === newStatus) return;
-    if (faceStatus.data?.requiredForTicket) {
-      setPendingMove({ id: ticket.id, status: newStatus });
-      return;
-    }
-    moveStatus.mutate({ id: ticket.id, status: newStatus });
+    move(ticket.id, newStatus);
   }
 
   return (
@@ -289,17 +310,7 @@ export function TicketKanban({ tickets, onOpenTicket }: { tickets: TicketRow[]; 
         <DragOverlay>{activeTicket ? <div className="w-72"><TicketCard ticket={activeTicket} /></div> : null}</DragOverlay>
       </DndContext>
 
-      <FaceVerificationDialog
-        open={pendingMove !== null}
-        onOpenChange={(open) => !open && setPendingMove(null)}
-        context="TICKET"
-        actionLabel="move this ticket"
-        onVerified={(verificationId) => {
-          const move = pendingMove;
-          setPendingMove(null);
-          if (move) moveStatus.mutate({ ...move, faceVerificationId: verificationId });
-        }}
-      />
+      {faceDialog}
     </div>
   );
 }

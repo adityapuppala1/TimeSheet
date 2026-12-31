@@ -17,6 +17,9 @@ import { Label } from "../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { auditApi, type AuditEntry } from "../services/api";
 import { PageHeader } from "../components/PageHeader";
+import { PhoneAudit, usePhoneAuditUi } from "../components/phone/admin/PhoneAudit";
+import { usePhoneFrame } from "../lib/phone-look";
+import { runInBackground } from "../lib/run-in-background";
 
 const actionIcon: Record<string, typeof ShieldCheck> = {
   "timesheet.approved": ShieldCheck,
@@ -30,11 +33,13 @@ const actionIcon: Record<string, typeof ShieldCheck> = {
 export function AuditLog() {
   const [action, setAction] = useState("all");
   const [entity, setEntity] = useState("all");
+  const phone = usePhoneFrame();
+  const phoneUi = usePhoneAuditUi();
 
   const filterAction = action === "all" ? undefined : action;
   const filterEntity = entity === "all" ? undefined : entity;
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["audit", { action: filterAction, entity: filterEntity }],
     queryFn: () => auditApi.list({ action: filterAction, entity: filterEntity, take: 200 })
   });
@@ -109,6 +114,23 @@ export function AuditLog() {
         description="A record of administrative and approval actions across the workspace."
       />
 
+      {phone && (
+        <PhoneAudit
+          ui={phoneUi}
+          rows={rows}
+          loading={isLoading}
+          failed={isError}
+          onRetry={() => runInBackground(refetch())}
+          action={action}
+          entity={entity}
+          actions={knownActions}
+          entities={knownEntities}
+          onAction={setAction}
+          onEntity={setEntity}
+        />
+      )}
+      {!phone && (
+        <>
       <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
           <CardTitle className="text-base">Filters</CardTitle>
@@ -158,6 +180,8 @@ export function AuditLog() {
           )}
         </CardContent>
       </Card>
+        </>
+      )}
     </div>
   );
 }
