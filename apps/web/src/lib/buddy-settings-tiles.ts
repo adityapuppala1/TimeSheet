@@ -38,7 +38,7 @@ export const BUDDY_TILES: readonly Tile[] = [
 ];
 
 const MESSAGE_SWITCHES: readonly BuddyKey[] = ["readReceipts", "onlineStatus", "stickers", "polls", "linkCards"];
-const NOTICE_SWITCHES: readonly BuddyKey[] = ["showTextInNotifications", "emailMissedMentions"];
+const ALERT_SWITCHES = BUDDY_SECTIONS.find((s) => s.id === "alerts")!.keys;
 
 function figure(id: BuddySectionId, draft: BuddyDraft): string | undefined {
   const settings = settingsFrom(draft);
@@ -52,7 +52,8 @@ function figure(id: BuddySectionId, draft: BuddyDraft): string | undefined {
     case "files":
       return `Up to ${words("maxFileMb")}`;
     case "notifications":
-      return on(NOTICE_SWITCHES);
+      // Notices always go out: a count of switches would read as if they did not.
+      return settings.showTextInNotifications ? "With the message text" : "Without the message text";
     case "privacy":
       return `Kept: ${words("retentionDays")}`;
     case "safety":
@@ -60,7 +61,7 @@ function figure(id: BuddySectionId, draft: BuddyDraft): string | undefined {
     case "ai":
       return on(BUDDY_AI_SETTINGS);
     case "alerts":
-      return on(BUDDY_SECTIONS.find((s) => s.id === "alerts")!.keys.filter((key) => typeof settings[key] === "boolean"));
+      return on(ALERT_SWITCHES.filter((key) => typeof settings[key] === "boolean"));
     default:
       return undefined;
   }
@@ -87,6 +88,7 @@ function standing(id: BuddySectionId, view: BuddySettingsView, draft: BuddyDraft
   if (keysBad(view)) return id === "general" ? { state: "attention", stateLabel: "Not working" } : { state: "off", stateLabel: "Not working" };
   if (id === "files" && !draft.filesEnabled) return OFF;
   if (id === "ai" && !BUDDY_AI_SETTINGS.some((key) => draft[key])) return OFF;
+  if (id === "alerts" && !ALERT_SWITCHES.some((key) => draft[key] === true)) return OFF;
   return ON;
 }
 

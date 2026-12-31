@@ -61,6 +61,7 @@ import {
   type RequestFormRow
 } from "../services/api";
 import { copyText } from "../lib/clipboard";
+import { longDateTime } from "../lib/local-moment";
 import { runInBackground } from "../lib/run-in-background";
 
 const serverMessage = (err: any, fallback: string) => err?.response?.data?.message ?? fallback;
@@ -268,7 +269,7 @@ export function RequestsPage() {
                           {row.submitterEmail ? ` <${row.submitterEmail}>` : ""}
                         </span>
                       )}
-                      <span>{new Date(row.createdAt).toLocaleString()}</span>
+                      <span>{longDateTime(row.createdAt)}</span>
                     </div>
 
                     {/* Answers verbatim, as text. The content was written by a stranger. */}

@@ -1,5 +1,8 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { byDay, markOf } from "../../src/components/phone/inbox/group";
+import { categoryLabel } from "../../src/components/phone/inbox/words";
 
 describe("the phone inbox", () => {
   it("groups by today, yesterday and earlier, keeping the order", () => {
@@ -15,5 +18,23 @@ describe("the phone inbox", () => {
     expect(markOf("timesheet.rejected").tone).toBe("warn");
     expect(markOf("something.new").tone).toBe("info");
     expect(markOf(null).tone).toBe("info");
+  });
+});
+
+describe("the kind of a notification, in words", () => {
+  /** Every "family.kind" the server writes down, read from its source so that a new family cannot be forgotten here. */
+  const written = () => {
+    const root = join(__dirname, "../../../api/src");
+    const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts") && !f.includes("generated"));
+    const found = files.flatMap((f) => [...readFileSync(join(root, f), "utf8").matchAll(/(?:category: |CATEGORY = )"([a-z_]+\.[a-z_]+)"/g)].map((m) => m[1]!));
+    return [...new Set(found)];
+  };
+  it("never shows the raw key", () => {
+    const keys = [...written(), "change.approved", "change.rejected", "hr.performance"];
+    expect(keys.length).toBeGreaterThan(60);
+    expect(keys.filter((k) => categoryLabel(k) === k)).toEqual([]);
+  });
+  it("still shows a family nobody named", () => {
+    expect(categoryLabel("something.new")).toBe("something.new");
   });
 });

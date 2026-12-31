@@ -7,17 +7,24 @@
  * The common case is a page chunk that can no longer be fetched: after a deploy replaces the
  * hashed files, or in dev after Vite re-bundles dependencies mid-session ("Outdated Optimize Dep").
  * A fresh load fixes that, so we reload once by ourselves. The sessionStorage guard stops a
- * reload loop when the chunk is genuinely unreachable (offline, server down): the second failure
- * within the window shows the card with a manual reload button instead.
+ * reload loop: a second failure within the window shows the card with a manual reload button.
+ *
+ * Without a connection a reload would only lose the screen, so the server is asked first. While it
+ * does not answer the card says so, and the page is loaded again as soon as it does.
  */
 import { AlertTriangle } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { isRouteErrorResponse, useRouteError } from "react-router";
 import { usePhoneSignInKept } from "../lib/phone-look";
+import { runInBackground } from "../lib/run-in-background";
+import { SERVER_ORIGIN } from "../services/api";
 import { Button } from "./ui/button";
 
 const RELOAD_KEY = "ts:chunk-reload-at";
-const RELOAD_WINDOW_MS = 10_000;
+// Longer than a slow load plus the question to the server (PROBE_TIMEOUT_MS), or a slow link would reload for ever.
+const RELOAD_WINDOW_MS = 30_000;
+const PROBE_EVERY_MS = 4_000;
+const PROBE_TIMEOUT_MS = 8_000;
 
 export function isChunkLoadError(error: unknown): boolean {
   let message = "";
@@ -40,6 +47,66 @@ export function claimChunkReload(now = Date.now(), storage: Pick<Storage, "getIt
   }
 }
 
+export type ChunkStep = "reload" | "wait" | "stop";
+
+/**
+ * What to do after asking the server. Once a lost connection was seen we keep waiting even when the reload is refused, because the
+ * refusal only means "too soon"; with a server that answered all along a refusal means the reload did not help.
+ */
+export function chunkStep(reachable: boolean, wasDown: boolean, claim: () => boolean): ChunkStep {
+  if (!reachable) return "wait";
+  if (claim()) return "reload";
+  return wasDown ? "wait" : "stop";
+}
+
+/** The same bare question as hooks/use-backend-health.ts: no sign-in, no retry, no cache. */
+async function serverReachable(): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  try {
+    return (await fetch(`${SERVER_ORIGIN}/api/health`, { signal: controller.signal, cache: "no-store" })).ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** "reload" also stands for "still asking": both show the short loading line. */
+function useChunkRecovery(chunk: boolean, error: unknown): ChunkStep {
+  const [step, setStep] = useState<ChunkStep>("reload");
+  useEffect(() => {
+    if (!chunk) return;
+    let over = false;
+    let asking = false;
+    let wasDown = false;
+    let timer: number | undefined;
+    const ask = async () => {
+      if (over || asking) return;
+      asking = true;
+      window.clearTimeout(timer);
+      const reachable = await serverReachable();
+      asking = false;
+      if (over) return;
+      const next = chunkStep(reachable, wasDown, () => claimChunkReload());
+      if (!reachable) wasDown = true;
+      setStep(next);
+      if (next === "wait") timer = window.setTimeout(again, PROBE_EVERY_MS);
+      else over = true;
+      if (next === "reload") window.location.reload();
+    };
+    const again = () => runInBackground(ask());
+    again();
+    window.addEventListener("online", again);
+    return () => {
+      over = true;
+      window.clearTimeout(timer);
+      window.removeEventListener("online", again);
+    };
+  }, [chunk, error]);
+  return chunk ? step : "stop";
+}
+
 function errorMessage(error: unknown): string {
   if (isRouteErrorResponse(error)) return `${error.status} ${error.statusText}`.trim();
   if (error instanceof Error) return error.message;
@@ -48,11 +115,12 @@ function errorMessage(error: unknown): string {
 
 const WORDS = {
   chunk: { title: "This page couldn't load", text: "Part of the app couldn't be downloaded. Check your connection, then reload. Your data hasn't been touched." },
+  offline: { title: "This page needs a connection", text: "TimeSphere can't be reached right now. The page opens by itself as soon as the connection is back. Your data hasn't been touched." },
   missing: { title: "This page doesn't exist", text: "The address may be incomplete, or the page has moved. Your data hasn't been touched." },
   broken: { title: "Something broke on this screen", text: "This is a bug in the app, not something you did. Your data hasn't been touched." }
 };
-export function routeErrorWords(error: unknown): { title: string; text: string } {
-  if (isChunkLoadError(error)) return WORDS.chunk;
+export function routeErrorWords(error: unknown, waiting = false): { title: string; text: string } {
+  if (isChunkLoadError(error)) return waiting ? WORDS.offline : WORDS.chunk;
   return isRouteErrorResponse(error) && error.status === 404 ? WORDS.missing : WORDS.broken;
 }
 
@@ -60,15 +128,14 @@ export function RouteError() {
   const error = useRouteError();
   usePhoneSignInKept();
   const chunk = isChunkLoadError(error);
-  const { title, text } = routeErrorWords(error);
-  const willReload = chunk && typeof window !== "undefined" && claimChunkReload();
+  const step = useChunkRecovery(chunk, error);
+  const { title, text } = routeErrorWords(error, step === "wait");
 
   useEffect(() => {
-    if (willReload) window.location.reload();
-    else console.error("[RouteError]", error);
-  }, [willReload, error]);
+    console.error("[RouteError]", error);
+  }, [error]);
 
-  if (willReload) {
+  if (step === "reload") {
     return <div className="grid min-h-screen place-items-center bg-background p-4 text-sm text-muted-foreground">Loading the latest version…</div>;
   }
 
@@ -82,9 +149,11 @@ export function RouteError() {
           <div className="min-w-0">
             <h1 className="text-base font-bold tracking-tight">{title}</h1>
             <p className="mt-1 text-sm text-muted-foreground">{text}</p>
-            <p className="mt-3 wrap-break-word rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground">
-              {errorMessage(error)}
-            </p>
+            {!chunk && (
+              <p className="mt-3 wrap-break-word rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground">
+                {errorMessage(error)}
+              </p>
+            )}
             <div className="mt-4 flex flex-wrap gap-2">
               <Button size="sm" onClick={() => window.location.reload()}>
                 Reload page

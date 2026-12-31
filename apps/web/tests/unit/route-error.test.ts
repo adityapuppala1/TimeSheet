@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claimChunkReload, isChunkLoadError, routeErrorWords } from "../../src/components/RouteError";
+import { chunkStep, claimChunkReload, isChunkLoadError, routeErrorWords } from "../../src/components/RouteError";
 
 function memStorage() {
   const m = new Map<string, string>();
@@ -28,12 +28,37 @@ describe("routeErrorWords", () => {
   });
 });
 
+describe("chunkStep", () => {
+  const yes = () => true;
+  const no = () => false;
+  it("never reloads without a connection, and does not use up the one reload", () => {
+    let claims = 0;
+    const claim = () => { claims += 1; return true; };
+    expect(chunkStep(false, false, claim)).toBe("wait");
+    expect(chunkStep(false, true, claim)).toBe("wait");
+    expect(claims).toBe(0);
+  });
+  it("reloads once when the server answers, then stops", () => {
+    expect(chunkStep(true, false, yes)).toBe("reload");
+    expect(chunkStep(true, false, no)).toBe("stop");
+  });
+  it("after a lost connection waits out a refusal instead of giving up", () => {
+    expect(chunkStep(true, true, no)).toBe("wait");
+    expect(chunkStep(true, true, yes)).toBe("reload");
+  });
+  it("says that the page comes back by itself while waiting", () => {
+    const error = new TypeError("Failed to fetch dynamically imported module: https://x/a.js");
+    expect(routeErrorWords(error, true).text).toContain("opens by itself");
+    expect(routeErrorWords(error).title).toBe("This page couldn't load");
+  });
+});
+
 describe("claimChunkReload", () => {
   it("allows one reload, then refuses inside the window, then allows again", () => {
     const s = memStorage();
     expect(claimChunkReload(1_000_000, s)).toBe(true);
-    expect(claimChunkReload(1_005_000, s)).toBe(false);
-    expect(claimChunkReload(1_020_000, s)).toBe(true);
+    expect(claimChunkReload(1_025_000, s)).toBe(false);
+    expect(claimChunkReload(1_031_000, s)).toBe(true);
   });
   it("never reloads when storage throws", () => {
     const s = { getItem: () => { throw new Error("blocked"); }, setItem: () => {} };

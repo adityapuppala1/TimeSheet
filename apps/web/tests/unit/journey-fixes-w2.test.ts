@@ -5,6 +5,7 @@ import { ClipboardList, Wallet } from "lucide-react";
 import { nextYearPart } from "../../src/components/attendance/NextYearLeave";
 import { withPreview } from "../../src/components/attendance/LeaveScreens";
 import { dayKey, localDay, nextDay, onDay, timeSpan } from "../../src/components/phone/change/calendar";
+import { formatDayMonth } from "../../src/lib/format";
 import { withPayslips } from "../../src/components/phone/me/MeParts";
 import { selfSubmitBlocked } from "../../src/components/performance/HrSelfReview";
 import { changeWords, humanizeChange, riskAssessed } from "../../src/lib/change-visuals";
@@ -54,7 +55,7 @@ describe("change calendar days", () => {
     expect(onDay(at(0), at(1), day)).toBe(true);
     expect(onDay(at(0, 1), at(1, 1), day)).toBe(false);
     expect(timeSpan(at(9), at(10))).toBe("09:30 – 10:30");
-    expect(timeSpan(at(23), at(1, 1))).toContain(dayKey(localDay(1)).slice(5));
+    expect(timeSpan(at(23), at(1, 1))).toContain(formatDayMonth(localDay(1)));
   });
 });
 

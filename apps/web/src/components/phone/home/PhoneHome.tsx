@@ -18,6 +18,7 @@ import { dueLabel } from "../../../lib/hr-checklists";
 import { myDocumentPath, myJoiningTasks } from "../../../lib/joining-tasks";
 import { pageAllowed, useModuleAllowed } from "../../../lib/module-access";
 import { isLoggedStatus, joinDayOf, likeForLikeWindow, summarisePersonalPeriod, type PersonalRow } from "../../../lib/personal-period";
+import { restsToday } from "../../../lib/missed-punch-nudge";
 import { usePunchInGate } from "../../../lib/punch-in-gate";
 import { runInBackground } from "../../../lib/run-in-background";
 import { currentTheme, subscribeTheme } from "../../../lib/theme";
@@ -38,7 +39,7 @@ import { Skeleton } from "../../ui/skeleton";
 import { useApprovalSources } from "../../useApprovalSources";
 import { DayBar, dayWindow, Figures, Note, PhoneItem, PhoneList, PhoneSection, Pill, SectionLink } from "../kit";
 import { HoldButton } from "./HoldButton";
-import { canPunchIn, canPunchOut, clockOf, daySentence, dayStatusWord, greeting, hasPunchDay, homeDay, homeSections, hourMinutes, onClockOf, todayOnClockOf, type HomeDay } from "./logic";
+import { canPunchIn, canPunchOut, clockOf, daySentence, dayStatusWord, greeting, hasPunchDay, homeDay, homeSections, hourMinutes, onClockOf, saysHoliday, todayOnClockOf, type HomeDay } from "./logic";
 import { LookFace } from "./LookFace";
 import { NextUp } from "./NextUp";
 import { useHolidays, useHrBoard, useMyOpenTickets, useMySurveys } from "./reads";
@@ -179,7 +180,7 @@ function Hero({ now, sections, weather }: Readonly<{ now: Date; sections: Sectio
         <div className="b-sky-mid">
           {data && day && <DayFigure data={data} day={day} clock={clock} />}
           <div className="b-sky-note">{weather.note}</div>
-          {festive && <p className="b-sky-greeting">{festive.text}</p>}
+          {festive && !(festive.festival === "holiday" && saysHoliday(data)) && <p className="b-sky-greeting">{festive.text}</p>}
         </div>
         {loading && <div className="b-home-hold" aria-busy="true" aria-label="Loading your day" />}
         {failed && (
@@ -256,6 +257,7 @@ function dailyState(status: { hours: number; escalated: boolean } | undefined): 
 /** The dashboard's daily banner as a row. Same words to put it away, so it stays away on both. */
 function useDailyNotice(sections: Sections): Notice | null {
   const daily = useQuery({ queryKey: ["daily-status", "today"], queryFn: () => reportApi.dailyStatus(), enabled: sections.dailyStatus });
+  const today = useMyToday();
   const status = daily.data;
   const state = dailyState(status);
   const { dismissed, dismiss } = useDismissed("dashboard.daily-status", status ? `${status.date}:${state}` : null);
@@ -263,6 +265,7 @@ function useDailyNotice(sections: Sections): Notice | null {
   const to = "/app/timesheet";
   if (state === "escalated") return { key: "daily", icon: TriangleAlert, tone: "bad", title: "Yesterday's log was escalated", text: "Your manager can see it. File today's entry before 5 PM.", to, dismiss };
   if (state !== "empty") return null;
+  if (!status.reminderReceived && (today.isLoading || restsToday(today.data))) return null;
   return status.reminderReceived
     ? { key: "daily", icon: Clock, tone: "warn", title: "Daily reminder sent: log today's time", text: "An escalation follows tomorrow morning if today stays empty.", to, dismiss }
     : { key: "daily", icon: Clock, tone: "warn", title: "No time logged today yet", text: "Your manager sees it as soon as you log it.", to, dismiss };

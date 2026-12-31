@@ -6,6 +6,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { RouterProvider, createMemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUDDY_DEFAULT_SETTINGS, type BuddyApproversProposal, type BuddySettingsView } from "@timesheet/shared";
+import { BUDDY_SECTIONS, draftFrom } from "../../src/lib/buddy-settings";
+import { buddyTileSays } from "../../src/lib/buddy-settings-tiles";
 import { BuddyChatSettingsCard } from "../../src/pages/settings/BuddyChatSettingsCard";
 
 const mocks = vi.hoisted(() => ({ settings: vi.fn(), save: vi.fn(), status: vi.fn(), decideApprovers: vi.fn(), dashboard: () => new Promise(() => {}) }));
@@ -113,6 +115,15 @@ describe("Buddy Chat settings", () => {
     expect(text()).toContain("Unsaved changes: 1 setting.");
     await press(button("Discard"));
     expect(chip("messages")).toBe("Buddy Chat is off");
+  });
+
+  it("never says On over a count of nothing", () => {
+    const on = view(0, { settings: { ...BUDDY_DEFAULT_SETTINGS, enabled: true, showTextInNotifications: false } });
+    const says = (id: "notifications" | "alerts", change = {}) => buddyTileSays(id, on, { ...draftFrom(on.settings), ...change }, { wrong: false, edited: false });
+    expect(says("notifications")).toMatchObject({ stateLabel: "On", value: "Without the message text" });
+    expect(says("notifications", { showTextInNotifications: true }).value).toBe("With the message text");
+    const quiet = Object.fromEntries(BUDDY_SECTIONS.find((s) => s.id === "alerts")!.keys.filter((k) => typeof on.settings[k] === "boolean").map((k) => [k, false]));
+    expect(says("alerts", quiet).stateLabel).toBe("Off");
   });
 
   it("opens the section with a value that can't be saved", async () => {

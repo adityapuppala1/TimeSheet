@@ -2,6 +2,8 @@
  * The change calendar's days and times, in the reader's own time zone like the change page itself. Both calendars use these and
  * say which zone it is.
  */
+import { formatDayMonth } from "../../../lib/format";
+
 export const zoneName = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** Midnight of the day `offset` days from today. */
@@ -34,7 +36,7 @@ export function timeSpan(start: string, end: string): string {
   const same = dayKey(a) === dayKey(b);
   const stamp = (v: Date) => {
     const time = `${two(v.getHours())}:${two(v.getMinutes())}`;
-    return same ? time : `${dayKey(v).slice(5)} ${time}`;
+    return same ? time : `${formatDayMonth(v)}, ${time}`;
   };
   return `${stamp(a)} – ${stamp(b)}`;
 }

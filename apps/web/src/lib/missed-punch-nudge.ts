@@ -36,6 +36,16 @@ export function shouldNudgeMissedPunch({ today, nowMinute, dismissed }: NudgeInp
   return nowMinute >= expectedStartMinute(today) + NUDGE_GRACE_MINUTES;
 }
 
+/**
+ * Whether today is the person's day off: a weekend, a holiday or approved leave, and they did not come in all the same. Nobody is asked
+ * for today's time then; the server's own reminder keeps the same rule. By the status only: `isWorkingDay` is false as well for accounts
+ * nobody expects a punch from, and those do log time.
+ */
+export function restsToday(today: MyToday | null | undefined): boolean {
+  if (!today?.enabled || today.record) return false;
+  return today.status === "WEEKEND" || today.status === "HOLIDAY" || today.status === "LEAVE";
+}
+
 export function readNudgeDismissed(userId: string, localDate: string): boolean {
   try {
     return window.localStorage.getItem(nudgeDismissKey(userId, localDate)) === "1";

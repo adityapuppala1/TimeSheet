@@ -108,6 +108,11 @@ function noPunchSentence(today: MyToday): string | null {
   return null;
 }
 
+/** Whether the sentence of the day names the holiday already, so "Enjoy your holiday" under it would say it twice. */
+export function saysHoliday(today: MyToday | null): boolean {
+  return today?.status === "HOLIDAY" && !today.record && Boolean(today.holidayName);
+}
+
 /** The sentence under the date: what today is, or where the person stands in it. */
 export function daySentence(today: MyToday, now: Date): string {
   if (today.record) return punchedSentence(today, today.record, now);

@@ -27,7 +27,10 @@
   /* Fields above a list, with their names over them, fill the line together. */
   html[data-look] [data-phone-page] .flex.flex-wrap.items-end > .grid:has(> label) { flex: 1 1 150px; }
   html[data-look] [data-phone-page] .phone-see-all { display: inline-flex; min-height: 44px; align-items: center; margin-block: -12px; gap: 4px; }
-  html[data-look] [role="checkbox"] { border-radius: 5px; }
+  html[data-look] [role="checkbox"] { width: 22px; height: 22px; border-radius: 5px; }
+  /* The line of a field is too faint for a box of this size without words in it. */
+  html[data-look] [role="checkbox"]:not([data-state="checked"]) { border-color: hsl(var(--muted-foreground)); }
+  html[data-look] [role="checkbox"] svg { width: 16px; height: 16px; }
 
   /* The reminder to punch in, without the band; on the dark head it takes the head's ground. */
   html[data-look] .phone-remind { flex-wrap: nowrap; margin: 0; padding: 0 10px 4px 16px; border: 0; background: none; color: inherit; }

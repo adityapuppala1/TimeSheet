@@ -7,6 +7,7 @@ import { useState, type ReactNode } from "react";
 import { PersonAvatar } from "../../attendance/attendance-ui";
 import type { ResourceBookingRow, WorkloadBoard, WorkloadCellRow, WorkloadRowData } from "../../../services/api";
 import { allocationText, cellFigure, type WorkloadMeasure } from "../../../lib/workload-cell";
+import { formatDayMonth } from "../../../lib/format";
 import { workloadLeftOut } from "../../../utils/inactive-people";
 import { Button } from "../../ui/button";
 import { EmptyState } from "../../ui/empty-state";
@@ -84,12 +85,12 @@ export function PhoneWorkload(p: Readonly<Props>) {
 
   return (
     <div className="tm-page">
-      <PhoneHead title="Workload" text={buckets[index] ? `Week of ${buckets[index].label}` : "Planned against capacity"} />
+      <PhoneHead title="Workload" text={buckets[index] ? `Week of ${formatDayMonth(buckets[index].start)}` : "Planned against capacity"} />
       <Choices {...p} />
-      {buckets.length > 0 && <Chips label="Week" value={buckets[index].start} onChange={setWeek} options={buckets.map((b) => ({ value: b.start, label: b.label }))} />}
+      {buckets.length > 0 && <Chips label="Week" value={buckets[index].start} onChange={setWeek} options={buckets.map((b) => ({ value: b.start, label: formatDayMonth(b.start) }))} />}
       {over.length > 0 && (
         <div aria-live="polite">
-          <Note tone="warn" icon={AlertTriangle}>{overLine(over.map((r) => r.person.name), index === 0 ? "this week" : `in the week of ${buckets[index].label}`)}</Note>
+          <Note tone="warn" icon={AlertTriangle}>{overLine(over.map((r) => r.person.name), index === 0 ? "this week" : `in the week of ${formatDayMonth(buckets[index].start)}`)}</Note>
         </div>
       )}
       {p.conflicts}
@@ -264,7 +265,7 @@ function PersonLoad({ row, onClose, board, bookings, measure, onBook, onEdit, on
               {row.cells.map((cell, i) => (
                 <li key={cell.bucketStart} className="py-1.5">
                   <span className="tm-load-head text-sm">
-                    <span>{board?.buckets[i]?.label}</span>
+                    <span>{formatDayMonth(board?.buckets[i]?.start)}</span>
                     <span className="tm-load-figure" data-over={cell.isOverAllocated ? "" : undefined}>{figureOf(cell, measure)}</span>
                   </span>
                   <Bar cell={cell} />

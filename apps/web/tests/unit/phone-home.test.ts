@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canPunchIn, canPunchOut, daySentence, dayStatusWord, greeting, hasPunchDay, homeDay, homeSections, hourMinutes, onClockOf, todayOnClockOf, type HomeViewer } from "../../src/components/phone/home/logic";
+import { canPunchIn, canPunchOut, daySentence, dayStatusWord, greeting, hasPunchDay, homeDay, homeSections, hourMinutes, onClockOf, todayOnClockOf, type HomeViewer, saysHoliday } from "../../src/components/phone/home/logic";
 import type { MyToday } from "../../src/services/attendance-api";
 
 const at = (h: number, m = 0, day = 14) => new Date(2027, 0, day, h, m);
@@ -25,6 +25,12 @@ describe("the sentence of the day", () => {
     expect(daySentence(day({ status: "WEEKEND", isWorkingDay: false }), at(9))).toBe("Today is not a working day.");
     expect(daySentence(day({ status: "HOLIDAY", holidayName: "Diwali" }), at(9))).toBe("Today is a holiday: Diwali.");
     expect(daySentence(day({ status: "LEAVE" }), at(9))).toBe("You are on approved leave today.");
+  });
+  it("knows when the sentence names the holiday already", () => {
+    expect(saysHoliday(day({ status: "HOLIDAY", holidayName: "New Year" }))).toBe(true);
+    expect(saysHoliday(day({ status: "HOLIDAY", holidayName: null }))).toBe(false);
+    expect(saysHoliday(day({ status: "WEEKEND" }))).toBe(false);
+    expect(saysHoliday(null)).toBe(false);
   });
   it("says where an open or closed punch stands", () => {
     expect(daySentence(day({ record: record(at(9, 30)) }), at(11))).toMatch(/^Working since /);

@@ -58,7 +58,9 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { useDismissed } from "../hooks/use-dismissed";
 import { GoalsGlanceCard } from "../components/GoalsGlanceCard";
+import { useMyToday } from "../components/PunchIn";
 import { SetupChecklistCard } from "../components/SetupChecklistCard";
+import { restsToday } from "../lib/missed-punch-nudge";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { EmptyState } from "../components/ui/empty-state";
@@ -2068,10 +2070,13 @@ function DailyStatusBanner({
   const dailyState = describeDailyState(status);
   const signature = status ? `${status.date}:${dailyState}` : null;
   const { dismissed, dismiss } = useDismissed("dashboard.daily-status", signature);
+  const today = useMyToday();
 
   if (loading || !status || dismissed) return null;
 
   const logged = status.hours > 0;
+  // Nobody is asked for today's time on a day off, unless a reminder did go out.
+  if (dailyState === "empty" && !status.reminderReceived && (today.isLoading || restsToday(today.data))) return null;
 
   if (status.escalated) {
     return (

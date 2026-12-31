@@ -51,8 +51,6 @@ export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { d
  * pooling it into "Other" would hide that a new producer has appeared.
  */
 const CATEGORY_LABELS: Record<string, string> = {
-  "release.published": "Release",
-  "sla.breach": "SLA",
   escalation: "Escalation"
 };
 
@@ -69,7 +67,19 @@ const CATEGORY_PREFIXES: Array<[string, string]> = [
   ["sso.", "Single sign-on"],
   ["celebration.", "Celebration"],
   // Leave, work from home and corrections of a punch all come under this one.
-  ["leave.", "Leave and attendance"]
+  ["leave.", "Leave and attendance"],
+  ["attendance.", "Attendance"],
+  ["hr.", "HR"],
+  ["change.", "Change"],
+  ["workflow.", "Workflow"],
+  ["buddy.", "Buddy Chat"],
+  ["sla.", "SLA"],
+  ["deadline.", "Deadline"],
+  ["release.", "Release"],
+  ["maintenance.", "Maintenance"],
+  ["storage.", "Storage"],
+  ["ai.", "AI"],
+  ["admin.", "Admin notice"]
 ];
 
 export const categoryLabel = (category?: string | null) => {

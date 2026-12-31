@@ -54,6 +54,10 @@
 
   .phone-figures { display: flex; flex-wrap: wrap; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--border)); gap: 1px; }
   .phone-figures > div { position: relative; display: flex; flex: 1 1 88px; flex-direction: column-reverse; justify-content: flex-end; min-width: min-content; padding: 12px 8px 12px 14px; background: hsl(var(--card)); }
+  /* Five figures stand three and two on a phone: four and one leaves the last one alone in a full row. */
+  @media (max-width: 559px) {
+    .phone-figures:has(> :nth-child(5):last-child) > div { flex-basis: 30%; }
+  }
   .phone-figures dd { font-family: var(--look-heading), sans-serif; font-size: 23px; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
   .phone-figures dd.phone-figure-hint { order: -1; margin-top: 2px; font-family: var(--look-text), sans-serif; font-size: 12.5px; font-weight: 500; line-height: 1.3; letter-spacing: normal; color: hsl(var(--muted-foreground)); }
   .phone-figures dt { margin-top: 3px; font-size: 13.5px; line-height: 1.25; color: hsl(var(--muted-foreground)); }

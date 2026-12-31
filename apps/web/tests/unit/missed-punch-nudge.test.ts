@@ -1,9 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_EXPECTED_START_MINUTE, NUDGE_GRACE_MINUTES, nudgeDismissKey, shouldNudgeMissedPunch } from "../../src/lib/missed-punch-nudge";
+import { DEFAULT_EXPECTED_START_MINUTE, NUDGE_GRACE_MINUTES, nudgeDismissKey, restsToday, shouldNudgeMissedPunch } from "../../src/lib/missed-punch-nudge";
 import type { MyToday } from "../../src/services/attendance-api";
 
 const base = { enabled: true, punchInMode: "OPTIONAL", isWorkingDay: true, status: "PENDING", record: null } as unknown as MyToday;
 const late = DEFAULT_EXPECTED_START_MINUTE + NUDGE_GRACE_MINUTES;
+
+describe("restsToday", () => {
+  it("is a weekend, a holiday or leave, unless the person came in", () => {
+    for (const status of ["WEEKEND", "HOLIDAY", "LEAVE"] as const) {
+      expect(restsToday({ ...base, status, isWorkingDay: false })).toBe(true);
+      expect(restsToday({ ...base, status, isWorkingDay: false, record: { id: "p" } as never })).toBe(false);
+    }
+  });
+  it("is not a working day, nor the day of an account without punches, nor unknown", () => {
+    expect(restsToday(base)).toBe(false);
+    expect(restsToday({ ...base, isWorkingDay: false, punchInMode: "OFF" })).toBe(false);
+    expect(restsToday({ enabled: false })).toBe(false);
+    expect(restsToday(undefined)).toBe(false);
+  });
+});
 
 describe("shouldNudgeMissedPunch", () => {
   it("waits for the default start plus grace", () => {
