@@ -42,6 +42,15 @@ export const notFound = () => {
   throw new AppError(404, "Route not found");
 };
 
+/**
+ * What the caller reads. The database client's own words name files, lines and columns of this server, so they stay in the log. Known by its name: the control
+ * plane has a client of its own, whose classes are not the ones of `@prisma/client`.
+ */
+export function messageFor(error: { name?: unknown; message?: string }): string {
+  if (typeof error.name === "string" && error.name.startsWith("PrismaClient")) return "Something went wrong on the server. Try again in a moment.";
+  return error.message || "Unexpected server error";
+}
+
 export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
   if (error instanceof ZodError) {
     // The message NAMES the fields. The bare "Validation failed" this used to send made every
@@ -123,7 +132,7 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
     else console.error(`[error] ${req.method} ${redactUrlForLog(req.originalUrl)}`, error);
   }
   return res.status(statusCode).json({
-    message: error.message || "Unexpected server error",
+    message: messageFor(error),
     // Only present when an AppError carries one — absent otherwise, so no client is tempted to
     // treat "no code" as a code.
     ...(error instanceof AppError && error.code ? { code: error.code } : {}),

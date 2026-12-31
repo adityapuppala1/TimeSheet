@@ -23,7 +23,7 @@ import { Prisma } from "@prisma/client";
 import { permissions, AI_ANSWER_STYLES } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
-import { AppError } from "../middleware/error.js";
+import { AppError, messageFor } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { aiRateLimit, openUiEventRateLimit } from "../middleware/ai-rate-limit.js";
 import { askWorkspaceChat, getGlobalAISettings, isUsableAskAnswer } from "../services/ai.service.js";
@@ -165,7 +165,7 @@ aiChatRouter.post("/ask", requirePermission(permissions.TICKETS_VIEW), aiRateLim
     // Kept, not swallowed — the failure is part of the history, and the person sees WHY in place
     // rather than a spinner that gave up. Gate refusals (AI off, budget) pass through as their own
     // status so the page can render the real message.
-    const message = (error as Error).message?.slice(0, 500) || "The request failed.";
+    const message = messageFor(error as Error).slice(0, 500);
     const row = await prisma.aiAskExchange.create({
       data: { userId: req.user!.id, prompt, error: message, toolCalls: [], durationMs: Date.now() - startedAt }
     });

@@ -672,3 +672,16 @@ describe("investigations", () => {
     expect([Object.keys(as), (await now(call(sup, "post", `/buddy/investigations/${id}/chats/1/messages`))).status]).toEqual([[], 409]);
   }, 60_000);
 });
+
+describe("a browser whose name is longer than the column", () => {
+  it("signs in, and signs in again on the same row", async () => {
+    const agent = "Mozilla/5.0 (Linux; Android 17; sdk_gphone64_x86_64 Build/CP11.250805.004; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.7339.51 Mobile Safari/537.36 TimeSphereApp/9.0.1-debug build for the test workspace".padEnd(400, "x");
+    const from = (cookies: string[]) => login("vic", OWN).set("User-Agent", agent).set("Cookie", cookies);
+    const first = await login("vic", OWN).set("User-Agent", agent);
+    expect(first.status).toBe(200);
+    const cookies = (first.headers["set-cookie"] as unknown as string[]).map((c) => c.split(";")[0]!);
+    expect((await from(cookies)).status).toBe(200);
+    const rows = (await live("vic")).filter((s) => s.userAgent?.startsWith("Mozilla/5.0 (Linux; Android 17"));
+    expect(rows.map((s) => s.userAgent)).toEqual([agent.slice(0, 191)]);
+  });
+});

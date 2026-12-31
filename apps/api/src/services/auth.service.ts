@@ -33,6 +33,7 @@ import { syncSubscriptionSeats } from "./billing-sync.service.js";
 import { tellSignInChangedFor } from "./sign-in-changes.js";
 import { ACTOR_TX, byResetLink, lockActor, NOBODY_KNOWN, noteSignIn, orBusy, signInTransaction, unlessCrowded } from "./sign-in-people.js";
 import { runInBackground } from "../utils/run-in-background.js";
+import { sessionUserAgent } from "../utils/user-agent.js";
 import { emailDomainOf, jitRefusalReason, loadJitPolicy } from "./sso-jit.service.js";
 import type { SsoProviderType } from "./sso.service.js";
 import {
@@ -488,9 +489,10 @@ interface SessionOptions {
 async function saveSession(tx: Prisma.TransactionClient, userId: string, refreshHash: string, opts: SessionOptions): Promise<{ id: string; expiresAt: Date }> {
   // Two answers to one second step at the same moment: the account is locked, so the later one finds the session of the first.
   if (opts.sessionId && (await tx.session.findUnique({ where: { id: opts.sessionId }, select: { id: true } }))) throw challengeExpired();
+  const userAgent = sessionUserAgent(opts.userAgent);
   const before = opts.deviceId
     ? await tx.session.findFirst({
-        where: { userId, deviceId: opts.deviceId, revokedAt: null, expiresAt: { gt: new Date() }, userAgent: opts.userAgent ?? null },
+        where: { userId, deviceId: opts.deviceId, revokedAt: null, expiresAt: { gt: new Date() }, userAgent: userAgent ?? null },
         orderBy: { createdAt: "desc" },
         select: { id: true, authMethod: true }
       })
@@ -513,7 +515,7 @@ async function saveSession(tx: Prisma.TransactionClient, userId: string, refresh
   }
   if (before) await tx.session.update({ where: { id: before.id }, data: { revokedAt: now } });
   // `createdAt` is the moment `expiresAt` was counted from: `signedInAMomentAgo` tells a new row from one that is used again by it.
-  const { id } = await tx.session.create({ data: { ...(opts.sessionId ? { id: opts.sessionId } : {}), userId, userAgent: opts.userAgent, deviceId: opts.deviceId, createdAt: now, ...data } });
+  const { id } = await tx.session.create({ data: { ...(opts.sessionId ? { id: opts.sessionId } : {}), userId, userAgent, deviceId: opts.deviceId, createdAt: now, ...data } });
   return { id, expiresAt };
 }
 
@@ -779,7 +781,8 @@ async function provisionSsoUser(orgId: string, identity: SsoLoginIdentity) {
   const created = await prisma.$transaction(async (tx) => {
     const user = await tx.user.create({
       data: {
-        name: identity.name || identity.email.split("@")[0],
+        // The column holds 191 characters, and a directory may send more.
+        name: (identity.name || identity.email.split("@")[0]!).slice(0, 191),
         email: identity.email,
         passwordHash,
         roleId: employeeRole.id,

@@ -14,7 +14,7 @@ import { z } from "zod";
 import { IDENTITY_COLOR_IDS, permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
-import { AppError } from "../middleware/error.js";
+import { AppError, messageFor } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
 import { mayAssignToProject, writeProjectAssignment } from "../services/project-assign.service.js";
@@ -398,7 +398,7 @@ projectRouter.post("/bulk", requirePermission(permissions.PROJECTS_MANAGE), vali
 
       results.push({ row: i, success: true });
     } catch (error) {
-      results.push({ row: i, success: false, error: (error as Error).message });
+      results.push({ row: i, success: false, error: messageFor(error as Error) });
     }
   }
 

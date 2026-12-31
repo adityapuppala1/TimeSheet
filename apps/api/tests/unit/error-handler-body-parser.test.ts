@@ -54,3 +54,16 @@ describe("errorHandler when no database connection became free in time", () => {
     expect(res.body).toEqual({ message: "Many people are using the app right now. Try again in a moment.", code: "SERVER_BUSY" });
   });
 });
+
+describe("errorHandler and the words of the database client", () => {
+  it("never sends them to the caller, whichever client they are from", async () => {
+    const app = express();
+    app.get("/x", () => {
+      throw Object.assign(new Error("Invalid `tx.session.create()` invocation in C:\\app\\auth.service.ts:516 Column: userAgent"), { name: "PrismaClientKnownRequestError", code: "P2000" });
+    });
+    app.use(errorHandler);
+    const res = await request(app).get("/x");
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ message: "Something went wrong on the server. Try again in a moment." });
+  });
+});

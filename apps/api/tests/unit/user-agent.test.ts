@@ -9,7 +9,7 @@
  * wrong guess would hide it.
  */
 import { describe, expect, it } from "vitest";
-import { isPrivateIpAddress, parseUserAgent } from "../../src/utils/user-agent.js";
+import { isPrivateIpAddress, parseUserAgent, SESSION_USER_AGENT_MAX, sessionUserAgent } from "../../src/utils/user-agent.js";
 
 const UA = {
   chromeWindows:
@@ -204,5 +204,21 @@ describe("isPrivateIpAddress", () => {
     for (const value of [null, undefined, "", "   ", "not-an-ip"]) {
       expect(isPrivateIpAddress(value), String(value)).toBe(false);
     }
+  });
+});
+
+describe("sessionUserAgent", () => {
+  /** What the browser inside the phone app sends: the column refused it, and nobody could sign in from the app. */
+  const app = "Mozilla/5.0 (Linux; Android 17; sdk_gphone64_x86_64 Build/CP11.250805.004; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.7339.51 Mobile Safari/537.36 TimeSphereApp/9.0.1-debug build for the test workspace";
+
+  it("is never longer than the column, and still names the device", () => {
+    expect(app.length).toBeGreaterThan(SESSION_USER_AGENT_MAX);
+    expect(sessionUserAgent(app)).toBe(app.slice(0, 191));
+    expect(parseUserAgent(sessionUserAgent(app)).label).toBe(parseUserAgent(app).label);
+  });
+
+  it("leaves a shorter one as it is, and nothing as nothing", () => {
+    expect(sessionUserAgent(UA.chromeWindows)).toBe(UA.chromeWindows);
+    for (const none of [undefined, null, ""]) expect(sessionUserAgent(none)).toBeUndefined();
   });
 });

@@ -83,6 +83,17 @@ function detectFormFactor(ua: string, os: string): DeviceFormFactor {
   return "unknown";
 }
 
+/** `Session.userAgent` and `PlatformAdminSession.userAgent` are VARCHAR(191). */
+export const SESSION_USER_AGENT_MAX = 191;
+
+/**
+ * The user agent as a session row keeps it. The browser inside a phone app (ours, and those of the social apps) sends more than the column holds, and the
+ * database then refuses the row: the sign-in failed. What is compared with a saved row has to be cut the same way.
+ */
+export function sessionUserAgent(userAgent: string | null | undefined): string | undefined {
+  return userAgent?.slice(0, SESSION_USER_AGENT_MAX) || undefined;
+}
+
 export function parseUserAgent(userAgent: string | null | undefined): ParsedUserAgent {
   const ua = userAgent?.trim();
   if (!ua) return { browser: UNKNOWN_BROWSER, os: UNKNOWN_OS, formFactor: "unknown", label: "Unknown device" };

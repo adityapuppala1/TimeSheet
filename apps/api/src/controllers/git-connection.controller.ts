@@ -14,6 +14,7 @@ import { tenantContext } from "../config/tenant-context.js";
 import { controlPrisma } from "../config/control-prisma.js";
 import { decryptSecret, encryptSecret } from "../utils/encryption.js";
 import { exchangeGitHubCode, fetchGitHubLogin, verifyGitConnectState } from "../services/git-provider.service.js";
+import { messageFor } from "../middleware/error.js";
 
 export const gitConnectionRouter = Router();
 
@@ -59,6 +60,6 @@ gitConnectionRouter.get("/callback", async (req, res) => {
 
     res.redirect(settingsRedirect(webOrigin, "gitConnected=1"));
   } catch (error) {
-    res.redirect(settingsRedirect(webOrigin, `gitConnectError=${encodeURIComponent((error as Error).message)}`));
+    res.redirect(settingsRedirect(webOrigin, `gitConnectError=${encodeURIComponent(messageFor(error as Error))}`));
   }
 });

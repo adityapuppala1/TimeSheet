@@ -107,9 +107,11 @@ describe("a new session's lifetime", () => {
   it("is the console's own TTL, not the tenants' fourteen days", async () => {
     const hash = await hashPassword("Correct-Horse-Battery-9");
     control.platformAdminUser.findUnique.mockResolvedValueOnce({ id: ADMIN, email: "o@timesphere.app", name: "O", role: "OWNER", status: "ACTIVE", mfaEnabled: false, mfaSecret: null, passwordHash: hash, mustChangePassword: false, lockedUntil: null } as never);
-    const result = await platformAdminLogin("o@timesphere.app", "Correct-Horse-Battery-9");
+    const result = await platformAdminLogin("o@timesphere.app", "Correct-Horse-Battery-9", "x".repeat(400));
     expect(result.mfaRequired).toBe(false);
-    const created = control.platformAdminSession.create.mock.calls.at(-1)?.[0] as { data: { expiresAt: Date } };
+    const created = control.platformAdminSession.create.mock.calls.at(-1)?.[0] as { data: { expiresAt: Date; userAgent: string } };
+    // The column holds 191 characters.
+    expect(created.data.userAgent).toHaveLength(191);
     const hours = (created.data.expiresAt.getTime() - Date.now()) / HOUR;
     expect(hours).toBeGreaterThan(11.9);
     expect(hours).toBeLessThanOrEqual(12);

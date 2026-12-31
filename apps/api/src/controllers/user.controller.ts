@@ -19,7 +19,7 @@ import { prisma } from "../config/prisma.js";
 import { awaitsFirstPassword, voidOutstandingResetTokens } from "../services/reset-token.service.js";
 import { issueSetPasswordLink } from "../services/set-password-link.service.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
-import { AppError } from "../middleware/error.js";
+import { AppError, messageFor } from "../middleware/error.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
 import { accountTypeChange, accountTypeImpact, assertEmployedFrom, assertMaySetAccountType, auditAccountTypeChange, newAccountType } from "../services/account-type.service.js";
@@ -1047,7 +1047,7 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
       emailToId.set(row.email.toLowerCase(), user.id);
       results.push({ row: i, email, success: true, action: "created", userId: user.id, ...(warnings.length ? { warnings } : {}) });
     } catch (error) {
-      fail((error as Error).message);
+      fail(messageFor(error as Error));
     }
   });
 
@@ -1074,7 +1074,7 @@ userRouter.post("/bulk", validate(bulkUsersSchema), async (req, res) => {
       // HR checklists (plan 4a D8): open manager tasks follow the new manager. After the write; never throws.
       await syncHrChecklistSubjectSafely(result.userId!);
     } catch (error) {
-      result.error = `${result.action === "updated" ? "Details saved" : "User created"}, but manager link failed: ${(error as Error).message}`;
+      result.error = `${result.action === "updated" ? "Details saved" : "User created"}, but manager link failed: ${messageFor(error as Error)}`;
     }
   });
   results.sort((a, b) => a.row - b.row);

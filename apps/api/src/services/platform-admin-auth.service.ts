@@ -21,6 +21,7 @@ import {
   verifyPlatformAdminMfaChallenge,
   verifyPlatformAdminRefreshToken
 } from "../utils/platform-admin-security.js";
+import { sessionUserAgent } from "../utils/user-agent.js";
 import { generateRecoveryCodes, generateTotpSecret, normalizeRecoveryCode, totpAuthUri, verifyTotp } from "../utils/totp.js";
 import { mfaEnrolmentRequiredFor } from "./platform-account-gate.js";
 import { consoleSessionLapse } from "./platform-session-policy.js";
@@ -38,7 +39,7 @@ async function establishSession(adminUserId: string, opts: { userAgent?: string;
   const now = new Date();
   const expiresAt = new Date(now.getTime() + env.PLATFORM_ADMIN_SESSION_TTL_HOURS * 60 * 60 * 1000);
   const session = await controlPrisma.platformAdminSession.create({
-    data: { adminUserId, refreshHash: await hashToken(refreshSecret), userAgent: opts.userAgent, ipAddress: opts.ipAddress, expiresAt, lastUsedAt: now }
+    data: { adminUserId, refreshHash: await hashToken(refreshSecret), userAgent: sessionUserAgent(opts.userAgent), ipAddress: opts.ipAddress, expiresAt, lastUsedAt: now }
   });
   return {
     accessToken: signPlatformAdminAccessToken(adminUserId, session.id),

@@ -147,3 +147,10 @@
     html[data-look] :where([data-phone-page]) .rounded-full.border { max-width: 100%; overflow-wrap: anywhere; }
   }
 }
+
+/* The browser inside the phone app draws the bars that index.css styles for a computer: 10px of every sheet, and so a second one sideways.
+   A finger needs no bar. */
+@media screen and (max-width: 1023.98px) and (pointer: coarse) {
+  html[data-look], html[data-look] * { scrollbar-width: none; }
+  html[data-look] ::-webkit-scrollbar { display: none; }
+}
