@@ -37,6 +37,8 @@
   /* The mark behind the place you are at glides there. */
   .phone-nav-mark { position: absolute; top: 5px; left: calc((var(--at) + 0.5) * 100% / var(--of)); width: 56px; height: 30px; margin-left: -28px; border-radius: 15px; background: hsl(var(--primary) / 0.13); }
   .phone-nav[data-off] { transform: translateY(110%); visibility: hidden; }
+  /* Hidden while somebody types: bars that stood on it come down to the keyboard. */
+  html[data-look]:has(.phone-nav[data-off]) { --phone-nav: env(safe-area-inset-bottom, 0px); }
 
   html[data-os="apple"] .phone-nav[data-mobile-nav] { background: none; border: 0; padding: 0 14px max(10px, env(safe-area-inset-bottom)); pointer-events: none; }
   html[data-os="apple"] .phone-nav[data-mobile-nav] .phone-nav-row { height: 64px; pointer-events: auto; border-radius: 32px; border: 1px solid hsl(var(--border)); background: hsl(var(--card) / 0.92); backdrop-filter: blur(18px) saturate(1.5); box-shadow: 0 8px 28px rgb(13 35 40 / 0.14); }

@@ -80,6 +80,6 @@
 
 @media screen and (max-width: 639.98px) {
   /* Figures stand two in a row, whatever the page's own columns are. */
-  html[data-look] .grid:has(> .phone-stat) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 8px; }
+  html[data-look] .grid:has(> .phone-stat) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr)); gap: 8px; }
   html[data-look] .grid:has(> .phone-stat:nth-child(3):last-child) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr)); }
 }

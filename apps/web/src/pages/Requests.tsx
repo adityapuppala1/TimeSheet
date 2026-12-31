@@ -48,6 +48,7 @@ import { Switch } from "../components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { Textarea } from "../components/ui/textarea";
 import { toast } from "../components/ui/toaster";
+import { usePhoneFrame } from "../lib/phone-look";
 import { cn } from "../lib/utils";
 import { usePlanningFeatures } from "../lib/use-planning";
 import { useAuthStore } from "../store/auth";
@@ -81,6 +82,7 @@ const SUBMISSION_EMPTY_STATES: Record<string, { title: string; description: stri
 };
 
 export function RequestsPage() {
+  const phone = usePhoneFrame();
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -250,7 +252,7 @@ export function RequestsPage() {
                           {row.ticket.key}
                         </button>
                       )}
-                      <span className="min-w-0 flex-1 wrap-break-word text-sm font-medium wrap-anywhere">
+                      <span className={cn("min-w-0 flex-1 wrap-break-word text-sm font-medium wrap-anywhere", phone && "basis-full")}>
                         {row.ticket?.title ?? "(no ticket)"}
                       </span>
                       <Badge variant="outline">{row.form.name}</Badge>

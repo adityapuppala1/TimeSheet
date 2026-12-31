@@ -82,7 +82,7 @@
   html:has([data-phone-page] .phone-foot) { --phone-over: 78px; }
   /* On a short page as well the bar stands at the bottom of the screen: all that holds it is a column that fills the page. */
   [data-phone-page]:has(.phone-foot) { min-height: calc(100dvh - 56px - env(safe-area-inset-top)); padding-bottom: var(--phone-nav); }
-  [data-phone-page]:has(.phone-foot), [data-phone-page] :has(.phone-foot) { display: flex; flex-direction: column; }
+  [data-phone-page]:has(.phone-foot), [data-phone-page] :has(.phone-foot) { display: flex; flex-direction: column; align-items: stretch; }
   [data-phone-page] :has(.phone-foot) { flex: 1 0 auto; min-width: 0; }
   [data-phone-page] :has(> .phone-foot) > * { flex: none; }
   [data-phone-page] .phone-foot { margin-top: auto; }
