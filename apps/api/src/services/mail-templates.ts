@@ -362,7 +362,7 @@ export const templates = {
   buddyAlert: (params: { title: string; text: string; todo: string }) =>
     shell(
       { title: params.title, preheader: params.text, accentColor: ACCENT },
-      heading(escape(params.title)) + paragraph(escape(params.text)) + paragraph(escape(params.todo)) + paragraph(button("Open Buddy Chat settings", appUrl("/app/settings?tab=buddy"), ACCENT))
+      heading(escape(params.title)) + paragraph(escape(params.text)) + paragraph(escape(params.todo)) + paragraph(button("Open Buddy Chat settings", appUrl("/app/settings?tab=buddy&section=health"), ACCENT))
     ),
 
   /** To a reviewer. It names nobody and no chat. */

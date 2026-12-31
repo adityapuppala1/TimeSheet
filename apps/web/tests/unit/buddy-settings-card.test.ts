@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUDDY_DEFAULT_SETTINGS, type BuddyApproversProposal, type BuddySettingsView } from "@timesheet/shared";
 import { BuddyChatSettingsCard } from "../../src/pages/settings/BuddyChatSettingsCard";
 
-const mocks = vi.hoisted(() => ({ settings: vi.fn(), save: vi.fn(), status: vi.fn(), decideApprovers: vi.fn() }));
+const mocks = vi.hoisted(() => ({ settings: vi.fn(), save: vi.fn(), status: vi.fn(), decideApprovers: vi.fn(), dashboard: () => new Promise(() => {}) }));
 vi.mock("../../src/services/buddy-api", () => ({ BUDDY_DASHBOARD_KEY: ["buddy", "dashboard"], BUDDY_SETTINGS_KEY: ["buddy", "settings"], BUDDY_STATUS_KEY: ["buddy", "status"], buddyApi: mocks }));
 vi.mock("../../src/services/buddy-chat-api", () => ({ buddyChatApi: { aiReceiver: async () => ({ place: "OWN_NETWORK", names: ["Ollama"], near: [] }) } }));
 const users = [
@@ -78,6 +78,7 @@ const type = async (name: string, keys: string) => {
 };
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("Request", class { url: string; signal: AbortSignal; method = "GET"; constructor(url: string, init?: { signal?: AbortSignal }) { this.url = url; this.signal = init?.signal as AbortSignal; } });
@@ -93,6 +94,38 @@ afterEach(() => {
 });
 
 describe("Buddy Chat settings", () => {
+  const section = (id: string) => document.getElementById(`buddy-section-${id}`)!;
+  const chip = (id: string) => section(id).querySelector("[data-section-state]")?.textContent;
+
+  it("shows a tile for each section, opens the one that is pressed, and marks what was changed", async () => {
+    await mount();
+    expect([...document.querySelectorAll("[data-board-tile]")].map((t) => t.getAttribute("data-board-tile"))).toEqual(["health", "general", "people", "messages", "files", "notifications", "privacy", "safety", "ai", "alerts"]);
+    expect(section("general").dataset.sectionOpen).toBe("true");
+    expect(section("messages").dataset.sectionOpen).toBe("false");
+    expect(chip("messages")).toBe("Buddy Chat is off");
+    await press(document.querySelector('[data-board-tile="messages"]'));
+    expect(section("messages").dataset.sectionOpen).toBe("true");
+    await press(switchFor("Polls"));
+    expect(chip("messages")).toBe("Changed, not saved");
+    // Folding it, and opening another, keeps the change.
+    await press(section("messages").querySelector("button"));
+    await press(document.querySelector('[data-board-tile="safety"]'));
+    expect(text()).toContain("Unsaved changes: 1 setting.");
+    await press(button("Discard"));
+    expect(chip("messages")).toBe("Buddy Chat is off");
+  });
+
+  it("opens the section with a value that can't be saved", async () => {
+    await mount("safety");
+    await type("Messages per person each minute", "999");
+    await press(section("safety").querySelector("button"));
+    expect(section("safety").dataset.sectionOpen).toBe("false");
+    await press(button("Review and save"));
+    expect(section("safety").dataset.sectionOpen).toBe("true");
+    expect(chip("safety")).toBe("Needs attention");
+    expect(text()).toContain("Not saved");
+  });
+
   it("says why a saved approver can't decide, and drops it when they are taken off", async () => {
     const why = "Their password was set by whoever proposed them.";
     mocks.settings.mockResolvedValue(
@@ -151,6 +184,8 @@ describe("Buddy Chat settings", () => {
     mocks.settings.mockResolvedValue(view(1, { settings: { ...BUDDY_DEFAULT_SETTINGS, enabled: true }, keys: "WRONG" }));
     await mount();
     expect(text()).toContain("do not open this workspace's chats");
+    expect(text()).toContain("Buddy Chat is switched on, but nobody can use it now.");
+    expect([...document.querySelectorAll("[data-section-state=live]")]).toEqual([]);
     // The settings say so themselves, whoever asks.
     expect(mocks.status).not.toHaveBeenCalled();
   });
@@ -307,7 +342,7 @@ describe("Buddy Chat settings", () => {
 
   it("has six alert switches and the storage percentage, and saves them", async () => {
     await mount("alerts");
-    expect(document.querySelectorAll('[role="switch"]')).toHaveLength(6);
+    expect(document.querySelectorAll('#buddy-section-alerts [role="switch"]')).toHaveLength(6);
     expect(switchFor("Messages fail to save")!.getAttribute("aria-checked")).toBe("true");
     await press(switchFor("Unusual sending"));
     mocks.save.mockResolvedValue(view(1));

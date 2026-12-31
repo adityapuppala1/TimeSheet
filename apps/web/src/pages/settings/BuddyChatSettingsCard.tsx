@@ -1,19 +1,21 @@
 /**
- * WHAT: Workspace settings > Buddy Chat (/app/settings?tab=buddy), for super admins: every choice of the workspace, in
- * sections, saved as one with the version it was read with.
+ * WHAT: Workspace settings > Buddy Chat (/app/settings?tab=buddy), for super admins: a board over folding
+ * sections, as on the other long tabs, with every choice of the workspace, saved as one with the version it was read with.
  * WHY one draft for all sections: PUT /api/buddy/settings takes the whole object. Changes are staged, checked in a window,
  * then saved; when somebody else saved first, what was changed here is put on top of their version and nothing is lost.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Ban, Bell, BellRing, ChartColumn, FileSearch, Lock, MessageSquare, Paperclip, Power, Scale, Search, Shield, ShieldX, Sparkles, Users, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Ban, ChartColumn, FileSearch, Lock, Scale, Search, ShieldX, Sparkles, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import { BUDDY_AI_SETTINGS, BUDDY_FILE_LIMITS, BUDDY_INVESTIGATIONS_APPROVERS_HINT, BUDDY_LIMITS, BUDDY_PRIVATE_REVIEW, type BuddySettingsView } from "@timesheet/shared";
 import { LeaveGuard } from "../../components/access/LeaveGuard";
 import { Receiver } from "../../components/buddy/ai/parts";
 import { BuddyPeopleField, usePeopleChoices } from "../../components/buddy/BuddyPeopleField";
 import { ApproversProposal } from "../../components/buddy/investigations/ApproversProposal";
 import { SCANNER_WORDS } from "../../components/buddy/dashboard/FilesHealth";
+import { BUDDY_HEALTH_REFRESH_MS, UsageAndHealth } from "../../components/buddy/dashboard/UsageAndHealth";
+import { BoardSections, useBoardSections, type BoardSection } from "../../components/settings/settings-board";
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -47,13 +49,13 @@ import {
   type BuddySaveProblem,
   type BuddySectionId
 } from "../../lib/buddy-settings";
+import { BUDDY_HEALTH_TILE, BUDDY_TILES, buddyHealthSays, buddySummary, buddyTileSays } from "../../lib/buddy-settings-tiles";
 import { OWN_SIGN_IN_ONLY, shortDay } from "../../lib/buddy/investigations";
 import { runInBackground } from "../../lib/run-in-background";
 import { useSendOnce } from "../../lib/use-send-once";
 import { cn } from "../../lib/utils";
 import { BUDDY_DASHBOARD_KEY, BUDDY_SETTINGS_KEY, BUDDY_STATUS_KEY, buddyApi } from "../../services/buddy-api";
-
-const ICONS: Record<BuddySectionId, LucideIcon> = { general: Power, people: Users, messages: MessageSquare, files: Paperclip, privacy: Lock, safety: Shield, notifications: Bell, ai: Sparkles, alerts: BellRing };
+import { SAVE_BARS_CLASS } from "./attendance-staged";
 
 interface SaveFailure {
   response?: { status?: number; data?: { code?: string; message?: string } };
@@ -99,21 +101,25 @@ export function BuddyChatSettingsCard({ active = true }: Readonly<{ active?: boo
     const data = (view.error as SaveFailure | null)?.response?.data;
     const notInPlan = data?.code === "MODULE_NOT_IN_PLAN";
     return (
-      <Alert variant={notInPlan ? "warning" : "destructive"}>
-        <AlertTriangle />
-        <AlertTitle>{notInPlan ? "Buddy Chat is not in your plan" : "Buddy Chat settings could not be loaded"}</AlertTitle>
-        <AlertDescription>
-          <p>{notInPlan ? "Nothing that was saved is deleted. Ask whoever manages your plan, then open this tab again." : (data?.message ?? "Check your connection, then try again.")}</p>
-          <Button variant="outline" className="mt-2 min-h-[44px]" onClick={() => runInBackground(view.refetch())}>Try again</Button>
-        </AlertDescription>
-      </Alert>
+      <div className="grid min-w-0 gap-6">
+        <Alert variant={notInPlan ? "warning" : "destructive"}>
+          <AlertTriangle />
+          <AlertTitle>{notInPlan ? "Buddy Chat is not in your plan" : "Buddy Chat settings could not be loaded"}</AlertTitle>
+          <AlertDescription>
+            <p>{notInPlan ? "Nothing that was saved is deleted. Ask whoever manages your plan, then open this tab again." : (data?.message ?? "Check your connection, then try again.")}</p>
+            <Button variant="outline" className="mt-2 min-h-[44px]" onClick={() => runInBackground(view.refetch())}>Try again</Button>
+          </AlertDescription>
+        </Alert>
+        {/* What was counted before stays, with the reason. */}
+        <UsageAndHealth active={active} />
+      </div>
     );
   }
   const reload = async () => {
     const result = await view.refetch();
     return result.isError ? undefined : result.data;
   };
-  return <Editor view={view.data} reload={reload} unsavedRef={unsavedRef} />;
+  return <Editor active={active} view={view.data} reload={reload} unsavedRef={unsavedRef} />;
 }
 
 /** The staged form: `base` is the version it was made from, so it can be carried over a newer save. */
@@ -122,22 +128,16 @@ interface Staged {
   draft: BuddyDraft;
 }
 
-function useSectionChoice() {
-  const [params] = useSearchParams();
-  const asked = params.get("section");
-  return useState<BuddySectionId>(() => BUDDY_SECTIONS.find((s) => s.id === asked)?.id ?? "general");
-}
+type EditorProps = Readonly<{ active: boolean; view: BuddySettingsView; reload: () => Promise<BuddySettingsView | undefined>; unsavedRef: { current: boolean } }>;
 
-type EditorProps = Readonly<{ view: BuddySettingsView; reload: () => Promise<BuddySettingsView | undefined>; unsavedRef: { current: boolean } }>;
-
-function Editor({ view, reload, unsavedRef }: EditorProps) {
+function Editor({ active, view, reload, unsavedRef }: EditorProps) {
   const queryClient = useQueryClient();
   const [staged, setStaged] = useState<Staged | null>(null);
-  const [section, setSection] = useSectionChoice();
+  const control = useBoardSections({ tab: "buddy", defaults: ["general"] });
+  const health = useQuery({ queryKey: [...BUDDY_DASHBOARD_KEY, 30], queryFn: () => buddyApi.dashboard(30), enabled: active, refetchInterval: BUDDY_HEALTH_REFRESH_MS, retry: false });
   const [reviewing, setReviewing] = useState(false);
   const [problem, setProblem] = useState<BuddySaveProblem | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const nav = useRef<HTMLElement>(null);
 
   // Typing that changes nothing yet (a new empty line) is dropped once a newer version has been read.
   const live = staged && (staged.base.version === view.version || changedSettings(staged.base.settings, staged.draft).length > 0) ? staged : null;
@@ -164,13 +164,6 @@ function Editor({ view, reload, unsavedRef }: EditorProps) {
   useEffect(() => {
     unsavedRef.current = unsaved;
   }, [unsaved, unsavedRef]);
-
-  // The chosen section stays in sight in the row that scrolls on a phone.
-  useEffect(() => {
-    const row = nav.current;
-    const chosen = row?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (row && chosen && row.scrollWidth > row.clientWidth) row.scrollLeft = chosen.offsetLeft - (row.clientWidth - chosen.offsetWidth) / 2;
-  }, [section]);
 
   const take = (next: BuddySettingsView) => {
     queryClient.setQueryData(BUDDY_SETTINGS_KEY, next);
@@ -202,7 +195,7 @@ function Editor({ view, reload, unsavedRef }: EditorProps) {
       setProblem(next);
       // The refusal of a person does not say which list they are in: open the one that was changed.
       const approvers = next.setting === "reportReviewerIds" && !changed.includes("reportReviewerIds") && changed.includes("investigationApproverIds");
-      if (next.setting) setSection(sectionOf(approvers ? "investigationApproverIds" : next.setting));
+      if (next.setting) control.reveal(sectionOf(approvers ? "investigationApproverIds" : next.setting));
     }
   });
 
@@ -228,7 +221,7 @@ function Editor({ view, reload, unsavedRef }: EditorProps) {
 
   const review = () => {
     if (invalid.length > 0) {
-      setSection(sectionOf(invalid[0]));
+      control.reveal(sectionOf(invalid[0]));
       setProblem({ conflict: false, message: `${BUDDY_LABELS[invalid[0]]}: ${errors[invalid[0]]}`, setting: invalid[0] });
       return;
     }
@@ -237,49 +230,40 @@ function Editor({ view, reload, unsavedRef }: EditorProps) {
   };
 
   const fields: FieldProps = { view: base, draft, errors, set, refused: problem?.setting ?? null };
-  const title = BUDDY_SECTIONS.find((s) => s.id === section)!.title;
+  const forms: Record<BuddySectionId, () => ReactNode> = {
+    general: () => <General {...fields} />,
+    people: () => <PeopleGroups {...fields} />,
+    messages: () => <Messages {...fields} />,
+    files: () => <Files {...fields} />,
+    notifications: () => <Notifications {...fields} />,
+    privacy: () => <Privacy {...fields} choices={people} proposalBox={<ApproversProposal proposal={view.approversProposal ?? null} take={decided} reload={reload} />} />,
+    safety: () => <Safety {...fields} choices={people} />,
+    ai: () => <AiHelp {...fields} />,
+    alerts: () => <Alerts {...fields} />
+  };
+  const sections: BoardSection[] = [
+    { ...BUDDY_HEALTH_TILE, ...buddyHealthSays(health.data?.status), render: () => <UsageAndHealth inSection active={active && control.isOpen("health")} /> },
+    ...BUDDY_TILES.map((tile) => {
+      const { title, keys } = BUDDY_SECTIONS.find((s) => s.id === tile.id)!;
+      const has = (list: BuddyKey[]) => list.some((key) => keys.includes(key));
+      return { ...tile, name: title, ...buddyTileSays(tile.id, base, draft, { wrong: has(invalid), edited: has(changed) }), render: forms[tile.id] };
+    })
+  ];
 
   return (
-    <div className="grid min-w-0 gap-4">
+    <div className="grid min-w-0 gap-4 pb-24">
       <Notices view={view} />
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[14rem_minmax(0,1fr)] xl:grid-cols-[17rem_minmax(0,56rem)]">
-        <nav ref={nav} aria-label="Buddy Chat settings sections" className="relative flex min-w-0 gap-1 overflow-x-auto rounded-xl border border-border bg-card p-2 shadow-xs lg:grid lg:overflow-visible lg:p-3">
-          {BUDDY_SECTIONS.map((s) => {
-            const Icon = ICONS[s.id];
-            const wrong = invalid.some((key) => s.keys.includes(key));
-            const edited = changed.some((key) => s.keys.includes(key));
-            return (
-              <button
-                key={s.id}
-                type="button"
-                aria-current={s.id === section ? "page" : undefined}
-                onClick={() => setSection(s.id)}
-                className={cn("focus-ring flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-left text-sm transition-colors", s.id === section ? "bg-primary/10 font-semibold text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")}
-              >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="lg:flex-1">{s.title}</span>
-                {(wrong || edited) && <span aria-hidden="true" className={cn("h-2 w-2 shrink-0 rounded-full", wrong ? "bg-destructive" : "bg-amber-500")} />}
-                {wrong && <span className="sr-only">, needs attention</span>}
-                {!wrong && edited && <span className="sr-only">, changed, not saved</span>}
-              </button>
-            );
-          })}
-        </nav>
+      <BoardSections
+        title="Buddy Chat"
+        summary={buddySummary(view)}
+        sections={sections}
+        control={control}
+      />
 
-        <div className="grid min-w-0 gap-4">
-          {section === "general" && <General {...fields} />}
-          {section === "people" && <PeopleGroups {...fields} />}
-          {section === "messages" && <Messages {...fields} />}
-          {section === "files" && <Files {...fields} />}
-          {section === "privacy" && <Privacy {...fields} choices={people} proposalBox={<ApproversProposal proposal={view.approversProposal ?? null} take={decided} reload={reload} />} />}
-          {section === "safety" && <Safety {...fields} choices={people} />}
-          {section === "notifications" && <Notifications {...fields} />}
-          {section === "ai" && <AiHelp {...fields} />}
-          {section === "alerts" && <Alerts {...fields} />}
-          <p className="sr-only" role="status">{`Showing ${title}`}</p>
-
+      {(savable || problem) && (
+        <div className={SAVE_BARS_CLASS}>
           {problem?.conflict && (
-            <Alert variant="warning">
+            <Alert variant="warning" className="bg-card shadow-lg">
               <AlertTriangle />
               <AlertTitle>Somebody else saved while you were working</AlertTitle>
               <AlertDescription>
@@ -290,15 +274,14 @@ function Editor({ view, reload, unsavedRef }: EditorProps) {
             </Alert>
           )}
           {problem && !problem.conflict && (
-            <Alert variant="destructive">
+            <Alert variant="destructive" className="bg-card shadow-lg">
               <AlertTriangle />
               <AlertTitle>Not saved</AlertTitle>
               <AlertDescription>{problem.message}</AlertDescription>
             </Alert>
           )}
-
-          {savable ? (
-            <div role="region" aria-label="Unsaved changes" className="sticky bottom-[var(--phone-nav,calc(var(--spacing)*16))] z-20 flex flex-wrap items-center gap-2 rounded-xl border border-primary/40 bg-card p-3 pr-16 shadow-lg motion-safe:animate-fade-in lg:bottom-2 lg:pr-20">
+          {savable && (
+            <div role="region" aria-label="Unsaved changes" className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/40 bg-card p-3 pr-16 shadow-lg motion-safe:animate-fade-in lg:pr-20">
               <p className="min-w-0 flex-1 basis-full text-sm font-medium sm:basis-40" role="status">
                 {unsaved ? unsavedText(changed.length) : "Save to put the unreadable choices right."}
               </p>
@@ -307,12 +290,10 @@ function Editor({ view, reload, unsavedRef }: EditorProps) {
               )}
               <Button className="min-h-[44px]" disabled={Boolean(problem?.conflict) || save.isPending} onClick={review}>Review and save</Button>
             </div>
-          ) : (
-            <p className="text-xs text-muted-foreground">Changes apply to everyone in the workspace.</p>
           )}
-          {unsaved && <LeaveGuard what="Buddy Chat settings" />}
         </div>
-      </div>
+      )}
+      {unsaved && <LeaveGuard what="Buddy Chat settings" />}
 
       {reviewing && (
         <Review
@@ -449,7 +430,9 @@ interface FieldProps {
 }
 type PeopleProps = FieldProps & { choices: ReturnType<typeof usePeopleChoices> };
 
-function Block({ title, children }: Readonly<{ title: string; children: ReactNode }>) {
+/** Without a title: the only block of its section, whose header already names it. */
+function Block({ title, children }: Readonly<{ title?: string; children: ReactNode }>) {
+  if (!title) return <div className="grid min-w-0 divide-y divide-border">{children}</div>;
   return (
     <Card className="min-w-0">
       <CardHeader className="pb-2">
@@ -610,7 +593,7 @@ function PeopleRow({ name, hint, view, draft, errors, set, choices }: Readonly<P
 
 function General(p: Readonly<FieldProps>) {
   return (
-    <Block title="General">
+    <Block>
       <SwitchRow {...p} name="enabled" hint="Lets people in this workspace use Buddy Chat." />
       <p className="py-3 text-sm text-muted-foreground">Only people tagged as employees can use it. External accounts, system accounts and AI teammates never can.</p>
     </Block>
@@ -627,7 +610,7 @@ function planSays(p: FieldProps, key: "maxGroupSize" | "maxFileMb", unit: string
 function PeopleGroups(p: Readonly<FieldProps>) {
   const noGroups = p.view.plan.groups ? undefined : "Groups are not in your plan.";
   return (
-    <Block title="People and groups">
+    <Block>
       <ChoiceRow {...p} name="whoCanMessage" hint={'With "Buddies only", a request must be accepted before the first message.'} />
       <ChoiceRow {...p} name="groupCreators" locked={noGroups} hint="Roles & access can also take this away from a role." />
       <NumberRow {...p} name="maxGroupSize" locked={noGroups} unit="people" max={BUDDY_LIMITS.groupPeopleMax} hint={`From 3.${planSays(p, "maxGroupSize", " people")}`} />
@@ -638,7 +621,7 @@ function PeopleGroups(p: Readonly<FieldProps>) {
 
 function Messages(p: Readonly<FieldProps>) {
   return (
-    <Block title="Messages">
+    <Block>
       <ChoiceRow {...p} name="editWindow" hint="An edited message is marked." />
       <ChoiceRow {...p} name="deleteWindow" hint="Others see that a message was deleted." />
       <SwitchRow {...p} name="readReceipts" hint="Each person can hide what they have read, and then doesn't see what others have read." />
@@ -789,7 +772,7 @@ function PrivateChat({ view, draft, errors, set }: Readonly<FieldProps>) {
           <p className="text-sm leading-6">Private chat is built so that only your devices and the other person's devices can open these messages. TimeSphere's server passes them on, and gets the text only of a message that somebody reports.</p>
           <Note>In a browser, the server also delivers the app itself. Somebody who controls the server could deliver a changed app that reads your messages. Private chat protects against people who read the database or the backups, not against that.</Note>
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold">What your workspace gives up</h3>
+            <h4 className="text-sm font-semibold">What your workspace gives up</h4>
             <ul className="mt-2 grid gap-2 text-sm">
               {PRIVATE_GIVES_UP.map(([Icon, words]) => (
                 <li key={words} className="flex min-w-0 items-start gap-2.5">
@@ -847,7 +830,7 @@ function AskPrivate({ unreviewed, onKeepOff, onSwitchOn }: Readonly<{ unreviewed
 
 function Safety(p: Readonly<PeopleProps>) {
   return (
-    <Block title="Safety">
+    <Block>
       <PeopleRow {...p} name="reportReviewerIds" hint="Optional. Super admins always review reported messages; add others if you like. A reviewer sees the reported message and the few before it." />
       <ListRow {...p} name="blockedWords" hint="One word or phrase on each line. The sender is asked to change the message." />
       <NumberRow {...p} name="messagesPerMinute" unit="a minute" max={120} hint="From 5 to 120. Slows down spam." />
@@ -860,7 +843,7 @@ function Safety(p: Readonly<PeopleProps>) {
 
 function Notifications(p: Readonly<FieldProps>) {
   return (
-    <Block title="Notifications">
+    <Block>
       <ChoiceRow {...p} name="quietHours" hint="Follows each person's shift. People can change it for themselves." />
       <SwitchRow {...p} name="showTextInNotifications" hint="When off, people see only who wrote." />
       <SwitchRow {...p} name="emailMissedMentions" hint="One email when a mention stays unread for an hour, at most one every four hours, without the message text." />
@@ -876,7 +859,7 @@ const AI_HINTS: Partial<Record<BuddyKey, string>> = {
 
 function AiHelp(p: Readonly<FieldProps>) {
   return (
-    <Block title="AI help">
+    <Block>
       <div className="grid gap-1 pb-3 text-sm text-muted-foreground">
         <p>AI runs only when a person asks, on chats that person can read. It never sends a message.</p>
         <Receiver className="text-sm" />
@@ -890,7 +873,7 @@ function AiHelp(p: Readonly<FieldProps>) {
 
 function Alerts(p: Readonly<FieldProps>) {
   return (
-    <Block title="Alerts">
+    <Block>
       <p className="pb-3 text-sm text-muted-foreground">Super admins are told in the app and by email: once, again after a day while the problem lasts, and once when it is solved. With an alert off, the problem still shows under Usage and health.</p>
       <SwitchRow {...p} name="alertKeys" hint="Nobody can use Buddy Chat then. Told at once." />
       <SwitchRow {...p} name="alertFailedSends" hint="More than 5 messages, and over 5% of all, were not saved within 5 minutes." />

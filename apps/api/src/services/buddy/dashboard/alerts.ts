@@ -24,7 +24,7 @@ import type { Verdict } from "./verdicts.js";
 
 const QUIET_MS = 30 * 60_000;
 const TELL_AGAIN_MS = 24 * 60 * 60_000;
-const LINK = "/app/settings?tab=buddy";
+const LINK = "/app/settings?tab=buddy&section=health";
 
 /* ---------- Telling ---------- */
 

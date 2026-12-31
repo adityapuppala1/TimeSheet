@@ -386,11 +386,15 @@ export function WorkspaceSettingsPage() {
             </TabsContent>
 
             <TabsContent value="buddy" forceMount={seen.has("buddy") || undefined} className="data-[state=inactive]:hidden">
-              <div className="grid min-w-0 gap-6">
-                {/* Also out of the plan: what was counted before stays, with the reason. */}
-                <UsageAndHealth active={shown === "buddy"} />
-                {buddyMine ? <SettingsArea shown={shown === "buddy"}><BuddyChatSettingsCard active={shown === "buddy"} /></SettingsArea> : <PartClosed part="buddy.setup" />}
-              </div>
+              {buddyMine ? (
+                <SettingsArea shown={shown === "buddy"}><BuddyChatSettingsCard active={shown === "buddy"} /></SettingsArea>
+              ) : (
+                <div className="grid min-w-0 gap-6">
+                  <PartClosed part="buddy.setup" />
+                  {/* What was counted before stays, with the reason. */}
+                  <UsageAndHealth active={shown === "buddy"} />
+                </div>
+              )}
             </TabsContent>
 
             <TabsContent value="mail-server" {...keep("mail-server")}>

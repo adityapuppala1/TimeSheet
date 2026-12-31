@@ -134,7 +134,7 @@ describe("the alerts", () => {
     const at = (ms: number) => new Date(start + ms);
     await cause(at(0));
     await watch(at(0));
-    expect((await notices()).map((n) => [n.link, words.test(n.title)])).toEqual([["/app/settings?tab=buddy", true]]);
+    expect((await notices()).map((n) => [n.link, words.test(n.title)])).toEqual([["/app/settings?tab=buddy&section=health", true]]);
     const [first] = await mails(1);
     expect(first.subject).toMatch(words);
     expect(first.bcc ?? []).toEqual([]);
