@@ -17,6 +17,13 @@ final class WorkspaceViewController: UIViewController {
     private var busy = false
     private var download: (task: WKDownload, file: URL, watch: NSKeyValueObservation)?
     private var strayedAt: Date?
+    /// The last tap on the page, in seconds since the phone started. A page can make a click up, but not this.
+    private var tappedAt = -TimeInterval.infinity
+    private var leaveAgainAt: TimeInterval = 0
+    /// How long a tap counts, as in a browser.
+    private static let tapHolds: TimeInterval = 5
+    /// After "Cancel" a page may not ask again at once to open something outside the app.
+    private static let pause: TimeInterval = 30
     private lazy var key = PhoneKey(origin: workspace)
 
     init(origin: String) {
@@ -52,6 +59,12 @@ final class WorkspaceViewController: UIViewController {
         web.allowsBackForwardNavigationGestures = true
         web.isOpaque = false
         web.backgroundColor = .systemBackground
+        // Only looks on: the page gets every touch as before.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        web.addGestureRecognizer(tap)
         #if DEBUG
         if #available(iOS 16.4, *) { web.isInspectable = true }
         #endif
@@ -90,12 +103,31 @@ final class WorkspaceViewController: UIViewController {
     private func route(_ url: URL) -> Bool {
         switch NavigationRules.forPage(workspace, url.absoluteString) {
         case .inside: return true
-        case .browser, .app: UIApplication.shared.open(url)
+        case .browser, .app: leave(url)
         case .signOn: explainSignOn()
         case .workspaces: dismiss(animated: true)
         case .blocked: break
         }
         return false
+    }
+
+    @objc private func tapped() { tappedAt = ProcessInfo.processInfo.systemUptime }
+
+    /// The browser, the mail app or the phone. After a tap they open at once. A page that wants it by itself gets a question on the screen: usually nobody asked for
+    /// it, but the tap can also be too long ago when the server took its time (the way to a payment page), or be one of VoiceOver or a keyboard, which is not
+    /// seen here. Not WebKit's .linkActivated: a script that clicks a link gets that too.
+    private func leave(_ url: URL) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - tappedAt < Self.tapHolds {
+            UIApplication.shared.open(url)
+            return
+        }
+        guard now >= leaveAgainAt, presentedViewController == nil else { return }
+        let to = NavigationRules.originOf(url.absoluteString) ?? String(url.absoluteString.prefix(100))
+        let alert = UIAlertController(title: "This page wants to open something outside the app", message: to, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Open", style: .default) { _ in UIApplication.shared.open(url) })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.leaveAgainAt = ProcessInfo.processInfo.systemUptime + Self.pause })
+        present(alert, animated: true)
     }
 
     private func explainSignOn() {
@@ -290,6 +322,11 @@ private final class KeyMessages: NSObject, WKScriptMessageHandlerWithReply {
         }
         owner.takeKey(body) { replyHandler($0, nil) }
     }
+}
+
+extension WorkspaceViewController: UIGestureRecognizerDelegate {
+    /// Beside the web view's own.
+    func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
 extension WorkspaceViewController: WKNavigationDelegate {

@@ -15,32 +15,60 @@
         <svg viewBox="-12 -12 24 24" aria-hidden="true"><g><circle r="10.5" /><ellipse rx="5" ry="10.5" /><path d="M0-10.5V10.5M-10.5 0H10.5" /></g></svg>
         TimeSphere
       </p>
-      <svg id="globe" viewBox="-112 -112 224 224" aria-hidden="true"><circle class="sea" r="108" /><circle class="line" r="108" /></svg>
-      <p class="slogan" id="slogan" hidden>One place for your working day</p>
+      <h1 class="slogan" id="slogan">One place for your working day</h1>
+      <div class="sky" aria-hidden="true"><i class="stars"></i><i class="light"></i><i class="cloud"></i><i class="cloud"></i></div>
+      <div class="scene" aria-hidden="true">
+        <div class="half back">
+          <i class="orbit"></i>
+          <span class="across t1"><span class="up"><span class="thing"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span></span></span>
+          <span class="across t2"><span class="up"><span class="thing"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" /></svg></span></span></span>
+          <span class="across t3"><span class="up"><span class="thing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15a2.5 2.5 0 0 1-2.5 2.5H8.5L4 21V6a2.5 2.5 0 0 1 2.5-2.5H18A2.5 2.5 0 0 1 20.5 6z" /><path d="M8.5 8.5h7M8.5 12.5h4.5" /></svg></span></span></span>
+        </div>
+        <canvas id="globe"></canvas>
+        <div class="half front">
+          <i class="orbit"></i>
+          <span class="across t1"><span class="up"><span class="thing"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span></span></span>
+          <span class="across t2"><span class="up"><span class="thing"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" /></svg></span></span></span>
+          <span class="across t3"><span class="up"><span class="thing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15a2.5 2.5 0 0 1-2.5 2.5H8.5L4 21V6a2.5 2.5 0 0 1 2.5-2.5H18A2.5 2.5 0 0 1 20.5 6z" /><path d="M8.5 8.5h7M8.5 12.5h4.5" /></svg></span></span></span>
+        </div>
+      </div>
     </header>
     <main>
       <p id="old" class="notice" hidden>Your phone's web view is too old for TimeSphere. Update <strong>Android System WebView</strong> and <strong>Chrome</strong> in the Play Store, then open the app again.</p>
 
       <section id="saved" aria-labelledby="saved-title" hidden>
-        <h1 id="saved-title">Your workspaces</h1>
+        <h2 id="saved-title">Your workspaces</h2>
         <ul id="list"></ul>
         <button type="button" id="another" class="quiet">Add another workspace</button>
       </section>
 
       <form id="form" novalidate hidden>
-        <h1 id="form-title">Open your workspace</h1>
+        <h2 id="form-title">Open your workspace</h2>
         <p class="soft">Each company has its own address for TimeSphere. It is the one you see in your browser.</p>
         <label for="address">Workspace address</label>
         <input id="address" type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="hr.yourcompany.com" aria-describedby="hint" />
         <p id="problem" class="problem" role="alert"></p>
         <p id="hint" class="soft small">You don't know it? It is in your invitation mail, or ask your administrator.</p>
-        <button type="submit" id="go">Continue</button>
+        <button type="submit" id="go"><span id="go-text">Continue</span></button>
         <button type="button" id="back" class="quiet" hidden>Back to your workspaces</button>
       </form>
 
+      <section id="inside" aria-labelledby="inside-title" hidden>
+        <h2 id="inside-title">Your day in your pocket</h2>
+        <ul>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>Punch in and out</li>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="3.5" width="15" height="17" rx="3" /><path d="M8.5 9h7M8.5 13h7M8.5 17H12" /></svg>Fill in your timesheet</li>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" /></svg>Ask for time off</li>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 9.5V7A1.5 1.5 0 0 1 5 5.5h14A1.5 1.5 0 0 1 20.5 7v2.5a2.5 2.5 0 0 0 0 5V17a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 17v-2.5a2.5 2.5 0 0 0 0-5z" /><path d="M14 9v6" /></svg>Work on tickets</li>
+        </ul>
+      </section>
+
       <p id="status" class="unseen" role="status"></p>
     </main>
-    <footer id="version"></footer>
+    <footer>
+      <button type="button" id="privacy-open" class="quiet" aria-haspopup="dialog">Privacy</button>
+      <p id="version"></p>
+    </footer>
 
     <dialog id="forget" aria-labelledby="forget-title">
       <form method="dialog">
@@ -74,6 +102,26 @@
         </p>
         <button value="yes">Save</button>
         <button value="no" class="quiet">Cancel</button>
+      </form>
+    </dialog>
+    <!-- The same facts as in mobile/store/listing.md: change them together. -->
+    <dialog id="privacy" aria-labelledby="privacy-title">
+      <form method="dialog">
+        <h2 id="privacy-title" tabindex="-1" autofocus>Privacy</h2>
+        <h3>What the app keeps on this phone</h3>
+        <ul class="facts">
+          <li>The addresses of your workspaces, and whether each may use the camera and your location.</li>
+          <li>Your sign-in and the settings of each workspace, as a browser does.</li>
+          <li>If you sign in with your fingerprint or face: a key for that workspace, with your name beside it. The app never sees your finger or your face, and keeps no password.</li>
+          <li>A file you download, until you decide what to do with it. If you open or share it, or save it on an iPhone, the app's copy stays for about an hour, and is deleted the next time you download something or start the app after that.</li>
+          <li>A photo you take to upload, for a short time.</li>
+        </ul>
+        <p class="soft">None of this goes into the phone's backup. "Remove" beside a workspace deletes what the app keeps of it.</p>
+        <h3>What the app sends</h3>
+        <p class="soft">The app sends data only to the workspaces you add, and always encrypted. It has no advertising and no tracking.</p>
+        <h3>In your workspace</h3>
+        <p class="soft">Once you open a workspace, that workspace's own privacy policy applies. Your company runs it: ask there what it keeps, or to have something deleted.</p>
+        <button>Close</button>
       </form>
     </dialog>
     <script src="globe.js"></script>

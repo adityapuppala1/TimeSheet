@@ -8,7 +8,7 @@ import WorkspaceRules
 /// nothing after somebody adds another finger or face. No password is kept, and the app never sees a finger or a face.
 ///
 /// The page of the workspace asks (timesphereKey, apps/web/src/lib/phone-key.ts). A page can make the question appear, never answer it. What is signed is put
-/// together here (KeyMessage).
+/// together here (KeyMessage). No backup takes the key or what belongs to it (Kept).
 final class PhoneKey {
     typealias Reply = ([String: Any]) -> Void
 
@@ -79,7 +79,7 @@ final class PhoneKey {
     private func keep(_ keyId: String?, _ reply: Reply) {
         guard let entry = new, entry.keyId == keyId, let data = try? JSONEncoder().encode(entry) else { return Self.no("unknown", reply) }
         let before = Self.entry(workspace)
-        UserDefaults.standard.set(data, forKey: Self.place(workspace))
+        Kept.app.setKey(data, of: workspace)
         if let before, before.keyId != entry.keyId { Self.delete(Self.tag(workspace, before.keyId)) }
         new = nil
         reply(["ok": true])
@@ -184,7 +184,7 @@ final class PhoneKey {
     /// The key of a workspace that leaves this phone, or that the server does not take any more.
     static func forget(_ origin: String) {
         guard let entry = Self.entry(origin) else { return }
-        UserDefaults.standard.removeObject(forKey: place(origin))
+        Kept.app.setKey(nil, of: origin)
         delete(tag(origin, entry.keyId))
     }
 
@@ -198,10 +198,9 @@ final class PhoneKey {
     }
 
     private static func entry(_ origin: String) -> Entry? {
-        UserDefaults.standard.data(forKey: place(origin)).flatMap { try? JSONDecoder().decode(Entry.self, from: $0) }
+        Kept.app.key(of: origin).flatMap { try? JSONDecoder().decode(Entry.self, from: $0) }
     }
 
-    private static func place(_ origin: String) -> String { "sign-in key " + origin }
     private static func tag(_ origin: String, _ keyId: String) -> Data { Data("sign-in \(origin) \(keyId)".utf8) }
     private static func no(_ why: String, _ reply: Reply) { reply(["ok": false, "why": why]) }
 }

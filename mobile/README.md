@@ -25,7 +25,14 @@ what it protects against, and what is missing: [the plan](../docs/superpowers/pl
 | `android/`, `ios/` | The two apps |
 | `store/` | Texts for the stores, in draft |
 
-The version is the one in `VERSION` at the top of the repository. 9.0.1 has the store's build number 90001.
+**Version.** It is the one in `VERSION` at the top of the repository, for both apps. The stores also want a number that grows with each upload: 9.0.1 has 9000100, and the last two
+digits are free for a second upload of the same version. Each part of the version and the build number go up to 99.
+
+| | First upload of a version | The next one, up to 99 |
+| --- | --- | --- |
+| Android | nothing to do | `./gradlew bundleRelease -PbuildNumber=1` |
+| iPhone | `npm run ios:version` | `npm run ios:version -- 1` |
+| Both, on a build machine | | `MOBILE_BUILD_NUMBER=1` in the environment |
 
 ## What you must have
 
@@ -49,6 +56,8 @@ cd android
 ./gradlew assembleDebug                    # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew assembleForTesters               # app/build/outputs/apk/forTesters/app-forTesters.apk
 ./gradlew bundleRelease assembleRelease    # unsigned, in app/build/outputs
+cd ..
+npm run check:store                        # see "Check before an upload"
 ```
 
 | Build | For | Rules |
@@ -95,14 +104,31 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -de
 ```
 
 Keep the signing files in the service's secret store. Look especially at these, which could not be tried: downloads (`WorkspaceViewController.swift`,
-and that nothing stays in the app's temporary folder after the sheet is closed), the camera question for each workspace, dark mode, and whether removing a workspace also ends its sign-in. Apple may ask why this is an app and not a website
+and that nothing stays in the app's temporary folder after the sheet is closed), the cover in the list of open apps (`SceneDelegate.swift`), that a link outside opens after a tap and a page can't do it alone, the camera question for each workspace, dark mode, and whether removing a workspace also ends its sign-in. Apple may ask why this is an app and not a website
 (guideline 4.2): name the camera, the files and the several workspaces, and give the reviewer a test account.
+
+## Check before an upload
+
+`npm run check:store` (in `mobile/`) needs no network and takes seconds. It reads the source, the last release build's manifest and, if they are there, the release and
+tester APKs, and fails when it finds one of these:
+
+- a release that can be debugged, allows unencrypted connections or backups, or takes a certificate the phone does not trust
+- a part of the app open to other apps, other than the start screen and AndroidX's own `ProfileInstallReceiver` (only the phone's own tools may call that one)
+- a target version below 36, or a version number that does not match `VERSION` in the Xcode project or a build
+- a system function in the Swift code that Apple wants a reason for and that `PrivacyInfo.xcprivacy` does not name, or a kind of data there that `store/listing.md` does not have
+- something that looks like a password, a key or a signing file
+
+To look into an APK it needs `ANDROID_HOME`; without it, it says that it left that out. An APK from before a change of `VERSION` fails: build it again. It is no
+replacement for the list below.
 
 ## Try before each release
 
 A wrong address; sign-in with password and second step; close the app and open it again, with and without "Remember me"; "Change workspace" (hold the icon), which signs nobody out; upload a file and
 a photo; download a PDF and an export, open, save and cancel them; a link to another website; the back button; flight mode and "Try again"; dark
-mode; the keyboard over a long form; a second workspace, and removing one; camera and location, which each workspace has to ask for again, and changing the answer under "Permissions" in the list.
+mode; the keyboard over a long form; a second workspace, and removing one; camera and location, which each workspace has to ask for again, and changing the answer under "Permissions" in the list; "Privacy" on the start page.
+
+Also: the picture in the list of open apps shows no page of a workspace (try a phone with Android 12 or older too: there it depends on the phone), and a screenshot of a page still works; the picture is gone when you
+come back; a mail address, a phone number and a link to another website open at once after a tap, and the payment page of the plan settings too, or after one question.
 
 ## Updating
 

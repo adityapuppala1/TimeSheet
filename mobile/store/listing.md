@@ -48,8 +48,12 @@ What the code does:
 
 - The app sends data to one place only: the workspace whose address the person entered. That server belongs to the person's company.
 - The app has no analytics, no advertising, no crash reporting and no other service. The publisher receives nothing. The workspace's server may ask a weather service for a forecast; see Location below.
-- On the phone it keeps the addresses of the workspaces and whether each may use the camera and the location. The web view keeps the sign-in and the web app's settings. Nothing of this is backed up.
+- On the phone it keeps the addresses of the workspaces and whether each may use the camera and the location (on an iPhone the web view keeps the latter). The web view keeps the sign-in and the web app's settings.
+- Whoever signs in with a fingerprint or face has a key for that workspace in the phone's secure hardware, and beside it the **name** of the person, the number of the workspace and the number of the key. The app never sees the finger or the face.
+- Nothing of this is backed up. Android: backups are off for the whole app. iPhone: these folders are marked as not for backups, and the key can't leave the phone.
+- The start page says the same to the person, under "Privacy" (`www/index.html`). Change both together.
 - A downloaded file waits in the app's own folder until the person decides. "Cancel" and "Save" delete the app's copy. After "Open" it stays for about an hour, so that the other app can read it; it is deleted at the next download or start after that. On an iPhone it stays as long after saving, too. Removing a workspace deletes them all.
+- A photo taken for an upload waits in the app's own folder: on Android until the person leaves the workspace; on an iPhone the web view decides, at the latest until a workspace is removed.
 - Everything is sent encrypted.
 - What the workspace itself holds, and for how long: [PRIVACY_AND_COMPLIANCE.md](../../docs/PRIVACY_AND_COMPLIANCE.md).
 
@@ -68,14 +72,32 @@ What the code does:
 | Encrypted on the way? | Yes |
 | Can people ask for deletion? | Yes, from their company, which runs the server. **Owner:** Google wants a web address that explains this |
 
-**Apple, app privacy.** Apple asks what "you or your partners" collect. The publisher receives nothing, so "Data not collected" may be
-right when customers run their own servers. It is **not** right if the owner also runs workspaces for customers. Then give the same list as
-above, linked to the person, not used for tracking. **Owner:** decide this, and set `ios/App/App/PrivacyInfo.xcprivacy` to match.
+**Apple, app privacy.** The careful answer is the same as for Google: what goes to the workspace counts as collected. So the answer is **not** "Data not collected". Everything
+below is linked to the person, not used for tracking, and for one purpose: App Functionality. `ios/App/App/PrivacyInfo.xcprivacy` says exactly this list. Change both together.
+
+| In App Store Connect | What it is here | In the file (`NSPrivacyCollectedDataType...`) |
+| --- | --- | --- |
+| Name, Email Address | The account | `Name`, `EmailAddress` |
+| Payment Info | Bank account for the salary, if the company uses it | `PaymentInfo` |
+| Other Financial Info | Payslips, salary | `OtherFinancialInfo` |
+| Precise Location, Coarse Location | Only when the person punches in, sets a work site or asks for the weather where they are, and says yes | `PreciseLocation`, `CoarseLocation` |
+| Sensitive Info | The picture of the face check (biometric), if the company switched it on | `SensitiveInfo` |
+| Emails or Text Messages | Chat | `EmailsOrTextMessages` |
+| Photos or Videos | Photos the person uploads | `PhotosorVideos` |
+| Other User Content | Files, documents and comments | `OtherUserContent` |
+| Other Data Types | Employee data: working time, leave and the rest of the HR record | `OtherDataTypes` |
+
+**Owner:** you confirm these answers; nobody else can. Decide in particular:
+
+- Health (a doctor's note for sick leave): not in the list and not in the file. If your counsel says yes, add `Health` to both.
+- Phone number, home address and user ID: part of the HR record, here under "Other Data Types". If you want to name them on their own, add `PhoneNumber`, `PhysicalAddress` and `UserID` to both.
+- If customers only ever run their own servers and you receive nothing, your counsel may find a shorter answer right. Then shorten both.
 
 **Permissions, and why**
 
 | Permission | Why |
 | --- | --- |
+| Fingerprint or face | To sign in, if the person switches it on |
 | Internet | To reach the workspace |
 | Camera | A photo to upload, and the face check. Asked when first used, and for the face check by each workspace on its own |
 | Location | Where somebody punches in, to set a work site, and for the weather on Home if the person chooses it (rounded to about 11 km). Asked when first used, by each workspace on its own |

@@ -47,5 +47,6 @@
     <string name="one_file_at_a_time">One file at a time. Finish with the first one, then download the next.</string>
     <string name="too_many_files">Too many files at once. Wait a minute, then try again.</string>
     <string name="no_app_for_file">No app on this phone opens this type of file. You can save it instead.</string>
+    <string name="leave_title">This page wants to open something outside the app</string>
     <string name="no_app_for_link">No app on this phone opens this link.</string>
 </resources>

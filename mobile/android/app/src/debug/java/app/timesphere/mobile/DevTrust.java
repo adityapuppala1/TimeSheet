@@ -2,6 +2,7 @@ package app.timesphere.mobile;
 
 import android.annotation.SuppressLint;
 import android.net.http.SslError;
+import android.webkit.SslErrorHandler;
 import app.timesphere.mobile.rules.NavigationRules;
 import app.timesphere.mobile.rules.WorkspaceAddress;
 import java.net.HttpURLConnection;
@@ -52,7 +53,10 @@ final class DevTrust {
         }
     }
 
-    static boolean accepts(SslError error, String workspace) {
-        return NavigationRules.isInside(workspace, error.getUrl()) && WorkspaceAddress.isDevelopmentHost(URI.create(workspace).getHost());
+    /** true: the certificate was taken here. The only place that can do it. */
+    static boolean tookOver(SslErrorHandler handler, SslError error, String workspace) {
+        if (!NavigationRules.isInside(workspace, error.getUrl()) || !WorkspaceAddress.isDevelopmentHost(URI.create(workspace).getHost())) return false;
+        handler.proceed();
+        return true;
     }
 }

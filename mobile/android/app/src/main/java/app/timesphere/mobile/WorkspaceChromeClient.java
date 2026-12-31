@@ -219,7 +219,7 @@ final class WorkspaceChromeClient extends WebChromeClient {
                 || ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED);
     }
 
-    private static void onlyAfterAMoment(Button button) {
+    static void onlyAfterAMoment(Button button) {
         button.setEnabled(false);
         button.postDelayed(() -> button.setEnabled(true), NO_ANSWER_BEFORE_MS);
     }

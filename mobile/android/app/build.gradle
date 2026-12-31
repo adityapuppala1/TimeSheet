@@ -1,8 +1,11 @@
 apply plugin: 'com.android.application'
 
-// The one version of the product (VERSION at the top of the repository). 9.0.1 becomes 90001: the stores want a number that only grows.
+// The one version of the product (VERSION at the top of the repository). 9.0.1 becomes 9000100: the stores want a number that only grows. The last two digits are for
+// a second upload of the same version: -PbuildNumber=1 or MOBILE_BUILD_NUMBER=1. scripts/version.mjs has the same rule for the iPhone.
 def productVersion = file('../../../VERSION').text.trim()
 def (major, minor, patch) = productVersion.tokenize('.')*.toInteger()
+def buildNumber = (findProperty('buildNumber') ?: System.getenv('MOBILE_BUILD_NUMBER') ?: '0').toInteger()
+if ([minor, patch, buildNumber].any { it < 0 || it > 99 } || major < 0 || major > 2098) throw new GradleException("Too large for a store's number: ${productVersion}, build ${buildNumber}")
 
 android {
     namespace = "app.timesphere.mobile"
@@ -12,7 +15,7 @@ android {
         applicationId "app.timesphere.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode major * 10000 + minor * 100 + patch
+        versionCode((major * 10000 + minor * 100 + patch) * 100 + buildNumber)
         versionName productVersion
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -35,6 +38,9 @@ android {
         // Unsigned: the owner signs it with a key that is never in this repository (mobile/README.md).
         release {
             debuggable false
+            // Off: Capacitor finds its plugins by their names while the app runs, so only a phone can show that nothing is missing. To try it (it builds, and the app gets
+            // about two thirds smaller): true here, shrinkResources true, proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro',
+            // then the whole list "Try before each release" in mobile/README.md with a tester build.
             minifyEnabled false
         }
         // For testers: a release in everything, but signed with the debug key of the computer that builds it, and with its own name and id so that it can

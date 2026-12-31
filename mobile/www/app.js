@@ -26,7 +26,8 @@ let busy = false;
 function work(on) {
   busy = on;
   el("go").setAttribute("aria-disabled", String(on));
-  el("go").textContent = on ? "Checking the address" : "Continue";
+  el("go-text").textContent = on ? "Checking the address" : "Continue";
+  window.globe?.hurry(on);
   el("status").textContent = on ? "Checking the address" : "";
 }
 
@@ -36,11 +37,30 @@ function complain(text) {
   if (text) el("address").focus();
 }
 
+const DAY = [
+  [5, "night", "Good evening"],
+  [9, "dawn", "Good morning"],
+  [12, "day", "Good morning"],
+  [17, "day", "Good afternoon"],
+  [20, "dusk", "Good evening"],
+  [24, "night", "Good evening"]
+];
+/** The sky over the globe is that of this phone's own clock. */
+function welcome(hasSaved) {
+  const [, sky, words] = DAY.find(([until]) => new Date().getHours() < until);
+  document.body.dataset.sky = sky;
+  el("slogan").textContent = hasSaved ? words : "One place for your working day";
+}
+
+/** The same workspace always has the same colour. */
+const colourOf = (origin) => [...host(origin)].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7) % 5;
+
 function showForm(hasSaved) {
   el("saved").hidden = true;
   el("form").hidden = false;
   el("back").hidden = !hasSaved;
-  el("slogan").hidden = hasSaved;
+  el("inside").hidden = hasSaved;
+  welcome(hasSaved);
   el("form-title").textContent = hasSaved ? "Add a workspace" : "Open your workspace";
 }
 
@@ -60,7 +80,7 @@ function row(origin, permissions = {}) {
   open.type = "button";
   open.className = "open";
   const mark = document.createElement("span");
-  mark.className = "mark";
+  mark.className = `mark c${colourOf(origin)}`;
   mark.setAttribute("aria-hidden", "true");
   mark.textContent = host(origin).charAt(0).toUpperCase();
   open.append(mark, host(origin));
@@ -78,8 +98,9 @@ async function show() {
   el("list").replaceChildren(...workspaces.map((origin) => row(origin, permissions[origin])));
   if (workspaces.length === 0) return showForm(false);
   el("form").hidden = true;
-  el("slogan").hidden = true;
+  el("inside").hidden = true;
   el("saved").hidden = false;
+  welcome(true);
 }
 
 function changePermissions(origin, permissions) {
@@ -140,6 +161,7 @@ el("another").addEventListener("click", () => {
   showForm(true);
   el("address").focus();
 });
+el("privacy-open").addEventListener("click", () => el("privacy").showModal());
 el("back").addEventListener("click", () => {
   el("address").value = "";
   show();

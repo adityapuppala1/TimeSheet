@@ -7,6 +7,7 @@
   "scripts": {
     "sync": "cap sync",
     "icons": "node scripts/icons.mjs",
+    "check:store": "node scripts/check-store.mjs",
     "ios:version": "node scripts/ios-version.mjs"
   },
   "dependencies": {

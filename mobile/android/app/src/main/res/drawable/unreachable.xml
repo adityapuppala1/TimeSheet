@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Can't reach": the grey globe, the broken line, and the phone that keeps calling. The same picture as in the web app (components/phone/globe/GlobeScene.tsx, offline). -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="200dp" android:height="242dp" android:viewportWidth="200" android:viewportHeight="242">
+            <group android:name="globe" android:pivotX="100" android:pivotY="62">
+                <path android:fillColor="#2F8FD6" android:fillAlpha="0.22" android:pathData="M100,8a54,54 0,1 0,0 108a54,54 0,1 0,0 -108z" />
+                <path android:strokeColor="@color/text_soft" android:strokeWidth="2" android:strokeAlpha="0.7" android:pathData="M100,8a54,54 0,1 0,0 108a54,54 0,1 0,0 -108zM100,8a26,54 0,1 0,0 108a26,54 0,1 0,0 -108zM100,8v108M46,62h108M54,35h92M54,89h92" />
+            </group>
+            <path android:strokeColor="@color/text_soft" android:strokeWidth="3" android:strokeLineCap="round" android:strokeAlpha="0.6" android:pathData="M100,122v6" />
+            <path android:name="sent" android:strokeColor="@color/primary" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M100,163v8" />
+            <group android:name="gap">
+                <path android:fillColor="#C62F28" android:pathData="M100,130a16,16 0,1 0,0 32a16,16 0,1 0,0 -32z" />
+                <path android:strokeColor="#FFFFFF" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M94,140l12,12M106,140l-12,12" />
+            </group>
+            <group android:name="ring_one" android:pivotX="100" android:pivotY="200">
+                <path android:name="call_one" android:strokeColor="@color/primary" android:strokeWidth="2" android:strokeAlpha="0" android:pathData="M90,178h20a12,12 0,0 1,12 12v20a12,12 0,0 1,-12 12h-20a12,12 0,0 1,-12 -12v-20a12,12 0,0 1,12 -12z" />
+            </group>
+            <group android:name="ring_two" android:pivotX="100" android:pivotY="200">
+                <path android:name="call_two" android:strokeColor="@color/primary" android:strokeWidth="2" android:strokeAlpha="0" android:pathData="M90,178h20a12,12 0,0 1,12 12v20a12,12 0,0 1,-12 12h-20a12,12 0,0 1,-12 -12v-20a12,12 0,0 1,12 -12z" />
+            </group>
+            <path android:fillColor="@color/primary" android:pathData="M90,178h20a12,12 0,0 1,12 12v20a12,12 0,0 1,-12 12h-20a12,12 0,0 1,-12 -12v-20a12,12 0,0 1,12 -12z" />
+            <path android:strokeColor="@color/on_primary" android:strokeWidth="2.4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M94,188h12a2,2 0,0 1,2 2v20a2,2 0,0 1,-2 2h-12a2,2 0,0 1,-2 -2v-20a2,2 0,0 1,2 -2zM99,208h2" />
+        </vector>
+    </aapt:attr>
+    <target android:name="globe">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="rotation" android:valueFrom="-4" android:valueTo="4" android:valueType="floatType" android:duration="2600" android:startOffset="0" android:repeatCount="infinite" android:repeatMode="reverse" android:interpolator="@android:interpolator/fast_out_slow_in" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="gap">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="translateX" android:valueFrom="-2.5" android:valueTo="2.5" android:valueType="floatType" android:duration="420" android:startOffset="0" android:repeatCount="infinite" android:repeatMode="reverse" android:interpolator="@android:interpolator/fast_out_slow_in" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="sent">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="strokeAlpha" android:valueFrom="1" android:valueTo="0.1" android:valueType="floatType" android:duration="1100" android:startOffset="0" android:repeatCount="infinite" android:repeatMode="reverse" android:interpolator="@android:interpolator/fast_out_slow_in" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="ring_one">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:valueFrom="1" android:valueTo="1.7" android:valueType="floatType" android:duration="2400" android:startOffset="0" android:repeatCount="infinite" android:repeatMode="restart" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                <objectAnimator android:propertyName="scaleY" android:valueFrom="1" android:valueTo="1.7" android:valueType="floatType" android:duration="2400" android:startOffset="0" android:repeatCount="infinite" android:repeatMode="restart" android:interpolator="@android:interpolator/fast_out_slow_in" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="call_one">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="strokeAlpha" android:valueFrom="0.8" android:valueTo="0" android:valueType="floatType" android:duration="2400" android:startOffset="0" android:repeatCount="infinite" android:repeatMode="restart" android:interpolator="@android:interpolator/fast_out_slow_in" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="ring_two">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:valueFrom="1" android:valueTo="1.7" android:valueType="floatType" android:duration="2400" android:startOffset="1200" android:repeatCount="infinite" android:repeatMode="restart" android:interpolator="@android:interpolator/fast_out_slow_in" />
+                <objectAnimator android:propertyName="scaleY" android:valueFrom="1" android:valueTo="1.7" android:valueType="floatType" android:duration="2400" android:startOffset="1200" android:repeatCount="infinite" android:repeatMode="restart" android:interpolator="@android:interpolator/fast_out_slow_in" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="call_two">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="strokeAlpha" android:valueFrom="0.8" android:valueTo="0" android:valueType="floatType" android:duration="2400" android:startOffset="1200" android:repeatCount="infinite" android:repeatMode="restart" android:interpolator="@android:interpolator/fast_out_slow_in" />
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

@@ -43,7 +43,14 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        WorkspaceActivity.coverWhenAway(this, false);
         if (getBridge() != null) getBridge().triggerWindowJSEvent("timesphere:shown");
+    }
+
+    @Override
+    public void onPause() {
+        WorkspaceActivity.coverWhenAway(this, true);
+        super.onPause();
     }
 
     /** As everywhere in the app, but the clock stands on the dark head of the page by day as well. */

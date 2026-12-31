@@ -318,7 +318,7 @@ final class FileSaver {
             return;
         }
         if (NavigationRules.isInside(workspace, url)) fetch(url, type);
-        else if (NavigationRules.forPage(workspace, url) == NavigationRules.Where.BROWSER) activity.openOutside(url);
+        else if (NavigationRules.forPage(workspace, url) == NavigationRules.Where.BROWSER) activity.leave(url, false);
         else say(R.string.download_failed);
     }
 

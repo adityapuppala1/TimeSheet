@@ -4,19 +4,24 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.drawable.Animatable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -51,8 +56,11 @@ public class WorkspaceActivity extends AppCompatActivity {
     private static final String AGENT = " TimeSphereApp/" + BuildConfig.VERSION_NAME;
     /** Longer addresses than any honest one: Android ends an app that hands over a megabyte of text. */
     private static final int LONGEST_ADDRESS = 16 * 1024;
+    private static final int LONGEST_SHOWN = 100;
     /** A second page of another site so soon after the first: the workspace's own first page leads there. */
     private static final long STRAYED_AGAIN_MS = 15_000;
+    /** After "Cancel" a page may not ask again at once to open something outside the app. */
+    private static final long LEAVE_AGAIN_MS = 30_000;
 
     private String workspace;
     private WebView web;
@@ -63,6 +71,8 @@ public class WorkspaceActivity extends AppCompatActivity {
     private WorkspaceChromeClient chrome;
     private boolean strayed;
     private long strayedAt;
+    private AlertDialog leaving;
+    private long stayedAt;
 
     static void open(Context context, String origin) {
         context.startActivity(new Intent(context, WorkspaceActivity.class).putExtra(ORIGIN, origin));
@@ -122,6 +132,8 @@ public class WorkspaceActivity extends AppCompatActivity {
     @SuppressLint("SetJavaScriptEnabled")
     private void setUp(WebView web, Bundle state) {
         web.setBackgroundColor(ContextCompat.getColor(this, R.color.page));
+        // Something drawn over the app could make somebody press a button they don't see. Here such a touch does nothing.
+        web.setFilterTouchesWhenObscured(true);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -189,14 +201,18 @@ public class WorkspaceActivity extends AppCompatActivity {
         else goHome();
     }
 
-    /** true: it was dealt with here, and the web view must not open it. */
-    boolean route(String url) {
+    /**
+     * true: it was dealt with here, and the web view must not open it.
+     *
+     * @param tapped a tap of the person led here, also by way of a redirect
+     */
+    boolean route(String url, boolean tapped) {
         switch (NavigationRules.forPage(workspace, url)) {
             case INSIDE:
                 return false;
             case BROWSER:
             case APP:
-                openOutside(url);
+                leave(url, tapped);
                 return true;
             case SIGN_ON:
                 explainSignOn();
@@ -211,13 +227,40 @@ public class WorkspaceActivity extends AppCompatActivity {
 
     /** A link for a new window. The app has one window: files are fetched, pages open in it, everything else goes outside. */
     void openWindow(String url) {
-        if (route(url)) return;
+        // Only a tap makes one (WorkspaceChromeClient.onCreateWindow).
+        if (route(url, true)) return;
         String path = Uri.parse(url).getPath();
         if (path != null && (path.startsWith("/uploads/") || path.startsWith("/api/"))) saver.fetch(url, null);
         else web.loadUrl(url);
     }
 
-    void openOutside(String url) {
+    /**
+     * The browser, the mail app or the dialler. After a tap they open at once. A page that wants it by itself gets a question on the screen: usually nobody asked
+     * for it, but the tap can also be too long ago for the web view, when the server took its time (the way to a payment page).
+     */
+    void leave(String url, boolean tapped) {
+        if (tapped) {
+            openOutside(url);
+            return;
+        }
+        boolean stayed = stayedAt != 0 && SystemClock.elapsedRealtime() - stayedAt < LEAVE_AGAIN_MS;
+        if (leaving != null || stayed || isFinishing() || isDestroyed()) return;
+        String to = NavigationRules.originOf(url);
+        if (to == null) to = url.length() > LONGEST_SHOWN ? url.substring(0, LONGEST_SHOWN) + "\u2026" : url;
+        leaving = new AlertDialog.Builder(this)
+            .setTitle(R.string.leave_title)
+            .setMessage(to)
+            .setPositiveButton(R.string.open, (dialog, which) -> openOutside(url))
+            .setNegativeButton(R.string.cancel, (dialog, which) -> stayedAt = SystemClock.elapsedRealtime())
+            .setOnCancelListener(dialog -> stayedAt = SystemClock.elapsedRealtime())
+            .setOnDismissListener(dialog -> leaving = null)
+            .create();
+        leaving.getWindow().getDecorView().setFilterTouchesWhenObscured(true);
+        leaving.show();
+        WorkspaceChromeClient.onlyAfterAMoment(leaving.getButton(DialogInterface.BUTTON_POSITIVE));
+    }
+
+    private void openOutside(String url) {
         try {
             if (url.length() > LONGEST_ADDRESS) throw new ActivityNotFoundException();
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
@@ -246,8 +289,21 @@ public class WorkspaceActivity extends AppCompatActivity {
         String host = Uri.parse(workspace).getAuthority();
         ((TextView) findViewById(R.id.problem_title)).setText(getString(title, host));
         ((TextView) findViewById(R.id.problem_text)).setText(text);
+        // The picture says "no connection": not for the other problems.
+        ImageView picture = findViewById(R.id.problem_picture);
+        picture.setVisibility(title == R.string.offline_title ? View.VISIBLE : View.GONE);
         problem.setVisibility(View.VISIBLE);
         web.setVisibility(View.INVISIBLE);
+        move(picture, title == R.string.offline_title);
+    }
+
+    /** Standing still where the person asked the phone for less movement. */
+    private static void move(ImageView picture, boolean on) {
+        if (!(picture.getDrawable() instanceof Animatable)) return;
+        Animatable moving = (Animatable) picture.getDrawable();
+        boolean calm = Settings.Global.getFloat(picture.getContext().getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1) == 0;
+        if (on && !calm) moving.start();
+        else moving.stop();
     }
 
     /** Another page begins. What the one before asked for is not to be answered any more. */
@@ -263,6 +319,7 @@ public class WorkspaceActivity extends AppCompatActivity {
         // The way back must not lead to the other site.
         if (strayed) web.clearHistory();
         strayed = false;
+        move(findViewById(R.id.problem_picture), false);
         problem.setVisibility(View.GONE);
         web.setVisibility(View.VISIBLE);
     }
@@ -296,6 +353,17 @@ public class WorkspaceActivity extends AppCompatActivity {
     /** The list of open apps shows a picture of each. From here on it is empty: payslips and sign-in pages are nobody else's business. */
     static void keepOutOfRecents(Activity activity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity.setRecentsScreenshotEnabled(false);
+    }
+
+    /**
+     * The same before Android 13, which has no switch for it: while the app is not in front, no picture of it can be taken at all. Not the whole time, because
+     * people may take screenshots of their own pages. First thing in onPause: the flag has to reach Android before the next app is in front. That is
+     * usual, not promised, so an old phone can still be too quick.
+     */
+    static void coverWhenAway(Activity activity, boolean away) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return;
+        if (away) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
 
     /** The clock and the signs beside it: dark on a light page, light on a dark one. */
@@ -338,11 +406,13 @@ public class WorkspaceActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        coverWhenAway(this, false);
         if (web != null) web.onResume();
     }
 
     @Override
     protected void onPause() {
+        coverWhenAway(this, true);
         if (web != null) {
             web.onPause();
             CookieManager.getInstance().flush();
@@ -352,6 +422,7 @@ public class WorkspaceActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (leaving != null) leaving.dismiss();
         if (web != null) {
             chrome.close(isFinishing());
             key.closeQuestion();

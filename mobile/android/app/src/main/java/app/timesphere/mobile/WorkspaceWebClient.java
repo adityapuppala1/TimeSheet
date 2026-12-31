@@ -34,7 +34,7 @@ final class WorkspaceWebClient extends WebViewClient {
     public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) {
         String url = request.getUrl().toString();
         if (!request.isForMainFrame()) return NavigationRules.forFrame(workspace, url) != Where.INSIDE;
-        return activity.route(url);
+        return activity.route(url, request.hasGesture());
     }
 
     /** Not on the main thread. */
@@ -70,11 +70,8 @@ final class WorkspaceWebClient extends WebViewClient {
 
     @Override
     public void onReceivedSslError(WebView web, SslErrorHandler handler, SslError error) {
-        // Never in a release build: see the two DevTrust classes.
-        if (DevTrust.accepts(error, workspace)) {
-            handler.proceed();
-            return;
-        }
+        // Always refused in a release build: see the two DevTrust classes. Nothing in this folder can say yes.
+        if (DevTrust.tookOver(handler, error, workspace)) return;
         handler.cancel();
         // A picture from elsewhere with a bad certificate is only missing. The page itself is not shown at all.
         if (!NavigationRules.isInside(workspace, error.getUrl())) return;
