@@ -68,3 +68,25 @@ describe("the change links people are sent", () => {
     expect(dispatchNotification).toHaveBeenCalledWith(expect.objectContaining({ userId: "requester-1", link: `/app/changes/${change.id}` }));
   });
 });
+
+describe("the bell does not depend on the mail server", () => {
+  it("tells the approver although the email fails", async () => {
+    sendMail.mockRejectedValueOnce(new Error("mail server down"));
+    await sendChangeSubmittedMail(change, { name: "Riya Requester" }, ["manager-1"]);
+    expect(dispatchNotification).toHaveBeenCalledWith(expect.objectContaining({ userId: "manager-1" }));
+  });
+
+  it("answers although the mail server never does", async () => {
+    sendMail.mockImplementation(() => new Promise(() => undefined));
+    await sendChangeSubmittedMail(change, { name: "Riya Requester" }, ["manager-1"]);
+    await sendChangeDecisionMail(change, { id: "manager-1", name: "Manu Manager" }, "APPROVED", null);
+    expect(sendMail).toHaveBeenCalledTimes(2);
+    sendMail.mockImplementation(async () => undefined);
+  });
+
+  it("tells the requester although the email fails", async () => {
+    sendMail.mockRejectedValueOnce(new Error("mail server down"));
+    await sendChangeDecisionMail(change, { id: "manager-1", name: "Manu Manager" }, "REJECTED", "No window");
+    expect(dispatchNotification).toHaveBeenCalledWith(expect.objectContaining({ userId: "requester-1" }));
+  });
+});

@@ -23,6 +23,7 @@ import { renderEmailTemplate } from "./template-store.service.js";
 import { sendMail } from "./mail.service.js";
 import { templates } from "./mail-templates.js";
 import { tenantBaseUrl } from "./workspace-directory.service.js";
+import { runInBackground } from "../utils/run-in-background.js";
 
 /** The template keys this module owns. Seeded into `EmailTemplate` so the Email templates page can
  *  edit their copy and report on their delivery. */
@@ -180,6 +181,19 @@ function fallbackFor(vars: ChangeMailVars, decision?: "APPROVED" | "REJECTED"): 
  * immediately, so this is called from the transition itself rather than from a queue or a sweep.
  */
 export async function sendChangeSubmittedMail(change: ChangeForMail, actor: { name: string }, approverIds: string[]): Promise<void> {
+  // The in-app half, before the email: a slow or failing mail server must not delay or lose it.
+  // Always fires, whatever the email settings say — an approval that goes silent because somebody
+  // tidied their inbox rules is a governance hole, not a preference.
+  for (const approverId of approverIds) {
+    await dispatchNotification({
+      userId: approverId,
+      category: "change.approval_requested",
+      title: `Approval needed: ${change.changeKey}`,
+      body: `${actor.name} submitted "${change.ticket.title}" for your approval.`,
+      link: changePath(change.id)
+    }).catch(() => undefined);
+  }
+
   const { to, bcc, involved } = await audienceFor(change, approverIds);
   const approvers = approverIds.length
     ? await prisma.user.findMany({ where: { id: { in: approverIds } }, select: { id: true, name: true } })
@@ -190,19 +204,8 @@ export async function sendChangeSubmittedMail(change: ChangeForMail, actor: { na
 
   const rendered = await renderEmailTemplate(CHANGE_TEMPLATE_KEYS.submitted, { ...vars }, fallbackFor(vars));
 
-  await sendMail({ to: to.join(","), subject: rendered.subject, html: rendered.html, template: CHANGE_TEMPLATE_KEYS.submitted, preferenceKey: "emailChangeSubmitted", alwaysBcc: bcc });
-
-  // The in-app half. Always fires, whatever the email settings say — an approval that goes silent
-  // because somebody tidied their inbox rules is a governance hole, not a preference.
-  for (const approverId of approverIds) {
-    await dispatchNotification({
-      userId: approverId,
-      category: "change.approval_requested",
-      title: `Approval needed: ${change.changeKey}`,
-      body: `${actor.name} submitted "${change.ticket.title}" for your approval.`,
-      link: changePath(change.id)
-    }).catch(() => undefined);
-  }
+  // Not awaited: the mail server may take minutes, and the person who moved the change waits for the answer.
+  runInBackground(sendMail({ to: to.join(","), subject: rendered.subject, html: rendered.html, template: CHANGE_TEMPLATE_KEYS.submitted, preferenceKey: "emailChangeSubmitted", alwaysBcc: bcc }), `change ${change.changeKey} submission mail`);
 }
 
 /** Sent when the change is approved or rejected, carrying who decided and what they said. */
@@ -212,19 +215,8 @@ export async function sendChangeDecisionMail(
   decision: "APPROVED" | "REJECTED",
   comments: string | null
 ): Promise<void> {
-  const { to, bcc, involved } = await audienceFor(change, [actor.id]);
-
-  const vars = baseVars(change, actor.name);
-  vars.peopleInvolved = involved;
-  vars.decision = decision;
-  vars.decidedBy = actor.name;
-  vars.comments = comments ?? "—";
-
+  // The bell first, for the same reason as above.
   const heading = decision === "APPROVED" ? "Change approved" : "Change rejected";
-  const rendered = await renderEmailTemplate(CHANGE_TEMPLATE_KEYS.decided, { ...vars }, fallbackFor(vars, decision));
-
-  await sendMail({ to: to.join(","), subject: rendered.subject, html: rendered.html, template: CHANGE_TEMPLATE_KEYS.decided, preferenceKey: decision === "APPROVED" ? "emailChangeApproved" : "emailChangeRejected", alwaysBcc: bcc });
-
   const parties = new Set<string>([change.ticket.reporter.id, change.ticket.assignee?.id].filter((id): id is string => Boolean(id)));
   parties.delete(actor.id);
   for (const userId of parties) {
@@ -236,4 +228,16 @@ export async function sendChangeDecisionMail(
       link: changePath(change.id)
     }).catch(() => undefined);
   }
+
+  const { to, bcc, involved } = await audienceFor(change, [actor.id]);
+
+  const vars = baseVars(change, actor.name);
+  vars.peopleInvolved = involved;
+  vars.decision = decision;
+  vars.decidedBy = actor.name;
+  vars.comments = comments ?? "—";
+
+  const rendered = await renderEmailTemplate(CHANGE_TEMPLATE_KEYS.decided, { ...vars }, fallbackFor(vars, decision));
+
+  runInBackground(sendMail({ to: to.join(","), subject: rendered.subject, html: rendered.html, template: CHANGE_TEMPLATE_KEYS.decided, preferenceKey: decision === "APPROVED" ? "emailChangeApproved" : "emailChangeRejected", alwaysBcc: bcc }), `change ${change.changeKey} decision mail`);
 }

@@ -46,6 +46,12 @@ vi.mock("../../src/services/face.service.js", () => ({
   getTimesheetVerificationBadges: vi.fn().mockResolvedValue(new Map())
 }));
 
+const { loadSignals } = vi.hoisted(() => ({ loadSignals: vi.fn() }));
+vi.mock("../../src/services/approval-signals.service.js", async () => ({
+  ...(await vi.importActual<typeof import("../../src/services/approval-signals.service.js")>("../../src/services/approval-signals.service.js")),
+  loadApprovalSignals: loadSignals
+}));
+
 const { timesheetRouter } = await import("../../src/controllers/timesheet.controller.js");
 const { errorHandler } = await import("../../src/middleware/error.js");
 
@@ -79,6 +85,7 @@ const listWhere = () => (vi.mocked(client.timesheet.findMany).mock.calls[0][0] a
 
 beforeEach(() => {
   client = fakeClient(57);
+  loadSignals.mockReset().mockResolvedValue(new Map());
 });
 
 describe("GET /timesheets/approval-queue", () => {
@@ -143,5 +150,27 @@ describe("GET /timesheets/approval-queue", () => {
     const badgeCall = vi.mocked(client.timesheet.count).mock.calls.find((c) => (c[0] as any).where.status === "SUBMITTED");
     expect(badgeCall).toBeDefined();
     expect((badgeCall![0] as any).where.userId.notIn).toContain(LEAD.id);
+  });
+});
+
+describe("the review signals of the queue", () => {
+  const ENTRY = { id: "t-1", userId: "emp-1", workDate: new Date("2026-12-30T00:00:00.000Z"), activityType: "Testing", ticketId: null, taskDescription: "Checked the importer", editors: [] };
+  beforeEach(() => {
+    vi.mocked(client.timesheet.findMany).mockResolvedValue([ENTRY] as never);
+  });
+
+  it("says null, not an empty list, when they could not be worked out, and still answers", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    loadSignals.mockRejectedValue(new Error("lookup failed"));
+    const res = await queue();
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.items).toHaveLength(1);
+    expect(res.body.items[0].reviewSignals).toBeNull();
+  });
+
+  it("says an empty list when the checks answered and found nothing", async () => {
+    loadSignals.mockResolvedValue(new Map([["t-1", []]]));
+    const res = await queue();
+    expect(res.body.items[0].reviewSignals).toEqual([]);
   });
 });

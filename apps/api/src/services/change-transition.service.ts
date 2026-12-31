@@ -191,8 +191,8 @@ export async function writeChangeTransition(
 /**
  * What happens BECAUSE a change moved, once the move is committed: the audit row, the domain event
  * (which is what a Workflow Studio flow listening for it fires on), and — on submission — the email
- * and bell notification to the approvers. Best-effort mail, so a slow mail server cannot lose a move
- * that already happened.
+ * and bell notification to the approvers. The bell is written here; the email itself goes out in the background,
+ * so a slow mail server cannot hold up a move that already happened.
  */
 export async function announceChangeTransition(params: {
   change: ChangeWithDetail;

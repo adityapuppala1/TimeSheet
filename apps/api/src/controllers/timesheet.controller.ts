@@ -304,16 +304,17 @@ timesheetRouter.get("/approval-queue", requirePermission(permissions.TIMESHEETS_
     getTimesheetVerificationBadges(items.map((t) => ({ id: t.id, userId: t.userId }))),
     decorateEditors(items),
     // The approver brief (services/approval-signals.service.ts): facts, never a decision — and never a
-    // reason the queue itself fails. Advisory data that cannot load leaves the entries unflagged.
+    // reason the queue itself fails. When it cannot load the answer is null, "not known": an empty list
+    // would read as "nothing flagged" on a screen that offers those entries for one-tap approval.
     loadApprovalSignals(items).catch((error: unknown) => {
       console.warn("[approvals] review signals unavailable:", (error as Error).message);
-      return new Map<string, never[]>();
+      return null;
     })
   ]);
   res.json({
     items: decorated.map((t) => ({
       ...t,
-      reviewSignals: signals.get(t.id) ?? [],
+      reviewSignals: signals?.get(t.id) ?? null,
       identityVerified: badges.get(t.id)?.identityVerified ?? false,
       identityVerifiedAt: badges.get(t.id)?.identityVerifiedAt ?? null,
       identityVerificationApplies: badges.get(t.id)?.identityVerificationApplies ?? false
