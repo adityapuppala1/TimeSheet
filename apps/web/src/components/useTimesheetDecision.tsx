@@ -42,6 +42,7 @@ import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
 import { toast } from "./ui/toaster";
 import { runInBackground } from "../lib/run-in-background";
+import { buzz } from "../lib/phone-motion";
 import { canDecideTimesheet, canReopenTimesheet, type DecidableEntry } from "../lib/timesheet-decision";
 
 function serverMessage(err: any, fallback: string): string {
@@ -79,6 +80,7 @@ export function useTimesheetDecision({ onSettled }: UseTimesheetDecisionOptions 
       timesheetApi.approve(id, faceVerificationId),
     onSuccess: (_data, { id }) => {
       toast.success("Approved", { description: "The employee gets an in-app and email confirmation." });
+      buzz("approved");
       invalidate(id);
       onSettled?.();
     },
@@ -89,6 +91,7 @@ export function useTimesheetDecision({ onSettled }: UseTimesheetDecisionOptions 
     mutationFn: ({ id, reason }: { id: string; reason: string }) => timesheetApi.reject(id, reason),
     onSuccess: (_data, { id }) => {
       toast.success("Rejected with reason", { description: "The submitter has been notified." });
+      buzz("done");
       setRejectTarget(null);
       setRejectReason("");
       invalidate(id);
@@ -116,6 +119,7 @@ export function useTimesheetDecision({ onSettled }: UseTimesheetDecisionOptions 
       timesheetApi.submitDraft(id, faceVerificationId),
     onSuccess: (_data, { id }) => {
       toast.success("Sent for approval", { description: "Your approver has been notified." });
+      buzz("done");
       invalidate(id);
       onSettled?.();
     },

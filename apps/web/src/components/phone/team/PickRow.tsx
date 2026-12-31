@@ -2,9 +2,10 @@
 import { Check } from "lucide-react";
 import type { ReactNode } from "react";
 import { PersonAvatar } from "../../attendance/attendance-ui";
+import { useSwipeApprove } from "../move/SwipeApprove";
 import "./team.css";
 
-export function PickRow({ name, avatarUrl, title, lines, end, onOpen, openLabel, pick }: Readonly<{
+export function PickRow({ name, avatarUrl, title, lines, end, onOpen, openLabel, pick, approve, busy = false }: Readonly<{
   name: string;
   avatarUrl?: string | null;
   title: ReactNode;
@@ -14,9 +15,14 @@ export function PickRow({ name, avatarUrl, title, lines, end, onOpen, openLabel,
   openLabel: string;
   /** Absent when this kind can only be decided one at a time. */
   pick?: { label: string; on: boolean; disabled: boolean; toggle: () => void };
+  /** Swiping the row right approves it; only where the Approve button is one tap. */
+  approve?: () => void;
+  busy?: boolean;
 }>) {
+  const { swipe, tag } = useSwipeApprove(approve, busy);
   return (
-    <li className="tm-row">
+    <li className="tm-row" {...swipe}>
+      {tag}
       {pick && (
         <label className="tm-pick">
           <input type="checkbox" className="sr-only" aria-label={pick.label} checked={pick.on} disabled={pick.disabled} onChange={pick.toggle} />

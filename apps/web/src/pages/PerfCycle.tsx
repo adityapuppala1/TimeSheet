@@ -20,6 +20,7 @@ import { Tabs, TabsContent, TabsTrigger } from "../components/ui/tabs";
 import { toast } from "../components/ui/toaster";
 import { fieldErrors } from "../lib/hr-organisation";
 import { periodLabel } from "../lib/hr-perf";
+import { usePhoneFrame } from "../lib/phone-look";
 import { HR_PERF_KEY, hrPerfApi, refreshPerf } from "../services/hr-perf-api";
 
 export function PerfCycleNewPage() {
@@ -113,12 +114,35 @@ function Results({ cycle }: Readonly<{ cycle: HrPerfCycleView }>) {
   );
 }
 
+/** The same figures in the phone design, one card a line. */
+function SpreadCards({ lines, levels }: Readonly<{ lines: HrPerfSpread["groups"]; levels: string[] }>) {
+  return (
+    <ul className="grid min-w-0 gap-2" aria-label="Rating spread by department">
+      {lines.map((line) => (
+        <li key={line.name} className="phone-record">
+          <p className="phone-record-title">{line.name}</p>
+          <dl className="phone-record-pairs">
+            {levels.map((l, i) => (
+              <div key={l}>
+                <dt>{`${i + 1} ${l}`}</dt>
+                <dd className="tabular-nums">{line.counts[i] ?? 0}</dd>
+              </div>
+            ))}
+          </dl>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Spread({ data }: Readonly<{ data: HrPerfSpread }>) {
+  const phone = usePhoneFrame();
   const lines = [...data.groups, ...(data.others ? [{ name: "Smaller groups together", counts: data.others }] : []), ...(data.total ? [{ name: "Everyone", counts: data.total }] : [])];
   return (
     <PerfCard title="Rating spread">
       {lines.length === 0 && <p className="text-sm text-muted-foreground">There are too few results to show without naming people.</p>}
-      {lines.length > 0 && (
+      {lines.length > 0 && phone && <SpreadCards lines={lines} levels={data.levels} />}
+      {lines.length > 0 && !phone && (
         <div className="relative min-w-0 overflow-x-auto">
           <table className="w-full text-sm">
             <thead>

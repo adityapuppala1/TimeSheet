@@ -31,7 +31,10 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import app.timesphere.mobile.rules.NavigationRules;
+import java.util.Collections;
 
 /**
  * One workspace: its own web app, at its own address, in a plain web view.
@@ -140,6 +143,16 @@ public class WorkspaceActivity extends AppCompatActivity {
         web.setWebChromeClient(chrome);
         web.setDownloadListener((url, agent, header, type, length) -> saver.onDownload(url, type));
         saver.listen(web);
+        sayWhetherLocationIsAllowed(web);
+    }
+
+    /**
+     * The page may show the weather where the person is, but must not open the question about the location by itself. A web view can't tell a page whether that would
+     * happen, so the app does. When a permission is taken back, Android ends the app, so this holds for as long as this screen lives.
+     */
+    private void sayWhetherLocationIsAllowed(WebView web) {
+        if (!chrome.mayLocate() || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
+        WebViewCompat.addDocumentStartJavaScript(web, "window.timeSphereLocation = true;", Collections.singleton(workspace));
     }
 
     private String home() {

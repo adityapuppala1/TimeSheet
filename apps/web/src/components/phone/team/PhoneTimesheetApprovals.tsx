@@ -2,6 +2,7 @@
 import { Search, SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
 import { markLabels, reviewMarks } from "../../../lib/review-marks";
+import { useFaceStatus } from "../../../lib/use-face-status";
 import type { ApprovalQueueParams } from "../../../services/api";
 import { Button } from "../../ui/button";
 import type { CalendarDayAnnotations } from "../../ui/calendar-primitives";
@@ -13,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../ui/sheet";
 import { Skeleton } from "../../ui/skeleton";
 import { TablePager } from "../../UserBulkToolbar";
+import { useTimesheetDecision } from "../../useTimesheetDecision";
 import { Chips, Pill, type Tone } from "../kit";
 import { ChoiceFoot } from "./ChoiceFoot";
 import { PickRow } from "./PickRow";
@@ -145,17 +147,24 @@ function Filters(p: Readonly<Props>) {
 }
 
 function Rows(p: Readonly<Props>) {
+  // Swiping is the entry's own Approve, so not while approving asks for an identity check, and not beside a choice of several.
+  const decision = useTimesheetDecision();
+  const face = useFaceStatus().data;
+  const swipable = face?.requiredForApproval === false && p.selected.size === 0;
   if (p.loading) return <div className="grid gap-2" aria-busy="true" aria-label="Loading entries"><Skeleton className="h-24" /><Skeleton className="h-24" /></div>;
   if (p.failed) return <EmptyState title="The entries could not be loaded" action={<Button variant="outline" onClick={p.onRetry}>Retry</Button>} />;
   if (p.rows.length === 0) return <EmptyState title={p.filtersActive ? "No entries match the filters" : "Nothing pending"} description={p.filtersActive ? "Change or reset the filters." : "You're all caught up."} />;
   return (
     <ul className="tm-rows" aria-label="Timesheet entries">
-      {p.rows.map((row) => <Entry key={row.id} row={row} {...p} />)}
+      {p.rows.map((row) => {
+        const approve = swipable && row.status === "SUBMITTED" && decision.canDecide(row) ? () => decision.requestApprove(row) : undefined;
+        return <Entry key={row.id} row={row} {...p} busy={p.busy || decision.isDeciding} approve={approve} />;
+      })}
     </ul>
   );
 }
 
-function Entry({ row, selected, busy, onToggle, onOpen }: Readonly<Props & { row: any }>) {
+function Entry({ row, selected, busy, onToggle, onOpen, approve }: Readonly<Props & { row: any; approve?: () => void }>) {
   const name = row.user?.name ?? "Someone";
   const when = dayLabel(String(row.workDate).slice(0, 10));
   const hours = `${Number(row.totalHours).toFixed(2)}h`;
@@ -177,6 +186,8 @@ function Entry({ row, selected, busy, onToggle, onOpen }: Readonly<Props & { row
       openLabel={`Open ${name}, ${when}, ${hours}`}
       onOpen={() => onOpen(row)}
       pick={waiting ? { label: `Select ${name}, ${when}`, on: selected.has(row.id), disabled: busy, toggle: () => onToggle(row.id) } : undefined}
+      approve={approve}
+      busy={busy}
     />
   );
 }

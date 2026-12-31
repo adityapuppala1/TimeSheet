@@ -77,11 +77,10 @@
   .signin-home > span { min-width: 0; overflow-wrap: anywhere; }
   .signin-home > img { flex: none; width: 38px; height: 38px; padding: 3px; border-radius: 10px; object-fit: contain; background: #fff; }
   .signin-home > svg { flex: none; width: 32px; height: 32px; }
-  .signin-globe { position: absolute; right: -54px; top: calc(16px + env(safe-area-inset-top)); width: 270px; height: 270px; }
-  .signin-sea { fill: var(--hero-work); opacity: 0.18; }
-  .signin-lit { fill: var(--hero-work); opacity: 0.5; }
-  .signin-line { fill: none; stroke: var(--hero-ink); stroke-width: 0.7; opacity: 0.38; }
-  .signin-here { fill: none; stroke: var(--hero-now); stroke-width: 2.2; }
+  .signin-globe { position: absolute; right: -54px; top: calc(16px + env(safe-area-inset-top)); }
+  /* The globe draws itself in the theme's colours; on the dark head it has these. */
+  .signin-hero .signin-globe { --card: 190 55% 30%; --background: 195 65% 13%; --foreground: 0 0% 100%; --muted-foreground: 190 30% 70%; --primary: 40 100% 57%; }
+  html[data-look="classic"] .signin-hero .signin-globe { --card: 213 55% 40%; --background: 224 50% 17%; --muted-foreground: 214 45% 76%; }
 
   /* The parts of the two-factor panel, which Profile shares, as large as a finger needs them. */
   .signin-held .signin-body { padding-top: calc(28px + env(safe-area-inset-top)); }
@@ -100,7 +99,7 @@
   .signin { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
   .signin-hero { position: sticky; top: 0; height: 100dvh; }
   .signin-home { max-width: 100%; }
-  .signin-globe { right: auto; left: 50%; top: auto; bottom: -40px; width: min(112%, 90dvh); height: auto; aspect-ratio: 1; translate: -50% 0; }
+  .signin-globe { right: auto; left: 50%; top: auto; bottom: -40px; translate: -50% 0; }
   .signin > .signin-body { align-self: center; }
 }
 /* Colours chosen by the person's system: the letters of the field cannot be hidden, so the boxes are. */

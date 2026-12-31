@@ -26,11 +26,18 @@ import { useEffect, useState } from "react";
 import { useBackendHealth } from "../hooks/use-backend-health";
 import { useBuddyShell } from "../lib/buddy-shell";
 import { useOutage } from "../lib/buddy/outage";
+import { PhoneGlobe, preloadGlobe } from "./phone/globe/PhoneGlobe";
+import { usePhoneLooks } from "./phone/globe/use-phone-looks";
 import { Button } from "./ui/button";
 
 export function BackendHealthGate() {
   const { level, lastOkAt, newServerVersion, checkNow } = useBackendHealth();
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  // The phone design shows the globe when the connection is lost, so its drawing is fetched while there still is one.
+  const looks = usePhoneLooks();
+  useEffect(() => {
+    if (looks && level === "healthy") preloadGlobe();
+  }, [looks, level]);
   const saysItself = useOutage((s) => s.chatPageOpen || s.quizOpen);
   const chatWindowOpen = useBuddyShell((s) => s.dockOpen);
   useEffect(() => useOutage.setState({ level }), [level]);
@@ -106,8 +113,18 @@ export function BackendHealthGate() {
       className="phone-state fixed inset-0 z-100 grid place-items-center bg-background/80 p-4 backdrop-blur-xs"
     >
       <div className="w-full max-w-md rounded-lg border border-destructive/40 bg-card p-6 shadow-lg">
+        {/* In the phone design one picture: the globe, standing still, with the lost connection on it. */}
+        {looks && (
+          <div className="relative mx-auto mb-4 w-fit">
+            <PhoneGlobe size={112} still />
+            <span className="absolute -right-1 bottom-0 grid h-10 w-10 place-items-center rounded-full border-2 border-card bg-destructive text-destructive-foreground">
+              <WifiOff className="h-5 w-5" aria-hidden="true" />
+            </span>
+          </div>
+        )}
         <div className="flex items-start gap-3">
-          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive-ink">
+          {/* Hidden, not left out, in the phone design: phone-states.css styles the first child as the icon. */}
+          <div className={looks ? "hidden" : "grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive-ink"}>
             <WifiOff className="h-5 w-5" />
           </div>
           <div className="min-w-0">

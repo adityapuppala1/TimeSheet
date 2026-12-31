@@ -18,6 +18,7 @@ import { requestRangeText } from "../../lib/leave-ui";
 import { punchDaysNote } from "../../lib/punch-leave-guards";
 import { cn } from "../../lib/utils";
 import type { LeaveRequestRow } from "../../services/leave-api";
+import { useSwipeApprove } from "../phone/move/SwipeApprove";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Textarea } from "../ui/textarea";
@@ -53,8 +54,10 @@ export function ApprovalCard({ request, overlap, busy = false, onApprove, onReje
   const name = request.user?.name ?? "Someone";
   const balance = request.balanceAfter;
   const reason = approverReason(request);
+  const { swipe, tag } = useSwipeApprove(selectable || rejecting ? undefined : onApprove, busy);
   return (
-    <li className={cn("grid min-w-0 gap-3 rounded-lg border bg-card p-3", selected ? "border-primary" : "border-border")}>
+    <li className={cn("grid min-w-0 gap-3 rounded-lg border bg-card p-3", selected ? "border-primary" : "border-border")} {...swipe}>
+      {tag}
       <div className="flex min-w-0 items-start gap-3">
         {selectable && (
           <Checkbox

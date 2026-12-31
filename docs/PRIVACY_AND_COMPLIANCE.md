@@ -183,6 +183,12 @@ When an exit has been accepted, the person is deactivated by a job that runs eve
 - **Exports:** there is no candidate self-export. HR can download a candidate's data for them (masked, audited, shown in the data access log as "Candidate copy").
 - **Deactivation** uses the person's own time zone. Someone who has not set one is judged on the server's time zone (section 9).
 
+**Weather on the phone Home** (off until a super admin switches it on)
+
+- The server sends the rounded position of a work site or the office to the Norwegian weather institute, and for people who choose "Where I am" that of their phone, rounded to about
+  11 km. No name goes with it. A phone's position is stored nowhere, no colleague or administrator sees it, and it has nothing to do with punches. In a remote area with one
+  person, 11 km can still say who is there. <!-- code: services/weather/ -->
+
 **Hosting**
 
 - **Single-writer HR volume.** In the Helm chart the HR storage volume can be mounted by one node at a time. More than one API replica needs shared storage, or one replica.

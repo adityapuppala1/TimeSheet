@@ -4,6 +4,7 @@
  * for every page: no page has to remember it.
  */
 import { useEffect } from "react";
+import { buzz } from "./phone-motion";
 
 const PRESSED = ".phone-foot :is(button, a), [data-phone-sheet] button, [data-phone-page] button[type='submit']";
 const ALERT = "[data-phone-page] [role='alert']";
@@ -29,6 +30,7 @@ export function showRefusals(): () => void {
   const show = (alert: Element) => {
     until = 0;
     last = alert;
+    buzz("attention");
     if (seen(alert)) return;
     const still = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     alert.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });

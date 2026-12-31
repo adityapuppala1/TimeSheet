@@ -50,6 +50,7 @@ import {
 } from "../utils/security.js";
 import { accessOf, planDeniedModules } from "./module-access.service.js";
 import { readPhoneDesign } from "./phone-design.service.js";
+import { weatherIsOn } from "./weather/settings.js";
 import { readClosedModules } from "./workspace-switches.service.js";
 
 const PROFILE_INCLUDE = {
@@ -84,6 +85,7 @@ export type ProfilePayload = {
   manager: { id: string; name: string; email: string } | null;
   appearance: AppearancePreference | null;
   phoneDesign: PhoneDesign;
+  weather: boolean;
   aiPreferences: AiPreferences | null;
 };
 
@@ -112,13 +114,14 @@ function readAiPreferences(raw: unknown): AiPreferences | null {
 /** What the web may show. Unreadable choices must not end a sign-in: the guard on every request still decides. */
 async function profileAccess(role: { name: string; permissions: { permission: { key: string } }[] }) {
   const held = role.permissions.map((p) => p.permission.key);
-  const [access, planModules, closedModules, phoneDesign] = await Promise.all([
+  const [access, planModules, closedModules, phoneDesign, weather] = await Promise.all([
     accessOf(role.name, held).catch(() => ({ permissions: held, deniedModules: [] as string[] })),
     planDeniedModules().catch((): string[] => []),
     readClosedModules().catch((): string[] => []),
-    readPhoneDesign().catch((): PhoneDesign => ({ ...PHONE_DESIGN_OFF }))
+    readPhoneDesign().catch((): PhoneDesign => ({ ...PHONE_DESIGN_OFF })),
+    weatherIsOn().catch(() => false)
   ]);
-  return { ...access, planModules, closedModules, phoneDesign };
+  return { ...access, planModules, closedModules, phoneDesign, weather };
 }
 
 export async function buildProfilePayload(userId: string): Promise<ProfilePayload> {

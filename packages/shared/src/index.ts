@@ -80,6 +80,7 @@ export * from "./buddy-investigations.js";
 export * from "./buddy-private.js";
 export * from "./buddy-private-envelope.js";
 export * from "./push.js";
+export * from "./weather.js";
 export * from "./access-catalogue.js";
 export * from "./access-rules.js";
 export * from "./plan-access.js";
@@ -291,6 +292,8 @@ export interface AuthUser {
   appearance?: AppearancePreference | null;
   /** The workspace's setting for the phone design. */
   phoneDesign?: PhoneDesign;
+  /** The weather on the phone Home can be shown: the workspace has it on, and the server can ask for it. */
+  weather?: boolean;
   /** Saved AI answer style — see ai-preferences.ts. Absent or null means "never chose", and the
    *  browser's own copy answers instead. Kept apart from `appearance` on purpose: one is how the
    *  app looks, the other is how it writes. */

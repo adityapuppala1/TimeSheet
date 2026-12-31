@@ -206,6 +206,35 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["phone design", "mobile", "look", "professional", "classic", "branding", "switch on", "tablet"]
   },
   {
+    id: "phone-weather",
+    category: "Getting started",
+    title: "See the weather on your phone's Home",
+    where: "Home, on a phone or tablet",
+    when: "Your workspace shows the weather and you want it for where you are, for your office, or not at all.",
+    steps: [
+      "Without a choice you see the weather at your work site or office.",
+      "For your own area, press Show the weather where you are on Home and allow the location when your phone asks.",
+      "To change it, open Profile → Account → Look and theme and choose under Weather for: Where I am, My office or Off."
+    ],
+    notes: "The app asks for your rough position when you choose Where I am, and after that only while Home is open, at most once an hour. Your phone rounds it to about 11 kilometres before it sends it. TimeSphere does not store it, shows it to nobody and never uses it for attendance. It goes to the Norwegian weather institute without your name. If you refuse, you see the office's weather and are not asked again. The same answer can count for punching in with your location, so allow it again in your phone's or the app's settings if you need it there. A line tells you when rain is expected as your shift ends, and about storms and great heat. The choice is kept on this phone.",
+    keywords: ["weather", "rain", "temperature", "location", "forecast", "phone", "home", "privacy", "met norway"]
+  },
+  {
+    id: "phone-weather-setup",
+    category: "Workspace settings",
+    title: "Switch on the weather on the phone Home",
+    roles: SA,
+    where: "Workspace settings → Branding → Weather on the phone Home",
+    when: "People should see the weather on their phones, and when it rains as their shift ends.",
+    steps: [
+      "Switch on New phone design first.",
+      "Set where the office is: take it from a work site, or type the latitude and longitude.",
+      "Switch on Weather on the phone Home."
+    ],
+    notes: "People with a work site of their own see its weather, everybody else that of the office. The rounded position of the office or work site, and for people who choose it that of their phone, goes to the Norwegian weather institute, without a name. If the card says that the server has no contact, whoever runs the server has to set WEATHER_CONTACT first.",
+    keywords: ["weather", "phone design", "office position", "latitude", "longitude", "met norway", "switch on", "branding"]
+  },
+  {
     id: "device-notifications",
     category: "Getting started",
     title: "Get notifications on your phone or computer",

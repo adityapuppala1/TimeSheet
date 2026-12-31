@@ -2057,6 +2057,22 @@ writes down that a backup was put back, so run it even when it finds nothing to 
 Waiting copies that are dated in the future, because the clock of the old server was ahead, stay: set the clock right, and run it again once that time has passed. Exit codes: 0 nothing
 left, 1 a workspace failed, 2 a bad argument, 3 a dry run found something.
 
+### The weather on the phone Home
+
+Part of the new phone design, and off until two people have done something:
+
+1. **You**, who run the server, set `WEATHER_CONTACT` to a real email address or `https://` website of your company and restart the API. MET Norway writes there when
+   something is wrong, and refuses servers that don't say. An invented one, such as `it@example.com`, stops the start.
+2. **A super admin** switches it on under Workspace settings > Branding > Weather on the phone Home, and sets where the office is.
+
+- **Outgoing connections.** The API calls `api.met.no` on port 443, and nothing else for this. Phones never call it.
+- **What it sends:** a position and your contact. For work sites and the office the position is rounded to about a kilometre. For people who choose the weather where they are,
+  it is their phone's, rounded to about 11 kilometres on the phone and again on the server. No name, no workspace and no address of a phone goes with it.
+- **What is kept:** the forecasts, in the memory of the API only, under the rounded position and nothing else. A phone's position is not in the database, a log, the audit log or a backup.
+- **How often:** never before the time the service names, and outside the Nordic countries at most every three hours for each place. Every replica has a memory of its own.
+- **When it fails** the phone Home simply has no weather. After "forbidden" (403) or "too many" (429) the API asks nothing for a while and says so in its log.
+- The licence of the data wants "Data from MET Norway" beside it. The app shows that.
+
 ### The installed app and notifications on devices
 
 People can install the app from the browser on a phone or a computer, and get notifications there while it is closed. Nothing goes through an app store.
@@ -2611,6 +2627,7 @@ real deployments.
 | `HR_DATA_KEYS`, `HR_DATA_KEY_ACTIVE` | unset / highest version in the ring | The People (HR) key ring (`v1:<64 hex>[,v2:...]`) and the version that encrypts. Optional, so an upgrade needs no new secret, but HR cannot be switched on without it. Never the same value as `ENCRYPTION_KEY`. [People (HR): keys](#people-hr-keys-replicas-and-upgrading) |
 | `BUDDY_DATA_KEYS`, `BUDDY_DATA_KEY_ACTIVE` | unset / highest version in the ring | The Buddy Chat master keys (`v1:<64 hex>[,v2:...]`) and the version that wraps new workspace keys. Optional: without them Buddy Chat cannot be switched on. Never the same value as `ENCRYPTION_KEY` or an HR key. [Buddy Chat keys](#buddy-chat-keys) |
 | `WEB_PUSH_PRIVATE_KEY`, `WEB_PUSH_CONTACT` | unset / `APP_BASE_URL` when it is https | The key that signs notifications on devices (64 hex characters of its own, a secret), and whom a push service writes to about a problem (`mailto:` or https). Without the key there are none. [The installed app and notifications on devices](#the-installed-app-and-notifications-on-devices) |
+| `WEATHER_CONTACT`, `WEATHER_API_URL` | unset / MET Norway | The weather on the phone Home: a real email address or `https://` website of yours, which the weather service asks for, and another address of the same forecast. Without a contact there is no weather. [The weather on the phone Home](#the-weather-on-the-phone-home) |
 | `SERVICE_WORKER_ENABLED` | `true` | `false` removes the installed app's service worker from every browser at its next visit. The same section |
 | `LOG_DIR`, `LOG_ROTATE_HOURS`, `LOG_RETENTION_DAYS`, `LOG_COMPRESS_ON_ROLLOVER` | empty / `4` / `30` / `true` | [Log files](#log-files) |
 | `API_TELEMETRY_*`, `POD_NAME`, `POD_NAMESPACE`, `CLUSTER_NAME` | off in production (on when `NODE_ENV` is anything else) / unset | [Operating API request telemetry](#operating-api-request-telemetry) |

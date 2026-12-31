@@ -1,14 +1,64 @@
 /* The phone Home (PhoneHome.tsx). Only drawn inside the phone frame. */
 @media screen {
   .b-home { min-width: 0; }
-  .b-home-figure { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 12px; margin-top: 18px; }
-  .b-home-big { display: block; font-family: var(--look-heading), sans-serif; font-size: 40px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .b-home-figure { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 12px; margin-top: 12px; }
+  .b-home-big { display: block; font-family: var(--look-heading), sans-serif; font-size: 46px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
   .b-home-figure p { margin-top: 4px; font-size: 14px; color: var(--hero-soft); }
-  .b-home-status { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 12px; border-radius: 9px; background: rgb(255 255 255 / 0.12); font-size: 14px; font-weight: 600; }
+
+  /* The sky head: the picture lies behind, text never on the sun's band. */
+  .phone-hero.b-sky { position: relative; isolation: isolate; overflow: hidden; background: var(--hero-top); color: var(--hero-ink); }
+  .b-sky-ground { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; }
+  .b-sky-who { display: flex; align-items: center; gap: 12px; }
+  .b-sky .b-sky-who h1 { font-size: 20px; line-height: 1.2; overflow-wrap: anywhere; }
+  .b-sky-me { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; }
+  .b-sky-chip { flex: none; align-self: flex-start; }
+  .b-sky-weather { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  .b-sky-chip:empty, .b-sky-note:empty { display: none; }
+  .b-sky-face { width: 46px; height: 46px; box-shadow: 0 0 0 2px var(--hero-now); }
+  .b-sky-band { position: relative; height: 66px; margin-top: 6px; }
+  /* The horizon: the ground begins where the sun's band ends. */
+  .b-sky-band[data-look="professional"]::after { content: ""; position: absolute; top: 100%; left: -100px; right: -100px; z-index: -1; height: 600px; background: var(--sky-ground); border-top: 1px solid rgb(255 255 255 / 0.22); }
+  .b-sky-band[data-look="professional"] { margin-bottom: 10px; }
+  .b-sky-arc { position: absolute; inset: 14px 0; width: 100%; height: calc(100% - 28px); overflow: visible; fill: none; opacity: 0.4; }
+  .b-sky-arc path { stroke-width: 3; stroke-linecap: round; stroke-dasharray: 0 9; vector-effect: non-scaling-stroke; }
+  .b-sky-sun { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: var(--sun); box-shadow: 0 0 0 8px color-mix(in srgb, var(--sun) 35%, transparent); }
+  .b-sky-sun[data-look="professional"] { width: 14px; height: 14px; margin: -7px 0 0 -7px; }
+  .b-sky-lantern { position: absolute; top: 0; width: 30px; height: 64px; transform-origin: 50% 0; }
+  .b-sky-puff { position: absolute; width: 46px; height: 46px; border-radius: 50%; opacity: 0.55; filter: blur(6px); }
+  .b-sky-mid { display: grid; justify-items: center; gap: 2px; text-align: center; }
+  .b-sky-mid p { font-size: 15px; font-weight: 600; color: var(--hero-soft); }
+  .b-sky-mid .b-sky-greeting { font-weight: 700; color: var(--hero-ink); }
+  .b-home-status { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 12px; border-radius: 9px; background: rgb(255 255 255 / 0.12); font-size: 14px; font-weight: 600; }
   .b-home-status::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--hero-soft); }
   .b-home-status[data-tone="good"]::before { background: #4fd394; }
   .b-home-status[data-tone="info"]::before { background: var(--hero-work); }
-  .b-home-hero-note { margin-top: 14px; border-radius: 13px; background: hsl(var(--card)); color: hsl(var(--foreground)); }
+  .b-sky[data-light] .b-home-status { background: rgb(255 255 255 / 0.45); }
+  .b-sky[data-light] .b-home-status[data-tone="good"]::before { background: #0b6b45; }
+  .b-sky[data-light] .phone-day-band { background: repeating-linear-gradient(90deg, rgb(20 32 58 / 0.14) 0 1px, transparent 1px calc(100% / var(--hours))), rgb(255 255 255 / 0.55); }
+  .b-sky[data-light] .phone-day-shift { box-shadow: inset 0 0 0 1.5px rgb(20 32 58 / 0.4); }
+  /* The sun is in the sky now, so "now" on the bar is a plain mark again. */
+  html[data-look="classic"] .b-sky .phone-day-now::before { width: 10px; height: 10px; top: -4px; left: -4px; box-shadow: none; }
+  html[data-look="classic"] .phone-hero.b-sky { padding-bottom: 36px; }
+  html[data-look="classic"] .b-sky::after { content: ""; position: absolute; inset: auto 0 -1px; height: 22px; border-radius: 24px 24px 0 0; background: hsl(var(--background)); }
+
+  .phone-hero .phone-hero-button.b-hold { position: relative; overflow: hidden; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .b-hold::before { content: ""; position: absolute; inset: 0; background: #ffc233; transform: scaleX(0); transform-origin: left; }
+  .b-hold[data-holding]::before { transform: none; }
+  .b-hold > span { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 9px; }
+  .phone-hero.b-sky[data-light] .phone-hero-button { background: #14203a; color: #fff; }
+  .b-sky[data-light] .b-hold::before { background: #2552bd; }
+
+  /* About 20px from the rounded edge to the first heading. */
+  html[data-look="classic"] .b-home-body { position: relative; margin-top: -8px; }
+  html[data-look="classic"] .b-home-body > :first-child { margin-top: 0; }
+
+  /* "Next up": one line down the side, a dot for each. */
+  .b-next { position: relative; display: grid; gap: 4px; }
+  .b-next::before { content: ""; position: absolute; left: 7px; top: 14px; bottom: 14px; width: 3px; border-radius: 2px; background: hsl(var(--muted)); }
+  .b-next li { position: relative; padding-left: 28px; }
+  .b-next li::before { content: ""; position: absolute; left: 0; top: 13px; width: 17px; height: 17px; border-radius: 50%; border: 4px solid hsl(var(--primary)); background: hsl(var(--card)); }
+  .b-next a { display: block; min-height: 44px; padding: 6px 4px; border-radius: 8px; }
+  .b-home-hero-note { margin-top: 14px; text-align: left; border-radius: 13px; background: hsl(var(--card)); color: hsl(var(--foreground)); }
   .b-home-hold { height: 126px; margin-top: 18px; border-radius: 14px; background: rgb(255 255 255 / 0.1); }
   .b-home-body > * { margin-top: 18px; min-width: 0; }
   .b-home-rows { display: grid; gap: 8px; }
@@ -34,11 +84,17 @@
   .b-home-bars { display: flex; gap: 6px; }
   .b-home-bars li { flex: 1; min-width: 0; text-align: center; font-size: 12.5px; }
   .b-home-bars .b-home-track { display: flex; flex-direction: column; justify-content: flex-end; height: 72px; margin-block: 4px; border-radius: 6px; background: hsl(var(--muted)); overflow: hidden; }
-  .b-home-bars i { display: block; background: hsl(var(--primary)); }
+  .b-home-bars i { display: block; height: 100%; transform-origin: bottom; background: hsl(var(--primary)); }
   .b-home-bars li[data-today] { font-weight: 700; }
   .b-home-bars .b-home-value { display: block; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .b-home-bars .b-home-day { display: block; color: hsl(var(--muted-foreground)); }
 }
 @media screen and (prefers-reduced-motion: no-preference) {
-  .b-home-bars i { transition: height 0.3s; }
+  .b-home-bars i { transition: transform 0.3s; }
+  .b-hold[data-holding]::before { transition: transform 0.6s linear; }
+  /* At most five seconds when Home opens, then still. */
+  .b-sky-lantern { animation: b-sway 1.6s ease-in-out 0s 3 alternate; }
+  .b-sky-puff { animation: b-puff 2.4s ease-out 1 both; }
 }
+@keyframes b-sway { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+@keyframes b-puff { from { transform: scale(0.1); opacity: 0; } 40% { opacity: 0.85; } to { transform: none; opacity: 0.55; } }

@@ -5,26 +5,25 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { BarChart3, CalendarPlus2, Clock, FileText, LogIn, LogOut, Megaphone, ClipboardList, Ticket as TicketIcon, TriangleAlert, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Link } from "react-router";
-import { hrInsightFactText } from "@timesheet/shared";
+import { hrInsightFactText, phoneLookOf } from "@timesheet/shared";
 import { useDismissed } from "../../../hooks/use-dismissed";
 import { dashboardAdminTiles } from "../../../lib/admin-tiles";
 import { dayOffWeight, dayStatusLookup } from "../../../lib/day-grid";
 import { formatDate, formatHours, formatNumber } from "../../../lib/format";
-import { HR_INSIGHTS_KEY, hrInsightsApi, useInsightsThere } from "../../../lib/hr-insights-api";
 import { localDateKey } from "../../../lib/local-day";
 import { longDate } from "../../../lib/local-moment";
 import { pageAllowed, useModuleAllowed } from "../../../lib/module-access";
 import { isLoggedStatus, likeForLikeWindow, summarisePersonalPeriod, type PersonalRow } from "../../../lib/personal-period";
 import { usePunchInGate } from "../../../lib/punch-in-gate";
 import { runInBackground } from "../../../lib/run-in-background";
+import { currentTheme, subscribeTheme } from "../../../lib/theme";
 import { useHrmsStatus } from "../../../lib/use-hrms";
 import { useWorkingDays } from "../../../lib/use-planning";
-import { attendanceApi, attendanceTeamApi } from "../../../services/attendance-api";
-import { reportApi, ticketApi, timesheetApi } from "../../../services/api";
+import { attendanceApi, attendanceTeamApi, type MyToday } from "../../../services/attendance-api";
+import { reportApi, timesheetApi } from "../../../services/api";
 import { HR_MY_ANNOUNCEMENTS_KEY, hrAnnouncementsApi } from "../../../services/hr-announcements-api";
-import { HR_MY_SURVEYS_KEY, hrSurveysApi } from "../../../services/hr-surveys-api";
 import { useAuthStore } from "../../../store/auth";
 import { CelebrationsStrip } from "../../attendance/Celebrations";
 import { GoalsGlanceCard } from "../../GoalsGlanceCard";
@@ -33,9 +32,20 @@ import { SetupChecklistCard } from "../../SetupChecklistCard";
 import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
 import { useApprovalSources } from "../../useApprovalSources";
-import { DayBar, Figures, Note, PhoneHero, PhoneItem, PhoneList, PhoneSection, Pill, SectionLink } from "../kit";
-import { canPunchIn, canPunchOut, daySentence, dayStatusWord, greeting, hasPunchDay, homeDay, homeSections, hourMinutes, onClockOf, todayOnClockOf } from "./logic";
+import { DayBar, dayWindow, Figures, Note, PhoneItem, PhoneList, PhoneSection, Pill, SectionLink } from "../kit";
+import { HoldButton } from "./HoldButton";
+import { canPunchIn, canPunchOut, clockOf, daySentence, dayStatusWord, greeting, hasPunchDay, homeDay, homeSections, hourMinutes, onClockOf, todayOnClockOf, type HomeDay } from "./logic";
+import { LookFace } from "./LookFace";
+import { NextUp } from "./NextUp";
+import { useHolidays, useHrBoard, useMyOpenTickets, useMySurveys } from "./reads";
+import { Rolling } from "./Rolling";
+import { useOfficeWeather, WeatherChip, WeatherCredit, WeatherOffer, WeatherSky, type HomeWeather } from "../weather";
+import { skyAt } from "./sky";
 import "./phone-home.css";
+
+// The drawing of the sky comes after the words: the head has its colour and its room without it.
+const SkyGround = lazy(() => import("./SkyArt").then((m) => ({ default: m.SkyGround })));
+const SunBand = lazy(() => import("./SkyArt").then((m) => ({ default: m.SunBand })));
 
 const SHOWN = 3;
 type Sections = ReturnType<typeof homeSections>;
@@ -68,54 +78,118 @@ function Failed({ what, onRetry }: Readonly<{ what: string; onRetry: () => unkno
 
 /* ---------------------------------- Head ---------------------------------- */
 
-function Hero({ now, sections }: Readonly<{ now: Date; sections: Sections }>) {
+/** The top bar stands on the same sky for as long as Home is on the screen. */
+function useSkyTopBar(top: string, ink: string): void {
+  useLayoutEffect(() => {
+    const root = document.documentElement.style;
+    root.setProperty("--hero-top", top);
+    root.setProperty("--hero-ink", ink);
+    return () => {
+      root.removeProperty("--hero-top");
+      root.removeProperty("--hero-ink");
+    };
+  }, [top, ink]);
+}
+
+function useSky(clock: Date) {
+  const user = useAuthStore((s) => s.user);
+  const theme = useSyncExternalStore(subscribeTheme, currentTheme, () => "light" as const);
+  const look = phoneLookOf(user?.phoneDesign, user?.appearance?.look) ?? "professional";
+  const hour = clock.getHours() + clock.getMinutes() / 60;
+  const sky = skyAt(look, theme === "dark", hour);
+  useSkyTopBar(sky.colours[0], sky.ink);
+  const vars = { "--hero-top": sky.colours[0], "--hero-ink": sky.ink, "--hero-soft": sky.soft, "--hero-work": sky.work, "--hero-now": sky.now } as CSSProperties;
+  return { look, hour, sky, vars };
+}
+
+/** Where "now" stands on the day bar, in percent. */
+function barPercent(day: HomeDay): number {
+  const { from, to } = dayWindow(day.shift, day.parts, day.now);
+  return ((day.now - from) / (to - from)) * 100;
+}
+
+/** The big figure: the time of day until the punch, then the hours at work. */
+function DayFigure({ data, day, clock }: Readonly<{ data: MyToday; day: HomeDay; clock: Date }>) {
+  const status = dayStatusWord(data);
+  const expected = day.expected ? `, of ${hourMinutes(day.expected)}` : "";
+  return (
+    <>
+      <span className="b-home-status" data-tone={status.tone} aria-live="polite">{status.label}</span>
+      <Rolling className="b-home-big" value={data.record ? hourMinutes(day.worked) : clockOf(clock.toISOString())} />
+      {data.record && <p>{`hours at work today${expected}`}</p>}
+      <p>{daySentence(data, clock)}</p>
+    </>
+  );
+}
+
+function PunchButton({ data }: Readonly<{ data: MyToday }>) {
+  const requestReopen = usePunchInGate((s) => s.requestReopen);
+  const out = usePunchOut();
+  if (canPunchIn(data)) {
+    return (
+      <HoldButton key="in" icon={<LogIn aria-hidden="true" />} onConfirm={() => requestReopen(true)}>
+        Hold to punch in
+      </HoldButton>
+    );
+  }
+  if (!canPunchOut(data)) return null;
+  return (
+    <HoldButton key="out" icon={<LogOut aria-hidden="true" />} disabled={out.isPending} onConfirm={() => out.mutate()}>
+      {out.isPending ? "Punching out…" : "Hold to punch out"}
+    </HoldButton>
+  );
+}
+
+function Hero({ now, sections, weather }: Readonly<{ now: Date; sections: Sections; weather: HomeWeather }>) {
   const user = useAuthStore((s) => s.user);
   const punchModule = useModuleAllowed("attendance.punch");
   const today = useMyToday();
-  const requestReopen = usePunchInGate((s) => s.requestReopen);
-  const out = usePunchOut();
   const data = hasPunchDay(today.data) ? todayOnClockOf(today.data, user?.timezone) : null;
   const clock = onClockOf(now, user?.timezone);
   const date = clock.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   const day = data ? homeDay(data, clock) : null;
-  const status = data ? dayStatusWord(data) : null;
+  const { look, hour, sky, vars } = useSky(clock);
+  const { greeting: festive } = useHolidays(data, clock);
   const loading = punchModule && today.isLoading;
   const failed = punchModule && today.isError && !today.data;
   return (
     <div data-tour="dashboard-overview">
-      <PhoneHero title={greeting(clock, user?.name)} text={data ? `${date}. ${daySentence(data, clock)}` : date}>
+      <header className="phone-hero b-sky" data-light={sky.light ? "" : undefined} style={vars}>
+        <Suspense fallback={null}>
+          <SkyGround look={look} sky={sky} />
+        </Suspense>
+        <div className="b-sky-who">
+          <LookFace look={look} />
+          <div className="min-w-0 flex-1">
+            <h1>{greeting(clock, user?.name)}</h1>
+            <p className="phone-hero-text">{date}</p>
+          </div>
+          <div className="b-sky-chip"><WeatherChip weather={weather.weather} label={weather.label} /></div>
+        </div>
+        <Suspense fallback={<div className="b-sky-band" data-look={look} />}>
+          <SunBand look={look} sky={sky} bar={day ? barPercent(day) : null} hour={hour} festival={festive?.festival} />
+        </Suspense>
+        {/* Over the sky, under the words. A sky with lanterns or colours has no weather. */}
+        {(!festive || festive.festival === "holiday") && <div className="b-sky-weather" aria-hidden="true"><WeatherSky weather={weather.weather} look={look} light={sky.light} /></div>}
+        <div className="b-sky-mid">
+          {data && day && <DayFigure data={data} day={day} clock={clock} />}
+          <div className="b-sky-note">{weather.note}</div>
+          {festive && <p className="b-sky-greeting">{festive.text}</p>}
+        </div>
         {loading && <div className="b-home-hold" aria-busy="true" aria-label="Loading your day" />}
         {failed && (
           <div className="b-home-hero-note">
             <Failed what="Your punch status" onRetry={() => today.refetch()} />
           </div>
         )}
-        {data && day && status && (
+        {data && day && (
           <>
-            <div className="b-home-figure">
-              <div>
-                <span className="b-home-big">{hourMinutes(day.worked)}</span>
-                <p>{day.expected ? `hours at work today, of ${hourMinutes(day.expected)}` : "hours at work today"}</p>
-              </div>
-              <span className="b-home-status" data-tone={status.tone} aria-live="polite">{status.label}</span>
-            </div>
             <DayBar shift={day.shift} parts={day.parts} now={day.now} label={day.label} />
-            {canPunchIn(data) && (
-              <Button className="phone-hero-button" onClick={() => requestReopen(true)}>
-                <LogIn aria-hidden="true" />
-                Punch in
-              </Button>
-            )}
-            {canPunchOut(data) && (
-              <Button className="phone-hero-button" disabled={out.isPending} onClick={() => out.mutate()}>
-                <LogOut aria-hidden="true" />
-                {out.isPending ? "Punching out…" : "Punch out"}
-              </Button>
-            )}
+            <PunchButton data={data} />
           </>
         )}
         {!data && !loading && !failed && sections.week && <LoggedToday log={sections.log} now={now} />}
-      </PhoneHero>
+      </header>
     </div>
   );
 }
@@ -129,7 +203,7 @@ function LoggedToday({ log, now }: Readonly<{ log: boolean; now: Date }>) {
     <>
       <div className="b-home-figure">
         <div>
-          <span className="b-home-big">{week.data ? formatHours(hours) : "—"}</span>
+          <Rolling className="b-home-big" value={week.data ? formatHours(hours) : "—"} />
           <p>logged today</p>
         </div>
       </div>
@@ -193,9 +267,8 @@ function Attention({ sections }: Readonly<{ sections: Sections }>) {
   const daily = useDailyNotice(sections);
   const hrms = useHrmsStatus();
   const newsAllowed = useModuleAllowed("announcements.read");
-  const surveysAllowed = useModuleAllowed("surveys.answer");
   const news = useQuery({ queryKey: HR_MY_ANNOUNCEMENTS_KEY, queryFn: hrAnnouncementsApi.mine, enabled: newsAllowed && hrms?.enabled.announcements === true, staleTime: 5 * 60_000, retry: false });
-  const surveys = useQuery({ queryKey: HR_MY_SURVEYS_KEY, queryFn: hrSurveysApi.mine, enabled: surveysAllowed && hrms?.enabled.surveys === true, staleTime: 5 * 60_000, retry: false });
+  const surveys = useMySurveys();
   const unread = (news.data?.items ?? []).filter((a) => !a.read || (a.needsConfirm && a.confirmedAt === null));
   const open = (surveys.data?.items ?? []).filter((s) => !s.answered);
   const notices: Notice[] = [
@@ -298,8 +371,7 @@ function Waiting() {
 /* --------------------------------- People --------------------------------- */
 
 function People() {
-  const there = useInsightsThere();
-  const dashboard = useQuery({ queryKey: [...HR_INSIGHTS_KEY, "dashboard", "THIS_MONTH"], queryFn: () => hrInsightsApi.dashboard("THIS_MONTH"), enabled: there, retry: false });
+  const { there, query: dashboard } = useHrBoard(true);
   const user = useAuthStore((s) => s.user);
   if (!there) return null;
   const d = dashboard.data;
@@ -365,12 +437,7 @@ function Workspace({ now, security }: Readonly<{ now: Date; security: boolean }>
 /* ------------------------------- My tickets ------------------------------- */
 
 function MyTickets() {
-  const user = useAuthStore((s) => s.user);
-  const tickets = useQuery({
-    queryKey: ["tickets", "for-dashboard", user?.id],
-    queryFn: () => ticketApi.list({ assigneeId: user!.id, status: "OPEN,IN_PROGRESS,IN_REVIEW,REOPENED" }),
-    enabled: Boolean(user?.id)
-  });
+  const tickets = useMyOpenTickets(true);
   const list = tickets.data ?? [];
   if (tickets.data && list.length === 0) return null;
   const overdue = list.filter((t) => t.slaBreachAt).length;
@@ -439,7 +506,7 @@ function MyWeek({ now, sections }: Readonly<{ now: Date; sections: Sections }>) 
       {rows.data && (
         <div className="phone-card">
           <p className="b-home-week-total">
-            <b>{formatHours(week.loggedHours)}</b>
+            <b><Rolling value={formatHours(week.loggedHours)} /></b>
             {target > 0 && <span>{`of ${target}h to date`}</span>}
           </p>
           <ul className="b-home-bars" aria-label="Logged hours by day">
@@ -447,7 +514,7 @@ function MyWeek({ now, sections }: Readonly<{ now: Date; sections: Sections }>) 
               <li key={d.key} data-today={d.key === to ? "" : undefined}>
                 <span className="b-home-value" aria-hidden="true">{d.key <= to ? Number(d.hours.toFixed(1)) : "\u00a0"}</span>
                 <span className="b-home-track" aria-hidden="true">
-                  <i style={{ height: `${(d.hours / top) * 100}%` }} />
+                  <i style={{ transform: `scaleY(${d.hours / top})` }} />
                 </span>
                 <span className="b-home-day">{d.date.toLocaleDateString(undefined, { weekday: "short" })}</span>
                 <span className="sr-only">{d.key <= to ? `${formatHours(d.hours)} on ${formatDate(d.key)}` : "Not yet"}</span>
@@ -467,11 +534,14 @@ export function PhoneHome() {
   const user = useAuthStore((s) => s.user);
   const now = useNow();
   const sections = homeSections(user);
+  const weather = useOfficeWeather();
   return (
     <div className="b-home">
-      <Hero now={now} sections={sections} />
+      <Hero now={now} sections={sections} weather={weather} />
       <div className="phone-cols b-home-body">
+        <WeatherOffer offer={weather.offer} />
         <Attention sections={sections} />
+        <NextUp now={now} tickets={sections.tickets} people={sections.people} />
         {sections.team && <TeamNow />}
         {sections.approvals && <Waiting />}
         {sections.people && <People />}
@@ -491,6 +561,7 @@ export function PhoneHome() {
             />
           </PhoneList>
         </PhoneSection>
+        {weather.weather && <WeatherCredit />}
       </div>
     </div>
   );

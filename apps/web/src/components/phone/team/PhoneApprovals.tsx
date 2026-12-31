@@ -8,6 +8,7 @@ import { Link } from "react-router";
 import { APPROVAL_TYPE_LABELS, waitingLabel, type ApprovalRow, type ApprovalSource, type ApprovalTab } from "../../../lib/my-approvals";
 import { serverMessage } from "../../../lib/payroll";
 import { markLabels, type ReviewMarks } from "../../../lib/review-marks";
+import { useFaceStatus } from "../../../lib/use-face-status";
 import { LeaversLine } from "../../exit-work/LeaversLine";
 import { Button } from "../../ui/button";
 import { EmptyState } from "../../ui/empty-state";
@@ -36,9 +37,16 @@ const marksOf = (row: ApprovalRow): ReviewMarks => ({ flags: (row.flags ?? []).f
 const labelsOf = (row: ApprovalRow) => markLabels(marksOf(row));
 const subjectOf = (row: ApprovalRow) => `${APPROVAL_TYPE_LABELS[row.type]}, ${row.subject}`;
 
+/** Which rows may be swiped: not an offer (it is a salary), and not a timesheet while approving asks for an identity check. */
+export function maySwipe(row: ApprovalRow, face: { requiredForApproval: boolean } | undefined): boolean {
+  if (row.type === "offer") return false;
+  return row.type !== "timesheet" || face?.requiredForApproval === false;
+}
+
 export function PhoneApprovals(p: Readonly<Props>) {
   // The key, not the row: what is known of a row can still grow while its sheet is open (who else is off that week).
   const [open, setOpen] = useState<string | null>(null);
+  const face = useFaceStatus().data;
   const sheets = p.rows.filter((r) => r.type === "timesheet");
   const { selected, toggle } = p.choice;
   const busy = p.busy || p.choice.pending;
@@ -59,7 +67,7 @@ export function PhoneApprovals(p: Readonly<Props>) {
         {p.rows.length > 0 && (
           <ul className="tm-rows" aria-label="Waiting for your decision">
             {p.rows.map((r) => (
-              <Waiting key={r.key} row={r} onOpen={() => setOpen(r.key)} selected={selected} busy={busy} onToggle={toggle} />
+              <Waiting key={r.key} row={r} approve={selected.size === 0 && maySwipe(r, face) ? r.approve : undefined} onOpen={() => setOpen(r.key)} selected={selected} busy={busy} onToggle={toggle} />
             ))}
           </ul>
         )}
@@ -78,7 +86,7 @@ export function PhoneApprovals(p: Readonly<Props>) {
   );
 }
 
-function Waiting({ row, onOpen, selected, busy, onToggle }: Readonly<{ row: ApprovalRow; onOpen: () => void; selected: ReadonlySet<string>; busy: boolean; onToggle: (id: string) => void }>) {
+function Waiting({ row, approve, onOpen, selected, busy, onToggle }: Readonly<{ row: ApprovalRow; approve?: () => void; onOpen: () => void; selected: ReadonlySet<string>; busy: boolean; onToggle: (id: string) => void }>) {
   const waited = waitingLabel(row.since, new Date());
   const pick = row.type === "timesheet" ? { label: `Select ${row.name}, ${row.subject}`, on: selected.has(idOf(row)), disabled: busy, toggle: () => onToggle(idOf(row)) } : undefined;
   return (
@@ -91,6 +99,8 @@ function Waiting({ row, onOpen, selected, busy, onToggle }: Readonly<{ row: Appr
       openLabel={`Open ${row.name}, ${subjectOf(row)}`}
       onOpen={onOpen}
       pick={pick}
+      approve={approve}
+      busy={busy}
     />
   );
 }

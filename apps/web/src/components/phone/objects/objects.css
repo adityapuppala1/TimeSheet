@@ -1,0 +1,39 @@
+/*
+ * The eight objects, the pictures of empty pages and the good news. Drawn only by the phone design. Movement is transform and opacity only,
+ * and none of it under reduced motion.
+ */
+@media screen {
+  .po { position: relative; display: inline-block; flex: none; width: var(--po-size, 104px); height: var(--po-size, 104px); perspective: 520px; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+  .po > span { position: absolute; inset: 0; transform-style: preserve-3d; transform: rotateX(var(--rx, 16deg)) rotateY(var(--ry, -26deg)); }
+  .po svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+
+  .pe { display: block; width: 176px; max-width: 100%; height: 122px; overflow: visible; }
+  .pe .s { fill: hsl(var(--card)); stroke: hsl(var(--foreground)); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+  .pe .l { fill: none; stroke: hsl(var(--foreground)); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  .pe .p { fill: hsl(var(--primary)); }
+  .pe .m { fill: hsl(var(--muted)); }
+  .pe .n { fill: var(--hero-now, #ffb224); }
+  .pe .t { fill: none; stroke: hsl(var(--primary-foreground)); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+  .pe .o { fill: hsl(var(--primary-foreground)); }
+
+  .po-news { position: fixed; z-index: 60; inset-inline: 16px; bottom: calc(92px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 14px; max-width: 360px; margin-inline: auto; padding: 12px 16px; border: 1px solid hsl(var(--border)); border-radius: 18px; background: hsl(var(--card)); color: hsl(var(--card-foreground)); box-shadow: 0 12px 32px rgb(0 0 0 / 0.24); pointer-events: none; }
+  .po-news .po { --po-size: 76px; }
+  .po-news b { display: block; font-size: 16px; line-height: 1.3; }
+  .po-news small { display: block; font-size: 14px; line-height: 1.35; color: hsl(var(--muted-foreground)); }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .po > span { transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+  .po-news { animation: po-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+  .po-news[data-kind="leave"] .po { animation: po-roll 1s cubic-bezier(0.3, 0.7, 0.3, 1) backwards; }
+  .po-news[data-kind="payslip"] .po { animation: po-drop 1.2s cubic-bezier(0.3, 0.7, 0.3, 1) backwards; }
+  .po-news[data-kind="ticket"] .po { animation: po-stamp 0.56s cubic-bezier(0.3, 0.7, 0.3, 1) backwards; }
+  .po-news[data-kind="week"] .po { animation: po-lift 0.8s cubic-bezier(0.3, 1.4, 0.4, 1) backwards; }
+  .po-news[data-kind="anniversary"] .po { animation: po-pop 0.9s cubic-bezier(0.3, 1.4, 0.4, 1) backwards; }
+  @keyframes po-in { from { opacity: 0; transform: translateY(20px); } }
+  @keyframes po-roll { from { transform: translateX(-240px) rotate(-14deg); } 70% { transform: translateX(12px) rotate(6deg); } }
+  @keyframes po-drop { from { transform: translateY(-190px) rotateY(0deg); } 55% { transform: translateY(0) rotateY(540deg); } 74% { transform: translateY(-22px) rotateY(660deg); } to { transform: translateY(0) rotateY(720deg); } }
+  @keyframes po-stamp { from { opacity: 0; transform: scale(2.1) rotate(-16deg); } 60% { opacity: 1; transform: scale(0.92) rotate(3deg); } }
+  @keyframes po-lift { from { opacity: 0; transform: translateY(40px) scale(0.6); } }
+  @keyframes po-pop { from { transform: scale(0.3) rotate(-30deg); } }
+}

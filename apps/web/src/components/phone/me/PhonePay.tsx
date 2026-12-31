@@ -2,6 +2,7 @@
 import { CircleHelp, Percent } from "lucide-react";
 import { HR_PAY_NOTE, HR_PAY_NOTE_WITH_SALARY, HR_PAY_REASON_LABELS, type HrMyPay, type HrSalaryMine } from "@timesheet/shared";
 import { Link } from "react-router";
+import { GoodNews } from "../objects/GoodNews";
 import { money } from "../../../lib/hr-pay";
 import { dayName, inr, monthName } from "../../../lib/hr-salary";
 import { useAuthStore } from "../../../store/auth";
@@ -66,6 +67,7 @@ export function PhoneSalary({ data }: Readonly<{ data: HrSalaryMine }>) {
   const [newest, ...earlier] = months;
   return (
     <div className="pm-page">
+      <GoodNews kind="payslip" items={data.months.map((m) => ({ id: m.month, done: true }))} />
       {newest ? <NewestMonth newest={newest} /> : <PhoneHead title="My salary" text="A month shows here once its salary run is approved. A trial never does." />}
       <TrialNote text={data.notChecked} />
       <ApprovalEnded text={data.approvalEnded} />

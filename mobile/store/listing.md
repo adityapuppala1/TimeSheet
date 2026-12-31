@@ -47,7 +47,7 @@ Good to know: single sign-on and push notifications are not in the app yet. Sign
 What the code does:
 
 - The app sends data to one place only: the workspace whose address the person entered. That server belongs to the person's company.
-- The app has no analytics, no advertising, no crash reporting and no other service. The publisher receives nothing.
+- The app has no analytics, no advertising, no crash reporting and no other service. The publisher receives nothing. The workspace's server may ask a weather service for a forecast; see Location below.
 - On the phone it keeps the addresses of the workspaces and whether each may use the camera and the location. The web view keeps the sign-in and the web app's settings. Nothing of this is backed up.
 - A downloaded file waits in the app's own folder until the person decides. "Cancel" and "Save" delete the app's copy. After "Open" it stays for about an hour, so that the other app can read it; it is deleted at the next download or start after that. On an iPhone it stays as long after saving, too. Removing a workspace deletes them all.
 - Everything is sent encrypted.
@@ -60,7 +60,7 @@ What the code does:
 | Does the app collect or share data? | Collects: yes. Shares: no |
 | Personal info (name, email, employee data) | Yes. For the app's functions and account management |
 | Financial info (payslips, bank account, if the company uses them) | Yes. App functions |
-| Location, rough and exact | Yes, optional. Only when the person punches in or sets a work site, and says yes |
+| Location, rough and exact | Yes, optional. Only when the person punches in, sets a work site or asks for the weather where they are, and says yes. For the weather, the workspace's server passes a position rounded to about 11 km, without a name, to MET Norway. **Owner:** check with your counsel whether that is "shared" |
 | Photos, files and documents | Yes, optional. Those the person uploads |
 | Messages (chat and comments) | Yes. App functions |
 | Face check picture | Yes, optional, if the company switched it on. **Owner:** check with your counsel, it is biometric data |
@@ -78,5 +78,5 @@ above, linked to the person, not used for tracking. **Owner:** decide this, and 
 | --- | --- |
 | Internet | To reach the workspace |
 | Camera | A photo to upload, and the face check. Asked when first used, and for the face check by each workspace on its own |
-| Location | Where somebody punches in, and to set a work site. Asked when first used, by each workspace on its own |
+| Location | Where somebody punches in, to set a work site, and for the weather on Home if the person chooses it (rounded to about 11 km). Asked when first used, by each workspace on its own |
 | Photos, add only (iPhone) | To save a downloaded picture |

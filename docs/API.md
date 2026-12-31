@@ -207,6 +207,13 @@ The workspace's own logo and display name — what makes the product read as the
 - `GET /branding/phone-design`, `PUT /branding/phone-design` `{ enabled, look, fixed }` — SUPER_ADMIN. The new phone design: on or off,
   the look people start with (`professional` or `classic`), and whether it holds for everybody. Everybody else gets it with
   their own session, as `phoneDesign`. Audited.
+- `POST /weather` — anybody signed in. The weather on the phone Home: `{}` for the caller's own work site or the office, or
+  `{ latitude, longitude }` of their phone, rounded to one decimal there and again here. A body and not the address, so that it is in no access log.
+  Answers `{ code, temperature, night, note?, at }` or 204: off, no place, or no forecast younger than six hours. `code`: `clear`, `cloud`,
+  `rain`, `fog`, `heat`, `snow`, `storm`. `note`: `RAIN_AT_END` or `SNOW_AT_END` (when the caller's shift ends today), `HEAT` (until), `STORM` (from), each with
+  `at`. 422 `WEATHER_BAD_PLACE`; 429 `WEATHER_TOO_MANY_PLACES` after six new places in an hour. A phone's position is never stored.
+- `GET /weather/settings`, `PUT /weather/settings` `{ enabled, office: { latitude, longitude } | null }` — SUPER_ADMIN. 409 `WEATHER_NO_CONTACT`
+  while the server has no `WEATHER_CONTACT`. Everybody else gets `weather: true | false` with their own session. Audited, without the position.
 - `PATCH /branding` `{ displayName }` — SUPER_ADMIN; `null`/empty restores the product name.
 
 **Why the read half is unauthenticated, and why the bytes are not under `/uploads`:** the logo has

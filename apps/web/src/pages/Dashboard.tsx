@@ -87,6 +87,7 @@ import { homeModules } from "../lib/home-modules";
 import { useChangesOn } from "../lib/use-changes-on";
 import { Show } from "../components/access/Show";
 import { useCardLayout } from "../lib/use-media-query";
+import { usePhoneFrame } from "../lib/phone-look";
 import { useWorkingDays } from "../lib/use-planning";
 import { clampGridRange, dayOffWeight, dayStatusLookup, laneLabel, type DayStatusLookup } from "../lib/day-grid";
 import { STATUS_META } from "../lib/attendance-status";
@@ -1822,7 +1823,9 @@ function ProjectRollup({
   audience: string | null;
 }) {
   // Cards or table — only one of them is rendered. See useCardLayout for the measurement.
-  const cardLayout = useCardLayout();
+  // The phone design draws cards up to the width of its own frame: ten columns do not fit a small tablet either.
+  const phone = usePhoneFrame();
+  const cardLayout = useCardLayout() || phone;
   const [page, setPage] = useState(1);
   const rows = rollup?.projects ?? [];
   const showChanges = Boolean(rollup?.totals.changes);
@@ -1962,7 +1965,7 @@ function ProjectRollup({
             )}
 
             {cardLayout && (
-              <div className="grid gap-2">
+              <div className={cn("grid gap-2", phone && "sm:grid-cols-2")}>
                 {pageRows.map((row) => {
                   const approvedPct = row.monthHours > 0 ? Math.round((row.approvedHours / row.monthHours) * 100) : null;
                   const ticketTotal = row.tickets.open + row.tickets.closed;

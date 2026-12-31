@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CalendarX2, CheckCircle2, Circle, Clock, Loader2, LogOut, MapPin, Plane, ScanFace, X } from "lucide-react";
 import { durationText, minutesLate } from "../lib/attendance-status";
+import { buzz } from "../lib/phone-motion";
 import { cn } from "../lib/utils";
 import { Link, useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -216,6 +217,7 @@ export function usePunchOut(onChanged?: () => void) {
     mutationFn: attendanceApi.punchOut,
     onSuccess: (result) => {
       toast.success(result.updated ? "Punched out" : "You were already punched out");
+      if (result.updated) buzz("done");
       // Punch/leave guard: a day well short of the expected length gets a half-day suggestion. Never applied for them.
       if (result.updated) {
         runInBackground(
@@ -457,6 +459,7 @@ export function PunchInSteps({
       setPunchedAt(result.record.punchInAt);
       setSiteLabel(result.record.siteLabel ?? null);
       setPhase("done");
+      buzz("done");
       runInBackground(queryClient.invalidateQueries({ queryKey: MY_TODAY_QUERY_KEY }));
     },
     onError: (err: unknown) => {

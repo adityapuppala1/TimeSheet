@@ -4,11 +4,12 @@
  * WHO renders this: pages/Login.tsx, where usePhoneSignIn() says so.
  */
 import { Mail } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { isStoreApp, STORE_APP_WORKSPACES } from "../../../lib/pwa/install";
 import { radioIndexForKey } from "../../../lib/radio-group-keys";
 import { ssoErrorMessage } from "../../../lib/sso-error";
+import { useMediaQuery } from "../../../lib/use-media-query";
 import { LOCAL_METHODS, SSO_PROVIDER_META, type LdapSignIn, type SignIn } from "../../../lib/use-sign-in";
 import { apiUrl } from "../../../services/api";
 import type { SealState } from "../../auth/FingerprintSignIn";
@@ -18,36 +19,8 @@ import { Checkbox } from "../../ui/checkbox";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "../../ui/form";
 import { Label } from "../../ui/label";
 import { Skeleton } from "../../ui/skeleton";
-import { litPart, near, sunAt } from "./globe";
+import { PhoneGlobe } from "../globe/PhoneGlobe";
 import { CodeInput, IconInput, PasswordInput, Problem, SignInPage } from "./parts";
-
-const R = 108;
-/** A line for each time zone, the amber one is this phone's; the lit half is the daylight of this moment. */
-function Globe() {
-  const [now] = useState(() => new Date());
-  const here = (-now.getTimezoneOffset() / 60) * 15;
-  const view = here + 24;
-  const lit = litPart(sunAt(now), view, R);
-  const line = (lon: number) => {
-    const beside = Math.sin((near(lon - view) * Math.PI) / 180) * R;
-    return `M0 ${-R}A${Math.abs(beside).toFixed(1)} ${R} 0 0 ${beside > 0 ? 1 : 0} 0 ${R}`;
-  };
-  const zones = Array.from({ length: 24 }, (_, i) => i * 15).filter((lon) => Math.abs(near(lon - view)) < 89);
-  return (
-    <svg className="signin-globe" viewBox="-112 -112 224 224" aria-hidden="true">
-      <circle className="signin-sea" r={R} />
-      <path className="signin-lit" d={lit.d} transform={`rotate(${lit.turn.toFixed(1)})`} />
-      {zones.map((lon) => <path key={lon} className="signin-line" d={line(lon)} />)}
-      {[-60, -30, 0, 30, 60].map((lat) => {
-        const x = Math.cos((lat * Math.PI) / 180) * R;
-        const y = -Math.sin((lat * Math.PI) / 180) * R;
-        return <path key={lat} className="signin-line" d={`M${-x} ${y}H${x}`} />;
-      })}
-      <circle className="signin-line" r={R} />
-      <path className="signin-here" d={line(here)} />
-    </svg>
-  );
-}
 
 /** The app's own mark, for a workspace without a logo. */
 const Mark = () => (
@@ -206,6 +179,8 @@ function CodePage({ step }: Readonly<{ step: MfaStep }>) {
 
 export function PhoneSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
   const [params] = useSearchParams();
+  // Beside the form the head is the whole height, and the globe is larger.
+  const beside = useMediaQuery("(min-width: 640px)");
   if (signIn.mfa.asked) return <CodePage step={signIn.mfa} />;
   const { workspaceLogo, workspaceName, methodsLoading, ssoProviders, passwordEnabled, ldapEnabled, bothLocalMethods, showPasswordForm, showLdapForm } = signIn;
   const ssoProblem = ssoErrorMessage(params.get("sso_error"));
@@ -213,11 +188,11 @@ export function PhoneSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
   return (
     <div className="signin">
       <header className="signin-hero">
-        <Globe />
         <Link to="/" className="signin-home focus-ring">
           {workspaceLogo ? <img src={workspaceLogo} alt="" /> : <Mark />}
           <span>{workspaceName}</span>
         </Link>
+        <PhoneGlobe size={beside ? 360 : 270} className="signin-globe" />
       </header>
       <main className="signin-body">
         <h1>Sign in</h1>

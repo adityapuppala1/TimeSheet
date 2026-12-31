@@ -34,7 +34,10 @@ import { Label } from "../../components/ui/label";
 import { Switch } from "../../components/ui/switch";
 import { TableCell } from "../../components/ui/table";
 import { formatCount } from "../../lib/console-format";
+import { useCardLayout } from "../../lib/use-media-query";
 import { cn } from "../../lib/utils";
+import "./console-cards.css";
+import { nameCells } from "./console-cards";
 import type { DeletionBlocker, OrgStatus } from "../../services/platform-admin-api";
 
 /* ----------------------------------------------------------------------------------------- */
@@ -168,6 +171,17 @@ export function Toolbar({ children, className }: { children: ReactNode; classNam
  * `<TableBody>` / `<TableRow>` components, so nothing at the call site changes.
  */
 export function ConsoleTable({ minWidth = 900, children, className }: { minWidth?: number; children: ReactNode; className?: string }) {
+  // Below 640px every row is a card (console-cards.css). The cells are told their headings, and the table its roles again.
+  const cards = useCardLayout();
+  const table = useRef<HTMLTableElement>(null);
+  useEffect(() => {
+    const el = table.current;
+    if (!cards || !el) return;
+    nameCells(el);
+    const watch = new MutationObserver(() => nameCells(el));
+    watch.observe(el, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [cards]);
   return (
     /*
      * `relative` is load-bearing, not decoration. A `sr-only` label inside a button in the last
@@ -178,10 +192,10 @@ export function ConsoleTable({ minWidth = 900, children, className }: { minWidth
      * bug the responsive spec caught on /platform-admin/backups. Positioning the wrapper makes it
      * the containing block, and the hidden label scrolls with the table like everything else.
      */
-    <div className={cn("relative min-w-0 overflow-x-auto rounded-lg border border-border", className)}>
+    <div className={cn("console-table relative min-w-0 overflow-x-auto rounded-lg border border-border", className)}>
       {/* Inline style, not `min-w-[${minWidth}px]`: Tailwind's JIT only compiles class names it can
           read as literals in the source, so a class built from a prop would generate no CSS. */}
-      <table className="w-full caption-bottom text-sm" style={{ minWidth }}>
+      <table ref={table} data-cards={cards || undefined} className="w-full caption-bottom text-sm" style={{ minWidth: cards ? undefined : minWidth }}>
         {children}
       </table>
     </div>

@@ -27,6 +27,7 @@ import { usePhoneFrame } from "../lib/phone-look";
 import { APPROVAL_TYPE_LABELS, approvalFilterTabs, waitingLabel, type ApprovalDecision as Decision } from "../lib/my-approvals";
 import { useApprovalSources } from "../components/useApprovalSources";
 import { serverMessage } from "../lib/payroll";
+import { buzz } from "../lib/phone-motion";
 import { runInBackground } from "../lib/run-in-background";
 
 interface Rejecting {
@@ -49,6 +50,7 @@ export function MyApprovalsPage() {
     onSuccess: (_r, v) => {
       toast.success(`${v.decision.what} ${v.verdict === "APPROVE" ? "approved" : "rejected"}`);
       setRejecting(null);
+      buzz(v.verdict === "APPROVE" ? "approved" : "done");
     },
     onError: (err: unknown) => toast.error("Could not record that decision", { description: serverMessage(err, "Try again.") }),
     onSettled: (_r, _e, v) => {

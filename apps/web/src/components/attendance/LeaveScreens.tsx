@@ -65,6 +65,7 @@ import { usePhoneFrame } from "../../lib/phone-look";
 import { LeaveForm, LeaveSent } from "../phone/time/LeaveForm";
 import { LeaveRequests } from "../phone/time/LeaveRequests";
 import { daysAfterPick } from "../phone/time/model";
+import { buzz } from "../../lib/phone-motion";
 
 const serverMessage = (err: unknown, fallback: string) => (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
 
@@ -501,6 +502,7 @@ export function ApplyLeave({ onClose }: Readonly<{ /** Phone: "Done" or "Withdra
     mutationFn: () => leaveApi.apply(applyPayload({ leaveTypeId: typeId, startDate: start, endDate: end, startHalf, endHalf, ...purposePart, document: doc }, reason)),
     onSuccess: (r) => {
       toast.success(r.autoApproved ? "Leave approved" : "Request sent", { description: r.autoApproved ? "It is on your calendar." : "Your approver has been notified." });
+      buzz("done");
       runInBackground(queryClient.invalidateQueries({ queryKey: ["leave"] }));
       if (phone) {
         setSent({ id: r.request.id, autoApproved: r.autoApproved, what: `${r.request.leaveType.name}, ${requestRangeText(r.request)}`, approver: p?.approver?.name ?? null });

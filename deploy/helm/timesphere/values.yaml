@@ -326,6 +326,13 @@ installableApp:
   # false removes the app's service worker from every browser at its next visit.
   serviceWorker: true
 
+# The weather on the phone Home, from MET Norway. The pods need api.met.no on port 443.
+weather:
+  # A real email address or https:// website of yours, which they ask for. Empty = no weather.
+  contact: ""
+  # Only for a cache of your own in front of it.
+  apiUrl: ""
+
 # Rotating file logs. Empty logDir = OFF, which is the right default on Kubernetes: stdout is
 # what `kubectl logs` and every cluster log shipper already collect, and files inside a pod are
 # lost on restart. Set logDir only when it points at a mounted, retained volume.

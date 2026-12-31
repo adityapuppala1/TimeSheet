@@ -11,7 +11,9 @@
  */
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { lazy, Suspense, useEffect } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { lazy, pageKey, routesAre } from "./components/phone/move/lazy-page";
+import { PageOutline } from "./components/phone/move/PageOutline";
 import { AppLoader } from "./components/ui/app-loader";
 import { createBrowserRouter, Navigate, RouterProvider, useLocation, useSearchParams } from "react-router";
 import { permissions, type Permission, type PlatformRole } from "@timesheet/shared";
@@ -630,6 +632,7 @@ const router = createBrowserRouter([
   { path: "/reactivate/:token", element: <PageShell><ReactivatePage /></PageShell> }
   ] }
 ]);
+routesAre(router.routes);
 
 const goTo = (path: string) => runInBackground(router.navigate(path));
 
@@ -842,17 +845,30 @@ function RequirePlatformRole({ allowed, children }: { allowed: PlatformRole[]; c
   return children;
 }
 
+/** The same question as usePhoneFrame(), asked at one moment. */
+const onPhone = () => Boolean(document.documentElement.dataset.look && document.querySelector(".phone-stage") && window.matchMedia("(max-width: 1023.98px)").matches);
+
 function PageShell({ children }: { children: ReactNode }) {
+  // In the phone design a new page gets its own boundary, so its outline shows at once instead of the old page standing still.
+  // Asked only when the page changes, so that turning a tablet does not start the page anew.
+  const page = pageKey(children);
+  const [shown, setShown] = useState({ page, phone: onPhone() });
+  if (shown.page !== page) setShown({ page, phone: onPhone() });
   return (
     <Suspense
+      key={shown.phone ? page : 0}
       // The generic skeleton this replaced was a stack of grey bars matching no page in the app,
       // so every lazy route flashed one layout on its way to a different one. A loader that does
       // not pretend to be the page is more honest than a placeholder shaped like the wrong one.
       // In-card <Skeleton>s are unaffected and still correct — see components/ui/app-loader.tsx.
       fallback={
-        <div className="mx-auto w-full max-w-5xl p-4 sm:p-6">
-          <AppLoader label="Loading…" />
-        </div>
+        shown.phone ? (
+          <PageOutline />
+        ) : (
+          <div className="mx-auto w-full max-w-5xl p-4 sm:p-6">
+            <AppLoader label="Loading…" />
+          </div>
+        )
       }
     >
       {children}

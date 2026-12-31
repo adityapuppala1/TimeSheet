@@ -13,6 +13,7 @@ import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Textarea } from "./ui/textarea";
 import { toast } from "./ui/toaster";
+import { buzz } from "../lib/phone-motion";
 
 export function useBulkTimesheetDecision(selected: ReadonlySet<string>, clear: () => void) {
   const queryClient = useQueryClient();
@@ -31,6 +32,7 @@ export function useBulkTimesheetDecision(selected: ReadonlySet<string>, clear: (
     mutationFn: (payload: Parameters<typeof timesheetApi.decideBulk>[0]) => timesheetApi.decideBulk(payload),
     onSuccess: ({ done, failed }, variables) => {
       const verb = variables.decision === "approve" ? "Approved" : "Rejected";
+      if (done > 0) buzz(variables.decision === "approve" ? "approved" : "done");
       if (failed.length > 0) {
         // Named, not summarised: a refused row usually means its status changed under the
         // reviewer, which is worth knowing rather than hiding in a count.

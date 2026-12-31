@@ -57,6 +57,7 @@ import { Skeleton } from "../components/ui/skeleton";
 import { usePhoneFrame } from "../lib/phone-look";
 import { MissedDayReasonFields } from "../components/MissedDayReasonFields";
 import { missedReasonProblem, readMissedDayRefusal, type MissedReasonOption } from "../lib/missed-day-reason";
+import { buzz } from "../lib/phone-motion";
 
 const PhoneTimesheet = lazy(() => import("../components/phone/timesheet/PhoneTimesheet"));
 
@@ -497,6 +498,7 @@ export function Timesheet() {
           ? "You can resume editing from History."
           : "Your manager has been notified for approval."
       });
+      buzz("done");
     },
     onError: (error: any, variables) => {
       // The server's missed-day refusal becomes the prompt, with the options it sent.

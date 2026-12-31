@@ -40,6 +40,20 @@ function snoozedUntil(userId: string): number {
   return Number.isFinite(value) ? value : 0;
 }
 
+type FaceStatus = ReturnType<typeof useFaceStatus>["data"];
+
+// Only ever the enrolled-but-thin case. Not-enrolled is OnboardingGate's job (it blocks, because
+// that one genuinely stops work), and a stale model is a different ask with different wording.
+const thinModel = (s: FaceStatus): boolean =>
+  Boolean(s?.enabled && s.enrolled && !s.needsReEnrollment && s.needsBetterEnrollment && (s.requiredForTimesheet || s.requiredForTicket || s.requiredForApproval));
+
+/** Whether this prompt is about to open, or not known yet: the phone's welcome waits for it, so two dialogs never stand on each other. */
+export function useFacePromptDue(userId: string | undefined): boolean {
+  const status = useFaceStatus(Boolean(userId));
+  if (!userId || status.isPending) return true;
+  return thinModel(status.data) && Date.now() >= snoozedUntil(userId);
+}
+
 export function FaceModelUpgradePrompt() {
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
@@ -47,17 +61,7 @@ export function FaceModelUpgradePrompt() {
   const [open, setOpen] = useState(false);
   const [started, setStarted] = useState(false);
 
-  const s = status.data;
-  // Only ever the enrolled-but-thin case. Not-enrolled is OnboardingGate's job (it blocks, because
-  // that one genuinely stops work), and a stale model is a different ask with different wording.
-  const eligible = Boolean(
-    user &&
-      s?.enabled &&
-      s.enrolled &&
-      !s.needsReEnrollment &&
-      s.needsBetterEnrollment &&
-      (s.requiredForTimesheet || s.requiredForTicket || s.requiredForApproval)
-  );
+  const eligible = Boolean(user) && thinModel(status.data);
 
   useEffect(() => {
     if (!eligible || !user) return;
@@ -103,7 +107,7 @@ export function FaceModelUpgradePrompt() {
             Your identity checks are failing for a fixable reason
           </DialogTitle>
           <DialogDescription>
-            Your face model holds {s!.templateCount === 1 ? "a single angle" : "two angles"}, captured before guided
+            Your face model holds {status.data?.templateCount === 1 ? "a single angle" : "two angles"}, captured before guided
             training existed. Checks taken from any other angle score just under the bar, which is why they come back
             as "no match" no matter how many times you retry. Four quick head positions replaces the whole reference
             set — about fifteen seconds.

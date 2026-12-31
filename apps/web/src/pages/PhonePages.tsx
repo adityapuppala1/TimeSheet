@@ -11,6 +11,7 @@ import type { RoleName } from "@timesheet/shared";
 import { useAccountActions } from "../components/AccountMenu";
 import { navLabel, NavLinkRow, SECTION_ORDER, useVisibleNav } from "../components/Sidebar";
 import { AnimatedThemeToggler } from "../components/ui/animated-theme-toggler";
+import { PhoneGlobe } from "../components/phone/globe/PhoneGlobe";
 import { MeFigures, MeHero, MeSections } from "../components/phone/me/MeParts";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
@@ -115,7 +116,12 @@ export function PhoneAllPages() {
         <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" />
         <Input type="search" className="h-[48px] bg-card pl-11" placeholder="Find a page" aria-label="Find a page" value={text} onChange={(e) => setText(e.target.value)} />
       </div>
-      {found.length === 0 && <p role="status" className="py-6 text-center text-muted-foreground">No page has “{text.trim()}” in its name.</p>}
+      {found.length === 0 && (
+        <div className="grid justify-items-center gap-3 py-6 text-center">
+          <PhoneGlobe size={112} still />
+          <p role="status" className="text-muted-foreground">No page has “{text.trim()}” in its name.</p>
+        </div>
+      )}
       {[undefined, ...SECTION_ORDER].map((section) => {
         const rows = found.filter((item) => item.section === section);
         if (rows.length === 0) return null;

@@ -6,6 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { CalendarClock, ChevronLeft, ChevronRight, CircleAlert, Eraser, History, Plus, Save, Send } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import { GoodNews } from "../objects/GoodNews";
+import { weekSent } from "../objects/news";
 import { useTimesheetDecision } from "../../useTimesheetDecision";
 import { Button } from "../../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../ui/dialog";
@@ -110,6 +112,7 @@ export default function PhoneTimesheet(p: Readonly<PhoneTimesheetProps>) {
         </div>
       ) : (
         <>
+          {entries.data !== undefined && <GoodNews kind="week" items={[{ id: from, done: weekSent(rows) }]} />}
           {p.view === "day" && <DayView {...p} week={week} rows={rows} known={known} canAdd={canAdd} />}
           {p.view === "week" && <WeekView {...p} week={week} rows={rows} known={known} short={short} decision={decision} />}
         </>

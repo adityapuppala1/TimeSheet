@@ -17,13 +17,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/min";
 import { Bell, CalendarDays, Camera, Check, ImageOff, KeyRound, Laptop, Loader2, Lock, LogOut, Monitor, Moon, Palette, Rows3, Rows4, Save, Shield, ShieldCheck, Smartphone, Sun, Tablet, Trash2, UserRound } from "lucide-react";
-import { lazy, Suspense, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useMemo, useState, useSyncExternalStore } from "react";
 import { useLocation } from "react-router";
 import { useBuddyShell } from "../lib/buddy-shell";
-import { ACCENT_IDS, ACCENT_PALETTES, DEFAULT_ACCENT, DEFAULT_DENSITY, type AccentId, type AppearancePreference, type Density, type PhoneLook, phoneLookOf } from "@timesheet/shared";
+import { ACCENT_IDS, ACCENT_PALETTES, DEFAULT_ACCENT, DEFAULT_DENSITY, type AccentId, type Density, phoneLookOf } from "@timesheet/shared";
 import { AppearanceSwitches, SignOutButton } from "../components/phone/self/AccountRows";
 import { SettingSheet } from "../components/phone/self/SettingSheet";
 import { usePhoneFrame } from "../lib/phone-look";
+import { useSaveAppearance } from "../lib/use-appearance-save";
 import { LookPicker } from "../components/settings/LookPicker";
 import { applyAccent, applyDensity, applyMode, currentAccent, currentDensity, currentMode, subscribeTheme, type ThemeMode } from "../lib/theme";
 import { useSendOnce } from "../lib/use-send-once";
@@ -59,6 +60,8 @@ import { useAuthStore } from "../store/auth";
 import { runInBackground } from "../lib/run-in-background";
 import { useHrmsStatus } from "../lib/use-hrms";
 import { MyHrProfilePage } from "./MyHrProfile";
+import { VibrationSwitch } from "../components/phone/move/VibrationSwitch";
+import { WeatherChoice } from "../components/phone/weather";
 import { IfModule } from "../components/access/IfModule";
 
 /** `unknown` gets the laptop too: the parser refuses to guess, and a question-mark glyph would
@@ -554,6 +557,8 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
 
         <SettingSheet icon={Palette} title="Look and theme" text="Theme, look, accent colour and density">
           <AppearanceCard />
+          <VibrationSwitch />
+          <WeatherChoice />
         </SettingSheet>
 
         <IfModule module="leave.calendar_feed">
@@ -794,30 +799,16 @@ function PrivateDevicesCard() {
  */
 export function AppearanceCard() {
   const phone = usePhoneFrame();
-  const setUser = useAuthStore((s) => s.setUser);
   const user = useAuthStore((s) => s.user);
   const design = user?.phoneDesign;
   const ownLook = user?.appearance?.look;
   const look = phoneLookOf(design, ownLook);
-  const turn = useRef(0);
   const mode = useSyncExternalStore(subscribeTheme, currentMode, () => "system" as ThemeMode);
   const accent = useSyncExternalStore(subscribeTheme, currentAccent, () => DEFAULT_ACCENT);
   const density = useSyncExternalStore(subscribeTheme, currentDensity, () => DEFAULT_DENSITY);
   const previewTheme = typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "light";
 
-  const save = useMutation({
-    // One after the other, and only the answer to the last one counts: an earlier answer still has the choice before.
-    scope: { id: "appearance" },
-    onMutate: () => ({ turn: ++turn.current }),
-    mutationFn: (appearance: AppearancePreference) => authApi.updateProfile({ appearance }),
-    onSuccess: (updated, _sent, mine) => {
-      if (mine.turn === turn.current) setUser(updated);
-    },
-    onError: (err: any) =>
-      toast.error("Applied here, but not saved to your profile", {
-        description: err?.response?.data?.message ?? "It will not follow you to another device until it saves."
-      })
-  });
+  const { save, chooseLook } = useSaveAppearance();
 
   const chooseMode = (next: ThemeMode) => {
     applyMode(next);
@@ -830,12 +821,6 @@ export function AppearanceCard() {
   const chooseDensity = (next: Density) => {
     applyDensity(next);
     save.mutate({ mode, accent, density: next, look: ownLook });
-  };
-  const chooseLook = (next: PhoneLook) => {
-    const appearance = { mode, accent, density, look: next };
-    // What is on the screen, not what was saved: setUser paints it, and an accent chosen a moment ago may still be on its way.
-    if (user) setUser({ ...user, appearance });
-    save.mutate(appearance);
   };
 
   const densities: Array<{ value: Density; label: string; hint: string; Icon: typeof Rows3 }> = [

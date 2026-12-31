@@ -69,6 +69,25 @@
 
   .phone-pull { position: fixed; z-index: 29; top: calc(env(safe-area-inset-top) + 12px); left: 50%; width: 40px; height: 40px; margin-left: -20px; display: grid; place-items: center; border-radius: 50%; color: hsl(var(--primary)); background: hsl(var(--card)); border: 1px solid hsl(var(--border)); box-shadow: 0 4px 14px rgb(13 35 40 / 0.16); pointer-events: none; }
 
+  /* The frame of the next page (move/ghost.ts): under the top bar and the menu, over the old page. */
+  .phone-ghost { position: fixed; z-index: 28; inset: calc(56px + env(safe-area-inset-top)) 0 var(--phone-nav) 0; display: grid; align-content: start; gap: 12px; padding: 8px 16px; background: hsl(var(--background)); }
+  .phone-ghost > i { height: 96px; border-radius: var(--radius); background: hsl(var(--muted)); }
+  .phone-ghost > i:first-child { height: 32px; width: 50%; }
+  /* Scrolling down, the iPhone bar makes room to read. It stays large enough to press, and comes back for a keyboard. */
+  html[data-os="apple"] .phone-nav[data-mobile-nav] .phone-nav-row { transform-origin: 50% 100%; }
+  html[data-os="apple"] .phone-nav[data-mobile-nav][data-small]:not(:focus-within) .phone-nav-row { transform: translateY(4px) scale(0.84); }
+  html[data-os="apple"] .phone-nav[data-small]:not(:focus-within) a > span:nth-of-type(1) { opacity: 0; }
+  html[data-os="apple"] .phone-nav[data-small]:not(:focus-within) a > svg { transform: translateY(9px); }
+
+  /* Swipe right to approve (move/SwipeApprove.tsx). The word waits left of the row and comes in with it. */
+  html[data-look] [data-swipe] { position: relative; touch-action: pan-y pinch-zoom; }
+  .phone-swipe-tag { display: none; position: absolute; top: -1px; bottom: -1px; right: 100%; width: 100%; align-items: center; justify-content: flex-end; gap: 8px; padding-right: 14px; border-radius: inherit; font-weight: 700; color: #fff; background: #4b5a63; }
+  .phone-swipe-tag svg { width: 20px; height: 20px; }
+  [data-swiping] > .phone-swipe-tag { display: flex; }
+  /* The green stays inside the list or box the card lies in. */
+  html[data-look] :has(> [data-swiping]) { overflow-x: clip; }
+  [data-armed] > .phone-swipe-tag, [data-swiping="sent"] > .phone-swipe-tag { background: #11703f; }
+
   /* Buttons, tabs: nothing to press is smaller than a finger. */
   html[data-look] button[data-size="sm"], html[data-look] a[data-size="sm"] { min-height: 44px; padding-inline: 14px; font-size: 14px; }
   html[data-look] [role="tablist"][data-orientation="horizontal"] { height: auto; min-height: 50px; border-radius: 14px; }
@@ -109,6 +128,7 @@
 @media screen and (min-width: 640px) and (max-width: 1023.98px) {
   html[data-look], html[data-look][data-os="apple"] { --phone-bar: 0px; }
   .phone-stage { padding-left: calc(84px + env(safe-area-inset-left)); }
+  .phone-ghost { left: calc(84px + env(safe-area-inset-left)); bottom: 0; }
   .phone-body { padding: 12px 20px 32px; }
   .phone-nav { inset: 0 auto 0 0; width: calc(84px + env(safe-area-inset-left)); padding: env(safe-area-inset-top) 0 calc(14px + env(safe-area-inset-bottom)) env(safe-area-inset-left); display: flex; flex-direction: column; align-items: center; border: 0; border-right: 1px solid hsl(var(--border)); }
   .phone-nav-row { flex: 1; min-height: 0; width: 84px; height: auto; grid-template-columns: 1fr; grid-template-rows: repeat(var(--of), min(72px, 100% / var(--of))); align-content: center; }
@@ -121,11 +141,15 @@
 }
 
 @media screen and (max-width: 1023.98px) and (prefers-reduced-motion: no-preference) {
+  .phone-turn { animation: phone-turn 0.9s linear 5; }
   .phone-nav { transition: transform 0.28s var(--phone-out), visibility 0.28s; }
   .phone-nav-mark { transition: left 0.32s var(--phone-out), top 0.32s var(--phone-out); }
   .phone-top { transition: background-color 0.16s, border-color 0.16s; }
   html[data-look] [data-phone-sheet][data-dragging="off"][data-state="open"] { transition: transform 0.2s var(--phone-out); }
   .phone-title { animation: phone-title 0.2s var(--phone-out); }
+  .phone-nav-row > a > svg, .phone-nav-row > a > span { transition: transform 0.25s var(--phone-out), opacity 0.2s; }
+  html[data-os="apple"] .phone-nav[data-mobile-nav] .phone-nav-row { transition: transform 0.25s var(--phone-out); }
+  [data-swipe]:not([data-swiping="drag"]) { transition: transform 0.22s var(--phone-out); }
   html[data-look] [data-phone-sheet="always"][data-state="open"] { animation: phone-up 0.34s var(--phone-out); }
   html[data-look] [data-phone-sheet="always"][data-state="closed"] { animation: phone-down 0.2s ease-in forwards; }
 }
@@ -135,6 +159,7 @@
   html[data-look] [data-phone-sheet="search"][data-state="open"] { animation: phone-title 0.2s var(--phone-out); }
   html[data-look] [data-phone-sheet="search"][data-state="closed"] { animation: none; }
 }
+@keyframes phone-turn { to { transform: rotate(360deg); } }
 @keyframes phone-up { from { transform: translateY(100%); } }
 @keyframes phone-down { from { transform: translateY(var(--drag, 0)); } to { transform: translateY(100%); } }
 @keyframes phone-title { from { opacity: 0; transform: translateY(6px); } }

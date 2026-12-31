@@ -2,6 +2,7 @@
 import { CalendarCheck, CalendarPlus, Plane } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
+import { GoodNews } from "../objects/GoodNews";
 import { dateRangeText, formatDays, halfText, REQUEST_STATUS_META } from "../../../lib/leave-ui";
 import type { LeaveRequestRow } from "../../../services/leave-api";
 import { CardError } from "../../attendance/attendance-ui";
@@ -39,6 +40,7 @@ export function LeaveRequests({ items, loading, error, onRetry, today, cancellab
   const shown = mine(items, filter, today);
   return (
     <div className="pt-page">
+      {!loading && !error && <GoodNews kind="leave" items={items.map((r) => ({ id: r.id, done: r.status === "APPROVED" }))} />}
       <Chips
         label="Filter requests"
         value={filter}

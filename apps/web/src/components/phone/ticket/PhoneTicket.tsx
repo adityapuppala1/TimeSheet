@@ -21,6 +21,7 @@ import {
   ticketErrorHint,
   ticketErrorTitle
 } from "../../../pages/Tickets";
+import { GoodNews } from "../objects/GoodNews";
 import { safeHtml } from "../../../lib/safe-html";
 import type { TicketDetail, TicketLabelRow } from "../../../services/api";
 import { useAuthStore } from "../../../store/auth";
@@ -80,6 +81,7 @@ export function PhoneTicket(view: Readonly<TicketView>) {
           (e.currentTarget as HTMLElement).focus();
         }}
       >
+        {ticket && <GoodNews kind="ticket" items={[{ id: ticket.id, done: ticket.status === "CLOSED" }]} />}
         <div className="ptk-bar">
           <button type="button" className="ptk-icon focus-ring" aria-label="Back to the list" onClick={onClose}>
             <ChevronLeft aria-hidden="true" />

@@ -12,6 +12,7 @@ import { cn } from "../../lib/utils";
 import { useAuthStore } from "../../store/auth";
 import { useAskPanel, useAskPanelOffered } from "../ContextualAiPanel";
 import { NotificationsBell } from "../NotificationsBell";
+import { useShrunk } from "./move/use-shrunk";
 import { BrandMark, useVisibleNav } from "../Sidebar";
 import { BuddyNavMark } from "../buddy/BuddyShell";
 import { Button } from "../ui/button";
@@ -145,6 +146,7 @@ export function PhoneNav({ rail }: Readonly<{ rail: boolean }>) {
   const typing = useTyping();
   const at = active ? tabs.indexOf(active) : -1;
   const bar = useRef<HTMLElement>(null);
+  const small = useShrunk(!rail && isApple(), pathname);
   return (
     <>
       <nav
@@ -154,6 +156,7 @@ export function PhoneNav({ rail }: Readonly<{ rail: boolean }>) {
         // Read by the chat page, which leaves room for a bar below it. A rail stands beside it.
         data-mobile-nav={rail ? undefined : ""}
         data-off={typing && !rail ? "" : undefined}
+        data-small={small ? "" : undefined}
         className="phone-nav z-30"
       >
         <div className="phone-nav-row" style={{ ["--at" as string]: at, ["--of" as string]: tabs.length }}>

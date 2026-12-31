@@ -14,10 +14,18 @@
  * TWO SIZES. `compact` sits inside a card or table body where a 10-row-tall panel would shout;
  * the default is for a whole empty panel. The action slot is a plain node so a page passes its own
  * `<Button>` — the primitive owns no navigation and no permissions.
+ *
+ * IN THE PHONE DESIGN a whole empty panel shows a picture in place of the icon (phone/objects). The desktop
+ * and `compact` stay as they are.
  */
 import { Inbox, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { usePhoneFrame } from "../../lib/phone-look";
 import { cn } from "../../lib/utils";
+import { quietLazy } from "../phone/objects/quiet-lazy";
+
+// Only the phone design draws it, so only the phone design fetches it.
+const EmptyPicture = quietLazy<{ icon: LucideIcon; title: string }>(() => import("../phone/objects/EmptyPicture").then((m) => m.EmptyPicture));
 
 export interface EmptyStateProps {
   title: string;
@@ -31,6 +39,8 @@ export interface EmptyStateProps {
 }
 
 export function EmptyState({ title, description, icon: Icon = Inbox, action, compact = false, className }: Readonly<EmptyStateProps>) {
+  const phone = usePhoneFrame();
+  const pictured = phone && !compact;
   return (
     <div
       role="status"
@@ -41,9 +51,13 @@ export function EmptyState({ title, description, icon: Icon = Inbox, action, com
         className
       )}
     >
-      <span className={cn("grid place-items-center rounded-full bg-muted text-muted-foreground", compact ? "h-8 w-8" : "h-10 w-10")}>
-        <Icon className={compact ? "h-4 w-4" : "h-5 w-5"} aria-hidden="true" />
-      </span>
+      {pictured ? (
+        <EmptyPicture icon={Icon} title={title} waiting={<span className="block h-[122px]" />} />
+      ) : (
+        <span className={cn("grid place-items-center rounded-full bg-muted text-muted-foreground", compact ? "h-8 w-8" : "h-10 w-10")}>
+          <Icon className={compact ? "h-4 w-4" : "h-5 w-5"} aria-hidden="true" />
+        </span>
+      )}
       <p className="text-sm font-semibold text-foreground">{title}</p>
       {description && <p className="max-w-md text-sm text-muted-foreground">{description}</p>}
       {action && <div className="mt-1 flex flex-wrap items-center justify-center gap-2">{action}</div>}

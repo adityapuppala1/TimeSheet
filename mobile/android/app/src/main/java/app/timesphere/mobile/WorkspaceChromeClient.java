@@ -212,6 +212,13 @@ final class WorkspaceChromeClient extends WebChromeClient {
         }
     }
 
+    /** The person said yes for this workspace, and the phone allows the app at least the rough location. Then a page gets it without a question. */
+    boolean mayLocate() {
+        return Boolean.TRUE.equals(store.allowed(workspace, Permission.LOCATION))
+            && (ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED);
+    }
+
     private static void onlyAfterAMoment(Button button) {
         button.setEnabled(false);
         button.postDelayed(() -> button.setEnabled(true), NO_ANSWER_BEFORE_MS);

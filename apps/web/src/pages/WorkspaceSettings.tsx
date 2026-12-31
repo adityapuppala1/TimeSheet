@@ -113,6 +113,7 @@ import { AttendanceSettingsCard } from "./settings/AttendanceSettingsCard";
 import { PushSettingsCard } from "../components/push/PushSettingsCard";
 import { BrandingSettingsCard } from "./settings/BrandingSettingsCard";
 import { PhoneDesignCard } from "./settings/PhoneDesignCard";
+import { WeatherCard } from "./settings/WeatherCard";
 import { MaintenanceSettingsCard } from "./settings/MaintenanceSettingsCard";
 import { ChangeManagementSettingsCard } from "./settings/ChangeManagementSettingsCard";
 import { PlanningSettingsCard } from "./settings/PlanningSettingsCard";
@@ -364,6 +365,7 @@ export function WorkspaceSettingsPage() {
               <div className="grid min-w-0 gap-6">
                 <BrandingSettingsCard />
                 <PhoneDesignCard />
+                <WeatherCard />
               </div>
             </TabsContent>
 

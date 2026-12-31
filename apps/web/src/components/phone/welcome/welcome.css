@@ -1,0 +1,50 @@
+/*
+ * The welcome of the phone design: hills, the globe inside the day ring, a greeting. It stands under the punch gate and every dialog
+ * (z-index 44), and is the same in light and dark: it has its own sky.
+ */
+@media screen {
+  .pw { --sky-top: #0a3e4a; --sky-low: #1a8290; --h1: #0f5f6c; --h2: #0b4a55; --h3: #083842; --h4: #052329; --k: 0; position: fixed; inset: 0; z-index: 44; overflow: hidden auto; color: #fff; background: var(--h4); outline: none; }
+  html[data-look="classic"] .pw { --sky-top: #4f78b8; --sky-low: #ffc79d; --h1: #f7a07c; --h2: #e07a6c; --h3: #a8506c; --h4: #5d2f56; }
+  .pw-page { position: relative; display: flex; flex-direction: column; min-height: 100%; overflow: hidden; }
+  .pw-sky, .pw-hill { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .pw-sky { background: linear-gradient(var(--sky-top), var(--sky-low) 62%); }
+  .pw-hill { overflow: visible; will-change: transform; transform: translate3d(calc(var(--k) * var(--far) * -1px), 0, 0); }
+
+  .pw-stage { position: relative; flex: 1 0 250px; display: grid; place-items: center; padding-top: env(safe-area-inset-top); }
+  .pw-stage > * { grid-area: 1 / 1; }
+  /* The ring goes round the globe: its far half behind it, its near half in front. */
+  .pw-ring { width: 270px; height: 270px; perspective: 760px; pointer-events: none; }
+  .pw-ring[data-half="far"] { clip-path: inset(0 -40px 50% -40px); }
+  .pw-ring[data-half="near"] { z-index: 2; clip-path: inset(50% -40px -40px -40px); }
+  .pw-ring > span { will-change: transform; display: block; position: relative; width: 100%; height: 100%; transform-style: preserve-3d; transform: rotateX(66deg) rotateZ(calc(-20deg + var(--k) * 70deg)); }
+  .pw-ring i { --done: var(--hero-work, #3fb8c5); --mark: var(--hero-now, #ffb224); --rest: rgb(255 255 255 / 0.3); position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(var(--done) 0 var(--day), var(--mark) var(--day) calc(var(--day) + 3%), var(--rest) 0); -webkit-mask: radial-gradient(closest-side, #0000 76%, #000 77% 99%, #0000); mask: radial-gradient(closest-side, #0000 76%, #000 77% 99%, #0000); }
+  /* The sides of the ring: the same, darker. No filter: it is painted again on every frame. */
+  .pw-ring i:not(:last-child) { --done: #2a7d86; --mark: #b27a14; --rest: rgb(0 0 0 / 0.22); }
+  html[data-look="classic"] .pw-ring i:not(:last-child) { --done: #5a86bd; }
+  .pw-globe { z-index: 1; border-radius: 50%; box-shadow: 0 0 56px rgb(255 178 36 / 0.45); --card: 190 62% 34%; --background: 195 70% 13%; --foreground: 0 0% 100%; --muted-foreground: 190 30% 72%; --primary: 40 100% 57%; }
+  html[data-look="classic"] .pw-globe { --card: 213 60% 46%; --background: 224 50% 17%; --muted-foreground: 214 45% 76%; }
+
+  .pw-words { position: relative; display: grid; gap: 12px; width: 100%; max-width: 420px; margin-inline: auto; padding: 36px 24px calc(24px + env(safe-area-inset-bottom)); text-align: center; background: linear-gradient(transparent, var(--h4) 34px); }
+  .pw-words h2 { font-family: var(--look-heading), sans-serif; font-size: 30px; font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; text-wrap: balance; }
+  .pw-words p { font-size: 15.5px; line-height: 1.4; }
+  .pw-looks { padding: 12px; border-radius: 18px; background: hsl(var(--card)); color: hsl(var(--card-foreground)); text-align: left; }
+  .pw-looks > p { margin-top: 8px; font-size: 13.5px; color: hsl(var(--muted-foreground)); }
+  .pw-go { min-height: 54px; border-radius: 16px; background: #fff; color: #14203a; font-size: 16px; font-weight: 700; touch-action: manipulation; }
+  .pw-go:focus-visible { outline: 3px solid var(--hero-now, #ffb224); outline-offset: 3px; }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .pw { animation: pw-fade 0.3s ease-out backwards; }
+  .pw[data-enter="open"] .pw-hill { animation: pw-rise 1.1s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  .pw[data-enter="open"] .pw-hill:nth-of-type(2) { animation-duration: 1.23s; }
+  .pw[data-enter="open"] .pw-hill:nth-of-type(3) { animation-duration: 1.36s; }
+  .pw[data-enter="open"] .pw-hill:nth-of-type(4) { animation-duration: 1.49s; }
+  .pw[data-enter="open"] .pw-ring > span { animation: pw-ring 1.7s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  .pw[data-enter="open"] .pw-globe { animation: pw-globe 1.5s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  .pw[data-enter="open"] .pw-words > * { animation: pw-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.45s backwards; }
+  @keyframes pw-fade { from { opacity: 0; } }
+  @keyframes pw-rise { from { transform: translate3d(0, 240px, 0); } }
+  @keyframes pw-ring { from { opacity: 0; transform: rotateX(88deg) rotateZ(-260deg) scale(0.5); } }
+  @keyframes pw-globe { from { transform: translateY(210px) scale(0.7); } }
+  @keyframes pw-up { from { opacity: 0; transform: translateY(18px); } }
+}

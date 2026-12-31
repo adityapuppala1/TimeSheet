@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useState } from "react";
 
 import { usePhoneFrame } from "../../lib/phone-look";
 import { cn } from "../../lib/utils";
+import { PhoneGlobe } from "../phone/globe/PhoneGlobe";
+import { usePhoneLooks } from "../phone/globe/use-phone-looks";
 
 // Lazy: this loader is on the first-paint path of every page, and Strands brings the whole WebGL
 // library (ogl) with it — the single largest third-party module in the entry chunk after React. The
@@ -96,8 +98,21 @@ function PhoneLoading({ label }: Readonly<{ label: string }>) {
   );
 }
 
+/** The start of the app in the phone design: the globe, turning while the session is read. */
+function PhoneStarting({ label }: Readonly<{ label: string }>) {
+  return (
+    <div role="status" aria-live="polite" className="fixed inset-0 z-50 grid place-content-center justify-items-center gap-4 bg-background px-6 text-center">
+      <PhoneGlobe size={132} decorative />
+      <p className="text-sm font-medium text-muted-foreground">{label}</p>
+    </div>
+  );
+}
+
 export function AppLoader(props: AppLoaderProps) {
   const phone = usePhoneFrame();
+  // Before the session is read nobody is signed in yet: the page's own look says which design this is.
+  const looks = usePhoneLooks();
+  if (looks && props.variant === "screen") return <PhoneStarting label={props.label ?? "Loading…"} />;
   if (phone && props.variant !== "screen") return <PhoneLoading label={props.label ?? "Loading…"} />;
   return <StrandsLoader {...props} />;
 }

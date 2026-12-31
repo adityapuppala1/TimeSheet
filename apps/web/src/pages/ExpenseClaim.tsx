@@ -39,6 +39,7 @@ import { serverMessage } from "../lib/payroll";
 import { runInBackground } from "../lib/run-in-background";
 import { useExpenseAccess } from "../lib/use-support";
 import { HR_EXPENSES_KEY, hrExpensesApi, refreshExpenses } from "../services/hr-expenses-api";
+import { buzz } from "../lib/phone-motion";
 
 export function ExpenseClaimPage() {
   const { id } = useParams();
@@ -160,6 +161,7 @@ function Editor({ view, options, reload }: Readonly<{ view: HrExpenseClaimView |
       if (error) refused(error);
       else {
         toast.success(done);
+        buzz("done");
         // What was typed is saved now: the server's values are the ones shown and sent from here.
         setDraft((now) => ({ ...now, reasons: {}, billable: {} }));
         setEditing(null);
@@ -504,6 +506,7 @@ function Sent({ view, reload }: Readonly<{ view: HrExpenseClaimView; reload: () 
     },
     onSuccess: async (next, { done, leaveTo }) => {
       toast.success(done);
+      buzz("done");
       if (leaveTo) {
         // A payer may not open a claim that is no longer approved: leave, and do not ask for it again.
         refreshExpenses(qc, next.id);

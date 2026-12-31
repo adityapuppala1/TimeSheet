@@ -77,6 +77,7 @@ import { lateMarkRouter } from "./controllers/attendance-late-mark.controller.js
 import { kioskAdminRouter, kioskRouter } from "./controllers/attendance-kiosk.controller.js";
 import { buddyRouter } from "./controllers/buddy.controller.js";
 import { pushRouter } from "./controllers/push.controller.js";
+import { weatherRouter } from "./controllers/weather.controller.js";
 import { leaveRouter } from "./controllers/leave.controller.js";
 import { calendarFeedRouter } from "./controllers/calendar-feed.controller.js";
 import { learningMediaRouter } from "./controllers/hr-learning.controller.js";
@@ -731,6 +732,7 @@ app.use("/api/shared/approvals", rateLimit({ windowMs: 60_000, limit: 15, standa
 app.use("/api/notifications", notificationRouter);
 // Push notifications on a person's devices. Each route is scoped to the caller's own rows; the workspace's switch is for super admins.
 app.use("/api/push", pushRouter);
+app.use("/api/weather", weatherRouter);
 app.use("/api/audit", auditRouter);
 app.use("/api/team", teamRouter);
 // Ahead of settingsRouter, which would otherwise answer the path first (company-domains.controller.ts).

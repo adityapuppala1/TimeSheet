@@ -12621,6 +12621,18 @@ model PhoneDesignSettings {
   updatedAt   DateTime @updatedAt
 }
 
+/// ---------- The weather on the phone Home (migration 20270405100000_office_weather, services/weather/) ----------
+/// One row. Without it the weather is off. The office's own position, never a person's or a phone's.
+model WeatherSettings {
+  id          String   @id @default("global") @db.VarChar(191)
+  enabled     Boolean  @default(false)
+  /// For people without a work site of their own. Two decimals, about a kilometre. Both or neither.
+  latitude    Decimal? @db.Decimal(4, 2)
+  longitude   Decimal? @db.Decimal(5, 2)
+  updatedById String?  @db.VarChar(191)
+  updatedAt   DateTime @updatedAt
+}
+
 /// ---------- Push notifications on a device (migration 20270301100000_web_push, services/push/) ----------
 /// The workspace's switch.
 model PushSettings {

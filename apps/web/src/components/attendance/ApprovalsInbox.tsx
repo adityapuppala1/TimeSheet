@@ -11,6 +11,7 @@ import { useMemo, useState } from "react";
 import { overlapLine } from "../../lib/leave-ui";
 import { addDayKeys } from "../../lib/attendance-calendar";
 import { runInBackground } from "../../lib/run-in-background";
+import { buzz } from "../../lib/phone-motion";
 import { leaveApi, type BulkResult } from "../../services/leave-api";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
@@ -46,6 +47,7 @@ export function ApprovalsInbox() {
     mutationFn: ({ id, decision, note }: { id: string; decision: "APPROVE" | "REJECT"; note?: string }) => leaveApi.decide(id, decision, note),
     onSuccess: (_r, v) => {
       toast.success(v.decision === "APPROVE" ? "Approved" : "Rejected");
+      buzz(v.decision === "APPROVE" ? "approved" : "done");
       refresh();
     },
     onError: (err) => {

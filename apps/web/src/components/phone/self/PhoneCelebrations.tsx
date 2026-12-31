@@ -1,4 +1,5 @@
 /** Celebrations in the phone design: today first, then what is coming. A person opens in a sheet with the note and the wishes. */
+import { GoodNews } from "../objects/GoodNews";
 import { PhoneItem, PhoneList, PhoneSection, Pill } from "../kit";
 import { Button } from "../../ui/button";
 import type { CelebrationPageItem } from "../../attendance/Celebrations";
@@ -53,6 +54,7 @@ export function PhoneCelebrations({ items, today, onOpen }: Readonly<{ items: Ce
   const todays = items.filter((i) => i.section === "TODAY");
   return (
     <div className="grid min-w-0 gap-4">
+      <GoodNews kind="anniversary" items={todays.filter((i) => i.isMe && i.kind === "ANNIVERSARY").map((i) => ({ id: i.date, done: true }))} />
       <PhoneSection title="Today" className="!mt-0">
         {todays.length === 0 ? <p className="phone-card text-sm text-muted-foreground">Nobody today.</p> : <div className="grid gap-2">{todays.map((i) => <Today key={keyOf(i)} item={i} onOpen={onOpen} />)}</div>}
       </PhoneSection>

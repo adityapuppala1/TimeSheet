@@ -70,6 +70,7 @@ import { toast } from "./ui/toaster";
 import { runInBackground } from "../lib/run-in-background";
 import { localDateKey } from "../lib/local-date";
 import { useEarliestLoggableDate } from "../hooks/use-timesheet-backdate";
+import { buzz } from "../lib/phone-motion";
 
 const STATUS_VARIANT: Record<string, "success" | "warning" | "destructive" | "muted"> = {
   APPROVED: "success",
@@ -606,6 +607,7 @@ function EntryEditForm({
       toast.success("Entry updated", {
         description: "The change is in the audit log, and the person who logged it has been told."
       });
+      buzz("done");
     },
     onError: (err: any) => toast.error("Could not save the change", { description: serverMessage(err, "Try again.") })
   });

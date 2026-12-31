@@ -36,6 +36,7 @@ import { Skeleton } from "../components/ui/skeleton";
 import { Switch } from "../components/ui/switch";
 import { toast } from "../components/ui/toaster";
 import { cn } from "../lib/utils";
+import { usePhoneFrame } from "../lib/phone-look";
 import {
   PRACTICE_DRAFT_QUERY_KEY,
   describeDraftFailure,
@@ -188,7 +189,53 @@ function BulletEditor({
   );
 }
 
+/** The table as cards in the phone design. */
+function InitiativeCards({ rows, nextStepFor }: Readonly<{ rows: PracticeInitiative[]; nextStepFor: (id: string) => string }>) {
+  return (
+    <ul className="grid min-w-0 gap-2" aria-label="Initiatives">
+      {rows.map((row) => {
+        const serious = (row.criticalOpen ?? 0) + (row.highOpen ?? 0);
+        return (
+          <li key={row.id} className="phone-record">
+            <div className="phone-record-head">
+              <div className="phone-record-title">
+                {row.name}
+                {row.code && <div className="text-[13px] font-normal text-muted-foreground">{row.code}</div>}
+              </div>
+              <span role="img" aria-label={`Status ${row.status.toLowerCase()}`}>{RAG[row.status].emoji}</span>
+            </div>
+            <dl className="phone-record-pairs">
+              <div>
+                <dt>Owner</dt>
+                <dd>{row.owner ?? "—"}</dd>
+              </div>
+              <div>
+                <dt>Open</dt>
+                <dd className="tabular-nums">{serious > 0 ? `${row.openCount} (${row.criticalOpen} crit, ${row.highOpen} high)` : row.openCount}</dd>
+              </div>
+              <div>
+                <dt>This period</dt>
+                <dd>{row.progress}</dd>
+              </div>
+              <div>
+                <dt>Next steps</dt>
+                <dd>{nextStepFor(row.id) || (row.nextDueDate ? `Next deadline ${row.nextDueDate}` : "—")}</dd>
+              </div>
+              <div>
+                <dt>Risks / dependencies</dt>
+                <dd>{row.risks || "—"}</dd>
+              </div>
+            </dl>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function InitiativeTable({ rows, nextStepFor }: { rows: PracticeInitiative[]; nextStepFor: (id: string) => string }) {
+  const phone = usePhoneFrame();
+  if (phone) return <InitiativeCards rows={rows} nextStepFor={nextStepFor} />;
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-184 text-sm">

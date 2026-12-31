@@ -6,7 +6,6 @@ import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { litPart, near, sunAt } from "../../src/components/phone/signin/globe";
 import { codeOf, nextCode } from "../../src/components/phone/signin/parts";
 import { FindWorkspace } from "../../src/pages/FindWorkspace";
 import { ForgotPassword } from "../../src/pages/ForgotPassword";
@@ -168,24 +167,4 @@ it("lets a new code take the place of a refused one", () => {
   expect(nextCode("111111", "1111112", false)).toBe("111111");
   expect(nextCode("111111", "11111", true)).toBe("11111");
   expect(nextCode("12", "123", true)).toBe("123");
-});
-
-describe("the daylight on the globe", () => {
-  it("stands where the sun does", () => {
-    const summer = sunAt(new Date("2026-06-21T12:00:00Z"));
-    expect(summer.lat).toBeCloseTo(23.4, 0);
-    expect(Math.abs(summer.lon)).toBeLessThan(2);
-    expect(Math.abs(sunAt(new Date("2026-03-20T12:00:00Z")).lat)).toBeLessThan(1);
-    expect(sunAt(new Date("2026-12-21T06:00:00Z")).lon).toBeCloseTo(90, -1);
-    expect(near(190)).toBe(-170);
-  });
-
-  it("lights most of the disc at noon and little of it at midnight", () => {
-    const noon = litPart({ lat: 0, lon: 20 }, 0, 100);
-    expect(noon.turn).toBeCloseTo(0);
-    expect(noon.d).toContain("0 0 1 0 -100z");
-    expect(litPart({ lat: 0, lon: 160 }, 0, 100).d).toContain("0 0 0 0 -100z");
-    // Morning: the sun is in the east, which is the right.
-    expect(Math.abs(litPart({ lat: 0, lon: -60 }, 0, 100).turn)).toBeCloseTo(180);
-  });
 });

@@ -5,6 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, CalendarPlus, Flag, Home, List, Plane, Users } from "lucide-react";
 import { Link } from "react-router";
+import { GoodNews } from "../objects/GoodNews";
 import { addDayKeys } from "../../../lib/attendance-calendar";
 import { TEAM_VIEW_ROLES } from "../../../lib/attendance-team";
 import { relativeDay, REQUEST_STATUS_META } from "../../../lib/leave-ui";
@@ -51,6 +52,7 @@ export function LeaveHome() {
 
   return (
     <div className="pt-page">
+      {requests.data && <GoodNews kind="leave" items={requests.data.map((r) => ({ id: r.id, done: r.status === "APPROVED" }))} />}
       {balances.isLoading && <Skeleton className="h-44 w-full" aria-busy="true" />}
       {balances.isError && <CardError message="Balances could not be loaded." onRetry={() => runInBackground(balances.refetch())} />}
       {balances.data && balances.data.balances.length === 0 && <EmptyState compact icon={Plane} title="No leave types yet" description="Your admin has not enabled one." />}

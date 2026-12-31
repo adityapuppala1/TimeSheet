@@ -7,6 +7,7 @@ import { Button } from "../../ui/button";
 import { Label } from "../../ui/label";
 import type { SignupWorkspaceLink } from "../../../utils/signup-flow";
 import { Note } from "../kit";
+import { PhoneGlobe } from "../globe/PhoneGlobe";
 import { CodeInput, IconInput, PasswordInput, Problem, SignInPage } from "./parts";
 
 type Changes = (value: string) => void;
@@ -197,6 +198,7 @@ export function PhoneFindWorkspace({ step, title, text, email, emailProblem, cod
       <SignInPage key="done" answer back="/login" icon={found} title={title} text={text}>
         <div className="signin-stack signin-found">
           <WorkspaceLinkList workspaces={workspaces} />
+          {workspaces.length === 0 && <PhoneGlobe size={120} still className="mx-auto" />}
           {workspaces.length === 0 && (
             <p className="signin-text">
               If your team uses a different address for you, try that one. Otherwise ask a colleague for your workspace link. Anyone signed in can read
