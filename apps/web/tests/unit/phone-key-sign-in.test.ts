@@ -23,6 +23,17 @@ let root: Root;
 let host: HTMLElement;
 let sent: { kind: string }[];
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+/** What has to come, however busy the computer is. */
+const comes = async (check: () => void) => {
+  for (let i = 0; i < 100; i += 1) {
+    try {
+      return check();
+    } catch {
+      await settle();
+    }
+  }
+  check();
+};
 const button = (name: RegExp) => [...document.querySelectorAll("button")].find((b) => name.test(b.textContent ?? ""));
 const press = async (name: RegExp) => {
   for (let i = 0; i < 60 && !(button(name) && !button(name)!.disabled); i += 1) await settle();
@@ -88,7 +99,7 @@ describe("the offer after a password", () => {
   it("is not made in a browser", async () => {
     await show();
     await signInWithPassword();
-    expect([signedIn(), button(/Switch it on/)]).toEqual(["u1", undefined]);
+    await comes(() => expect([signedIn(), button(/Switch it on/)]).toEqual(["u1", undefined]));
     expect(deviceKeysApi.list).not.toHaveBeenCalled();
   });
   it("switches it on with the password that was typed, and only then goes in", async () => {
@@ -99,10 +110,10 @@ describe("the offer after a password", () => {
     await signInWithPassword();
     expect(signedIn()).toBeNull();
     await press(/Switch it on/);
+    await comes(() => expect(signedIn()).toBe("u1"));
+    expect(kinds().at(-1)).toBe("keep");
     expect(deviceKeysApi.addOptions).toHaveBeenCalledWith("a password", undefined, "fresh");
     expect(add).toHaveBeenCalledWith({ keyId: "k1", challenge: "c", kind: "APP_ANDROID", publicKey: "pub", signature: "sig", name: "Pixel 9" }, "fresh");
-    expect(kinds().at(-1)).toBe("keep");
-    expect(signedIn()).toBe("u1");
   });
   it("is not kept by the phone when the server refuses the key", async () => {
     phone({ state: { available: "yes", key: null }, add: { publicKey: "pub", signature: "sig", device: "Pixel" } });
@@ -111,20 +122,20 @@ describe("the offer after a password", () => {
     await show();
     await signInWithPassword();
     await press(/Switch it on/);
+    await comes(() => expect(document.querySelector("[role=alert]")?.textContent).toBe("words of the server"));
     expect(kinds()).not.toContain("keep");
-    expect(document.querySelector("[role=alert]")?.textContent).toBe("words of the server");
     await press(/Not now/);
-    expect(signedIn()).toBe("u1");
+    await comes(() => expect(signedIn()).toBe("u1"));
   });
   it("comes once: after Not now that person is not asked again", async () => {
     phone({ state: { available: "yes", key: null } });
     await show();
     await signInWithPassword();
     await press(/Not now/);
-    expect(signedIn()).toBe("u1");
+    await comes(() => expect(signedIn()).toBe("u1"));
     act(nobody);
     await signInWithPassword();
-    expect([signedIn(), button(/Switch it on/)]).toEqual(["u1", undefined]);
+    await comes(() => expect([signedIn(), button(/Switch it on/)]).toEqual(["u1", undefined]));
   });
   it.each([
     ["the phone has no finger", { available: "none-enrolled", key: null }, LIST],
@@ -135,7 +146,7 @@ describe("the offer after a password", () => {
     vi.mocked(deviceKeysApi.list).mockResolvedValue(list);
     await show();
     await signInWithPassword();
-    expect([signedIn(), button(/Switch it on/)]).toEqual(["u1", undefined]);
+    await comes(() => expect([signedIn(), button(/Switch it on/)]).toEqual(["u1", undefined]));
   });
 });
 
@@ -154,13 +165,14 @@ describe("the button", () => {
     const signIn = vi.spyOn(deviceKeysApi, "signIn").mockResolvedValue(ANA as never);
     await show();
     await press(/Sign in with fingerprint/);
+    await comes(() => expect(signedIn()).toBe("u1"));
     expect(signIn).toHaveBeenCalledWith(expect.objectContaining({ keyId: "k1", challenge: "c", signature: "sig" }));
-    expect(signedIn()).toBe("u1");
   });
   it("says nothing when the person closed the question", async () => {
     ready({ ok: false, why: "cancelled" });
     await show();
     await press(/Sign in with fingerprint/);
+    await comes(() => expect([kinds().slice(-2), button(/Sign in with fingerprint/)?.disabled]).toEqual([["sign", "state"], false]));
     expect([document.querySelector("[role=alert]"), signedIn()]).toEqual([null, null]);
     expect(kinds()).not.toContain("forget");
   });
@@ -169,18 +181,19 @@ describe("the button", () => {
     await show();
     phone({ state: { available: "yes", key: null }, sign: { ok: false, why: "gone" } });
     await press(/Sign in with fingerprint/);
-    expect(button(/Sign in with fingerprint/)).toBeUndefined();
-    expect(document.querySelector("[role=alert]")?.textContent).toMatch(/have changed/);
+    await comes(() => expect(document.querySelector("[role=alert]")?.textContent).toMatch(/have changed/));
+    await comes(() => expect(button(/Sign in with fingerprint/)).toBeUndefined());
   });
   it("lets the phone forget a key the server refuses, and no other time", async () => {
     ready({ signature: "sig" });
     const signIn = vi.spyOn(deviceKeysApi, "signIn").mockRejectedValue(refusedWith(DEVICE_KEY_CODES.EXPIRED));
     await show();
     await press(/Sign in with fingerprint/);
+    await comes(() => expect(document.querySelector("[role=alert]")).not.toBeNull());
     expect(kinds()).not.toContain("forget");
     signIn.mockRejectedValue(refusedWith(DEVICE_KEY_CODES.REFUSED));
     await press(/Sign in with fingerprint/);
-    expect(kinds()).toContain("forget");
+    await comes(() => expect(kinds()).toContain("forget"));
   });
 });
 
