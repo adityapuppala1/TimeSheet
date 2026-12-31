@@ -422,8 +422,16 @@ export function PunchInSteps({
   today,
   onDone,
   onPhaseChange,
-  onSkip
-}: Readonly<{ today: MyToday; onDone?: () => void; onPhaseChange?: (phase: Phase) => void; onSkip?: () => void }>) {
+  onSkip,
+  confirmed = false
+}: Readonly<{
+  today: MyToday;
+  onDone?: () => void;
+  onPhaseChange?: (phase: Phase) => void;
+  onSkip?: () => void;
+  /** They said "punch in" already. It still waits for them when there is something to read first: the words about the location, or a leave. */
+  confirmed?: boolean;
+}>) {
   const queryClient = useQueryClient();
   const phone = usePhoneFrame();
   const [phase, setPhaseState] = useState<Phase>("ready");
@@ -504,6 +512,16 @@ export function PunchInSteps({
       afterLocation();
     }
   };
+
+  const begun = useRef(false);
+  const beginsAlone = confirmed && !today.leaveToday && !(wantsLocation && today.consentNeeded);
+  useEffect(() => {
+    if (!beginsAlone || begun.current) return;
+    begun.current = true;
+    runInBackground(start());
+    // Once, when the steps open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const states = stepStates(phase, wantsLocation, wantsFace, coords.current.lat != null);
   const stepItems: StepItem[] = [
@@ -681,7 +699,7 @@ export function PunchInController() {
   const isPhone = !useMediaQuery("(min-width: 640px)");
   // The phone design: a sheet on every size of its frame, so turning the screen does not start the steps again.
   const framed = usePhoneFrame();
-  const { dismissal, setDismissal, setHoldsOthers, reopenRequested, requestReopen } = usePunchInGate();
+  const { dismissal, setDismissal, setHoldsOthers, reopenRequested, requestReopen, confirmed } = usePunchInGate();
   const [activePhase, setActivePhase] = useState<Phase>("ready");
   const noticeShown = useRef(false);
   const localDay = localDateKey(new Date());
@@ -735,7 +753,7 @@ export function PunchInController() {
 
   const title = `Good ${greeting()}, ${user.name?.split(" ")[0] ?? "there"}`;
   const description = data.holidayName ? `Today is ${data.holidayName}.` : "Ready to start your day?";
-  const body = <PunchInSteps today={data} onDone={finish} onPhaseChange={setActivePhase} onSkip={surface === "dialog" ? dismiss : undefined} />;
+  const body = <PunchInSteps today={data} confirmed={confirmed} onDone={finish} onPhaseChange={setActivePhase} onSkip={surface === "dialog" ? dismiss : undefined} />;
 
   if (surface === "gate") return <PunchInGateOverlay title={title} body={body} />;
 

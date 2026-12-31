@@ -128,9 +128,11 @@ interface PunchInGateState {
   dismissal: PunchInDismissal;
   /** Set by the banner's "Punch in" button to reopen the dialog. */
   reopenRequested: boolean;
+  /** The person already confirmed the punch (held the button on the phone Home): the steps begin by themselves. */
+  confirmed: boolean;
   setHoldsOthers: (value: boolean) => void;
   setDismissal: (value: PunchInDismissal) => void;
-  requestReopen: (value: boolean) => void;
+  requestReopen: (value: boolean, confirmed?: boolean) => void;
 }
 
 export const usePunchInGate = create<PunchInGateState>((set) => ({
@@ -138,9 +140,10 @@ export const usePunchInGate = create<PunchInGateState>((set) => ({
   holdsOthers: true,
   dismissal: "none",
   reopenRequested: false,
+  confirmed: false,
   setHoldsOthers: (holdsOthers) => set({ holdsOthers }),
   setDismissal: (dismissal) => set({ dismissal }),
-  requestReopen: (reopenRequested) => set({ reopenRequested })
+  requestReopen: (reopenRequested, confirmed = false) => set({ reopenRequested, confirmed: reopenRequested && confirmed })
 }));
 
 /** "08:50" in the viewer's locale — for the "Punched in 08:50 via Biometric" notice. */

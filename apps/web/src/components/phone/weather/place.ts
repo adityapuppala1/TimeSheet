@@ -14,7 +14,9 @@ import { isIphone, isStoreApp } from "../../../lib/pwa/install";
 import { useAuthStore } from "../../../store/auth";
 
 const HOUR = 3_600_000;
-const ROUGH: PositionOptions = { enableHighAccuracy: false, maximumAge: HOUR, timeout: 8_000 };
+const ROUGH: PositionOptions = { enableHighAccuracy: false, maximumAge: HOUR, timeout: 6_000 };
+/** Some phones know no rough place, only the satellites: Android with "Location accuracy" off. What leaves the phone is rounded all the same. */
+const EXACT: PositionOptions = { enableHighAccuracy: true, maximumAge: HOUR, timeout: 12_000 };
 const REFUSED = 1;
 
 export const WEATHER_CHOICES = ["here", "office", "off"] as const;
@@ -112,20 +114,27 @@ export function askPhone(userId: string): Promise<Asked> {
   };
   if (!canLocate()) return Promise.resolve("failed");
   return new Promise((resolve) => {
-    // Only for the weather, after the person chose "Where I am".
-    // eslint-disable-next-line sonarjs/no-intrusive-permissions
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        const place = roundPlace(coords.latitude, coords.longitude, PHONE_PLACE_DECIMALS);
-        answered(place);
-        resolve(place ? "found" : "failed");
-      },
-      ({ code }) => {
-        answered(null);
-        resolve(code === REFUSED ? "refused" : "failed");
-      },
-      ROUGH
-    );
+    const locate = (how: PositionOptions) => {
+      // Only for the weather, after the person chose "Where I am".
+      // eslint-disable-next-line sonarjs/no-intrusive-permissions
+      navigator.geolocation.getCurrentPosition(
+        ({ coords }) => {
+          const place = roundPlace(coords.latitude, coords.longitude, PHONE_PLACE_DECIMALS);
+          answered(place);
+          resolve(place ? "found" : "failed");
+        },
+        ({ code }) => {
+          if (code !== REFUSED && how === ROUGH) {
+            locate(EXACT);
+            return;
+          }
+          answered(null);
+          resolve(code === REFUSED ? "refused" : "failed");
+        },
+        how
+      );
+    };
+    locate(ROUGH);
   });
 }
 

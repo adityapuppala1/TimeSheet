@@ -127,7 +127,7 @@ function PunchButton({ data }: Readonly<{ data: MyToday }>) {
   const out = usePunchOut();
   if (canPunchIn(data)) {
     return (
-      <HoldButton key="in" icon={<LogIn aria-hidden="true" />} onConfirm={() => requestReopen(true)}>
+      <HoldButton key="in" icon={<LogIn aria-hidden="true" />} onConfirm={() => requestReopen(true, true)}>
         Hold to punch in
       </HoldButton>
     );

@@ -39,7 +39,8 @@ describe("the phone's position", () => {
   it("is asked for roughly, rounded to about 11 km, and written nowhere", async () => {
     expect(await askPhone(ME)).toBe("found");
     chooseWeather(ME, "here");
-    expect(asked.mock.calls[0]![2]).toEqual({ enableHighAccuracy: false, maximumAge: 3_600_000, timeout: 8_000 });
+    expect(asked.mock.calls[0]![2]).toEqual({ enableHighAccuracy: false, maximumAge: 3_600_000, timeout: 6_000 });
+    expect(asked).toHaveBeenCalledTimes(1);
     expect(await quietPlace(ME)).toEqual({ latitude: 17.4, longitude: 78.4 });
     expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toMatch(/17\.|78\./);
   });
@@ -103,7 +104,14 @@ describe("the phone's position", () => {
     asked.mockImplementation((_found, failed) => failed({ code: 3 }));
     expect(await askPhone(ME)).toBe("failed");
     expect(await quietPlace(ME)).toBeNull();
-    expect(asked).toHaveBeenCalledTimes(2);
+    // Refused: once. Not found: the rough place, then the satellites.
+    expect(asked).toHaveBeenCalledTimes(3);
+  });
+
+  it("a phone without a rough place is asked for the exact one, which is rounded all the same", async () => {
+    asked.mockImplementation((found, failed, how) => (how.enableHighAccuracy ? found({ coords: { latitude: 17.448378, longitude: 78.391523 } }) : failed({ code: 3 })));
+    expect(await askPhone(ME)).toBe("found");
+    expect(await quietPlace(ME)).toEqual({ latitude: 17.4, longitude: 78.4 });
   });
 
   it("is offered on one day, and not after a choice", () => {
