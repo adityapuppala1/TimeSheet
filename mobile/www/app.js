@@ -40,6 +40,7 @@ function showForm(hasSaved) {
   el("saved").hidden = true;
   el("form").hidden = false;
   el("back").hidden = !hasSaved;
+  el("slogan").hidden = hasSaved;
   el("form-title").textContent = hasSaved ? "Add a workspace" : "Open your workspace";
 }
 
@@ -58,7 +59,11 @@ function row(origin, permissions = {}) {
   const open = document.createElement("button");
   open.type = "button";
   open.className = "open";
-  open.textContent = host(origin);
+  const mark = document.createElement("span");
+  mark.className = "mark";
+  mark.setAttribute("aria-hidden", "true");
+  mark.textContent = host(origin).charAt(0).toUpperCase();
+  open.append(mark, host(origin));
   open.addEventListener("click", () => ask("open", { origin }).catch(show));
   const item = document.createElement("li");
   item.append(open);
@@ -73,6 +78,7 @@ async function show() {
   el("list").replaceChildren(...workspaces.map((origin) => row(origin, permissions[origin])));
   if (workspaces.length === 0) return showForm(false);
   el("form").hidden = true;
+  el("slogan").hidden = true;
   el("saved").hidden = false;
 }
 

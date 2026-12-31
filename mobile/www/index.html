@@ -4,15 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <!-- This page is part of the app and talks to nothing but the app. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'none'; base-uri 'none'" />
     <meta name="color-scheme" content="light dark" />
     <title>TimeSphere</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
+    <header>
+      <p class="brand">
+        <svg viewBox="-12 -12 24 24" aria-hidden="true"><g><circle r="10.5" /><ellipse rx="5" ry="10.5" /><path d="M0-10.5V10.5M-10.5 0H10.5" /></g></svg>
+        TimeSphere
+      </p>
+      <svg id="globe" viewBox="-112 -112 224 224" aria-hidden="true"><circle class="sea" r="108" /><circle class="line" r="108" /></svg>
+      <p class="slogan" id="slogan" hidden>One place for your working day</p>
+    </header>
     <main>
-      <p class="brand"><span class="tile" aria-hidden="true">T</span>TimeSphere</p>
-
       <p id="old" class="notice" hidden>Your phone's web view is too old for TimeSphere. Update <strong>Android System WebView</strong> and <strong>Chrome</strong> in the Play Store, then open the app again.</p>
 
       <section id="saved" aria-labelledby="saved-title" hidden>
@@ -70,6 +76,7 @@
         <button value="no" class="quiet">Cancel</button>
       </form>
     </dialog>
+    <script src="globe.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

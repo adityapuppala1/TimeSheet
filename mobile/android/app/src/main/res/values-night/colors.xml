@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="page">#11141D</color>
-    <color name="text">#F2F5F8</color>
-    <color name="text_soft">#98A5B3</color>
-    <color name="primary">#1DB4C3</color>
-    <color name="on_primary">#0A101F</color>
+    <color name="page">#07181C</color>
+    <color name="text">#E8F2F3</color>
+    <color name="text_soft">#9CB3B8</color>
+    <color name="primary">#53C3CF</color>
+    <color name="on_primary">#04252B</color>
 </resources>

@@ -11,6 +11,9 @@ final class StartViewController: CAPBridgeViewController {
         WKWebViewConfiguration()
     }
 
+    /// The clock stands on the dark head of the page.
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(WorkspacePlugin())
     }

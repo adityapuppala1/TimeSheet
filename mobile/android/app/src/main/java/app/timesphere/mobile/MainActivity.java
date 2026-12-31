@@ -6,6 +6,7 @@ import android.os.Bundle;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.core.splashscreen.SplashScreen;
+import androidx.core.view.WindowCompat;
 import com.getcapacitor.BridgeActivity;
 import java.util.List;
 
@@ -20,7 +21,7 @@ public class MainActivity extends BridgeActivity {
         SplashScreen.installSplashScreen(this);
         registerPlugin(WorkspacePlugin.class);
         super.onCreate(savedInstanceState);
-        WorkspaceActivity.colourBars(this);
+        colourBars();
         WorkspaceActivity.keepOutOfRecents(this);
         // Something drawn over the app could make somebody press a button they don't see. Here such a touch does nothing.
         getBridge().getWebView().setFilterTouchesWhenObscured(true);
@@ -45,10 +46,16 @@ public class MainActivity extends BridgeActivity {
         if (getBridge() != null) getBridge().triggerWindowJSEvent("timesphere:shown");
     }
 
+    /** As everywhere in the app, but the clock stands on the dark head of the page by day as well. */
+    private void colourBars() {
+        WorkspaceActivity.colourBars(this);
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(false);
+    }
+
     @Override
     public void onConfigurationChanged(@NonNull Configuration now) {
         super.onConfigurationChanged(now);
-        WorkspaceActivity.colourBars(this);
+        colourBars();
     }
 
     @Override

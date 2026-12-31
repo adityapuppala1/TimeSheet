@@ -175,6 +175,37 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["install", "app", "phone", "mobile", "android", "iphone", "ipad", "home screen", "desktop", "offline", "pwa"]
   },
   {
+    id: "phone-design",
+    category: "Getting started",
+    title: "Find your way in the new phone design",
+    where: "Any page, on a phone or tablet",
+    when: "Your workspace has switched on the new phone design and you want to know where things are, or change how it looks.",
+    steps: [
+      "Move between the main places with the menu at the bottom. On a tablet, or with the phone on its side, it stands at the left.",
+      "Press Me for everything about you: time, leave, pay, documents and settings.",
+      "Press the magnifier at the top to search for a page, a person or a ticket.",
+      "Pull a page down to load it again.",
+      "To change the look, open Profile → Account → Look and theme and choose Professional or Classic, and light or dark."
+    ],
+    notes: "Both looks have the same pages and buttons. If you can't choose a look, your administrator has set one for everybody. Without a connection the app pauses, keeps what you typed and goes on by itself. Computers keep the design they have.",
+    keywords: ["phone", "tablet", "mobile", "new design", "look", "professional", "classic", "theme", "menu", "navigation", "dark mode", "offline"]
+  },
+  {
+    id: "phone-design-setup",
+    category: "Workspace settings",
+    title: "Switch on the new phone design",
+    roles: SA,
+    where: "Workspace settings → Branding → Phone design",
+    when: "People should get the new design on their phones and tablets.",
+    steps: [
+      "Switch on New phone design. Everybody gets it the next time they open the app.",
+      "Choose the look people start with: Professional or Classic.",
+      "Switch on Same look for everybody if people should not choose their own."
+    ],
+    notes: "It changes screens narrower than 1024 pixels only; computers stay as they are. Switch it off again at any time: nothing is lost, and everybody is back in the old design the next time they open the app.",
+    keywords: ["phone design", "mobile", "look", "professional", "classic", "branding", "switch on", "tablet"]
+  },
+  {
     id: "device-notifications",
     category: "Getting started",
     title: "Get notifications on your phone or computer",
