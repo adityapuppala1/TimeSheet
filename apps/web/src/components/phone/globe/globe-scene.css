@@ -1,0 +1,54 @@
+/* The globe with something round it (GlobeScene.tsx). Only transform and opacity move. */
+.gs { position: relative; display: grid; place-items: center; width: 270px; height: 220px; margin-inline: auto; }
+.gs-globe { position: relative; z-index: 1; }
+
+/* Loading. The ring and what travels on it are drawn twice: the half behind the globe and the half in front of it. */
+.gs-half { position: absolute; inset: 0; display: grid; place-items: center; transform: rotate(-14deg); pointer-events: none; }
+.gs-half[data-side="back"] { z-index: 0; clip-path: inset(-60px -60px 50% -60px); }
+.gs-half[data-side="front"] { z-index: 2; clip-path: inset(calc(50% - 0.7px) -60px -60px -60px); }
+.gs-half > * { grid-area: 1 / 1; }
+.gs-orbit { width: 236px; height: 84px; border: 2px dashed hsl(var(--primary) / 0.35); border-radius: 50%; }
+.gs-thing { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 12px; transform: rotate(14deg); background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); box-shadow: 0 4px 12px rgb(13 35 40 / 0.25); }
+.gs-thing svg { width: 19px; height: 19px; }
+html[data-look="classic"] .gs-x:nth-of-type(1) .gs-thing { background: #ffc94a; color: #14203a; }
+html[data-look="classic"] .gs-x:nth-of-type(2) .gs-thing { background: #8ce0b6; color: #14203a; }
+html[data-look="classic"] .gs-x:nth-of-type(3) .gs-thing { background: #ff9f80; color: #14203a; }
+/* Standing still: spread over the ring. */
+.gs-x:nth-of-type(1) { transform: translateX(-100px); }
+.gs-x:nth-of-type(1) .gs-y { display: block; transform: translateY(22px); }
+.gs-x:nth-of-type(2) { transform: translateX(96px); }
+.gs-x:nth-of-type(2) .gs-y { display: block; transform: translateY(-24px); }
+.gs-x:nth-of-type(3) { transform: translateX(62px); }
+.gs-x:nth-of-type(3) .gs-y { display: block; transform: translateY(36px); }
+
+/* Offline. */
+.gs[data-mood="offline"] { height: 250px; place-items: start center; }
+.gs[data-mood="offline"] .gs-globe { filter: grayscale(0.75); opacity: 0.8; }
+.gs-line { position: absolute; top: 130px; left: 50%; width: 3px; height: 66px; margin-left: -1.5px; display: grid; align-content: space-between; }
+.gs-line i { width: 3px; height: 16px; border-radius: 2px; background: hsl(var(--muted-foreground) / 0.55); }
+.gs-gap { position: absolute; z-index: 2; top: 146px; left: 50%; display: grid; place-items: center; width: 34px; height: 34px; margin-left: -17px; border-radius: 50%; background: hsl(var(--destructive)); color: hsl(var(--destructive-foreground)); }
+.gs-gap svg { width: 18px; height: 18px; }
+.gs-phone { position: absolute; top: 198px; left: 50%; display: grid; place-items: center; width: 48px; height: 48px; margin-left: -24px; border-radius: 16px; background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+.gs-phone > svg { position: relative; width: 24px; height: 24px; }
+.gs-call { position: absolute; inset: 0; border: 2px solid hsl(var(--primary)); border-radius: 16px; opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Across and up, each as a sine and a quarter of a turn apart: together an ellipse. */
+  .gs-x { animation: gs-across 3.3s cubic-bezier(0.37, 0, 0.63, 1) calc(var(--at) * -2.2s) infinite alternate; }
+  .gs-y { display: block; animation: gs-up 3.3s cubic-bezier(0.37, 0, 0.63, 1) calc(var(--at) * -2.2s - 1.65s) infinite alternate; }
+  .gs[data-mood="loading"] .gs-globe { animation: gs-arrive 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
+
+  .gs-call { animation: gs-call 2.4s ease-out infinite; }
+  .gs-call + .gs-call { animation-delay: 1.2s; }
+  .gs-line i:last-child { animation: gs-send 2.4s ease-out infinite; }
+  .gs-gap { animation: gs-no 2.4s ease-in-out infinite; }
+}
+@keyframes gs-across { from { transform: translateX(-118px); } to { transform: translateX(118px); } }
+@keyframes gs-up { from { transform: translateY(-42px); } to { transform: translateY(42px); } }
+@keyframes gs-arrive { from { opacity: 0; transform: scale(0.86); } }
+@keyframes gs-call { from { opacity: 0.7; transform: scale(1); } to { opacity: 0; transform: scale(2.1); } }
+@keyframes gs-send { 0% { opacity: 0; transform: translateY(8px); } 25% { opacity: 1; transform: none; } 60%, 100% { opacity: 0.3; transform: translateY(-6px); } }
+@keyframes gs-no { 0%, 30%, 52%, 100% { transform: none; } 36%, 46% { transform: translateX(-3px); } 41% { transform: translateX(3px); } }
+
+/* Classic: blue seas. The drawing takes its colours from the variables where it stands (globe-earth.ts). */
+html[data-look="classic"]:not(.dark) .gs-globe { --card: 213 100% 90%; --background: 213 100% 82%; --muted: 213 100% 82%; --secondary: 213 100% 82%; }

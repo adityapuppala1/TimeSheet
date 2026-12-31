@@ -12,6 +12,7 @@
  *
  * MOTION: the Done check is opacity + transform only, and static under prefers-reduced-motion.
  */
+import { ownClock } from "../lib/own-clock";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { AlertCircle, CalendarX2, CheckCircle2, Circle, Clock, Loader2, LogOut, MapPin, Plane, ScanFace, X } from "lucide-react";
@@ -28,7 +29,7 @@ import { applyLeaveLink, leaveTodayLine, shortDayMessage } from "../lib/punch-le
 import {
   decidePunchIn,
   PUNCH_IN_ESCAPE_HATCH,
-  punchNotice,
+  firstNotice, punchNotice,
   readDismissal,
   isGateExempt,
   usePunchInGate,
@@ -182,7 +183,7 @@ function LiveClock() {
 export const SUCCESS_AUTOCLOSE_MS = 2000;
 
 function PunchInDone({ punchedAt, lateMinutes, siteLabel, onDone }: Readonly<{ punchedAt: string | null; lateMinutes: number; siteLabel?: string | null; onDone?: () => void }>) {
-  const time = punchedAt ? new Date(punchedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  const time = ownClock(punchedAt);
   useEffect(() => {
     if (!onDone) return;
     const id = window.setTimeout(onDone, SUCCESS_AUTOCLOSE_MS);
@@ -236,10 +237,11 @@ export function usePunchOut(onChanged?: () => void) {
             .catch(() => undefined)
         );
       }
-      refetchDay(queryClient);
       onChanged?.();
     },
-    onError: (err: unknown) => toast.error("Could not punch out", { description: (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? "Try again." })
+    onError: (err: unknown) => toast.error("Could not punch out", { description: (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? "Try again." }),
+    // An answer that never arrived may still have been recorded.
+    onSettled: () => refetchDay(queryClient)
   });
 }
 
@@ -254,7 +256,7 @@ export function PunchedInPanel({ record, onChanged, className }: Readonly<{ reco
     return () => window.clearInterval(id);
   }, []);
   const out = usePunchOut(onChanged);
-  const since = new Date(record.punchInAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const since = ownClock(record.punchInAt);
   const until = record.punchOutAt ? new Date(record.punchOutAt) : now;
   const minutes = Math.max(0, Math.floor((until.getTime() - new Date(record.punchInAt).getTime()) / 60_000));
   const duration = durationText(minutes);
@@ -263,7 +265,7 @@ export function PunchedInPanel({ record, onChanged, className }: Readonly<{ reco
       <p className="min-w-0 text-sm" aria-live="polite">
         {record.punchOutAt ? (
           <>
-            <span className="font-semibold">Out at {new Date(record.punchOutAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+            <span className="font-semibold">Out at {ownClock(record.punchOutAt)}</span>
             <span className="text-muted-foreground"> · in {since} · {duration}</span>
             {record.autoClosed && <AutoClosedBadge className="ml-2 align-middle" />}
           </>
@@ -749,11 +751,13 @@ export function PunchInController() {
     setHoldsOthers(decision.holdsOthers || keepOpen);
   }, [decision.holdsOthers, keepOpen, setHoldsOthers]);
 
-  // "Punched in 08:50 via Biometric" — once per session, and not after punching in right here.
+  // "Punched in 08:50 via Biometric" — once per punch, and not after punching in right here.
   useEffect(() => {
     if (decision.surface !== "notice" || noticeShown.current || activePhase !== "ready" || !data?.record) return;
     noticeShown.current = true;
-    toast(punchNotice(data.record), { icon: <Clock className="h-4 w-4" /> });
+    // A reload, or the phone app starting its page again, does not tell it a second time.
+    if (!firstNotice(data.record.punchInAt)) return;
+    toast(punchNotice(data.record, ownClock(data.record.punchInAt)), { icon: <Clock className="h-4 w-4" /> });
   }, [decision.surface, activePhase, data?.record]);
 
   if (!user || !data || surface === "none" || surface === "notice" || surface === "banner") return null;

@@ -20,7 +20,8 @@ import { AutoClosedBadge } from "./AutoClosedBadge";
 import { Link, useLocation } from "react-router";
 import { buildMonthGrid, addDayKeys, monthBounds, monthLabel, monthOf, shiftMonth, weekDays, WEEKDAY_HEADERS } from "../../lib/attendance-calendar";
 import { humanCode } from "../../lib/attendance-analytics";
-import { clockText, dayAriaLabel, minutesLate, punchLine, durationText, legendFor, shortDay, statusMetaFor } from "../../lib/attendance-status";
+import { ownClock } from "../../lib/own-clock";
+import { dayAriaLabel, minutesLate, punchLine, durationText, legendFor, shortDay, statusMetaFor } from "../../lib/attendance-status";
 import { workDayText } from "../../lib/work-hours";
 import { WorkWeekSummary } from "./WorkHours";
 import { halfNote, relativeDay } from "../../lib/leave-ui";
@@ -232,7 +233,7 @@ function CalendarCell({ cell, onOpen }: Readonly<{ cell: { date: string; day: nu
       <button
         type="button"
         onClick={() => onOpen(cell.data!)}
-        aria-label={blank ? `${shortDay(day.date)}, upcoming` : dayAriaLabel({ ...day, leaveName: day.leave?.type }, meta)}
+        aria-label={blank ? `${shortDay(day.date)}, upcoming` : dayAriaLabel({ ...day, leaveName: day.leave?.type }, meta, ownClock)}
         aria-current={cell.isToday ? "date" : undefined}
         className={cn(
           "focus-ring flex min-h-[44px] w-full min-w-0 flex-col justify-between rounded-md p-1 text-left transition-colors sm:min-h-[52px] sm:p-1.5",
@@ -298,8 +299,8 @@ function DaySheet({ data, onClose, today }: Readonly<{ data: CellData | null; on
             <div className="mt-4 grid gap-4">
               <AttendanceStatusBadge statusKey={data.meta.key} className="justify-self-start" />
               <dl className="grid gap-3 text-sm">
-                <Row label="Punch-in" value={punchLine(day.punchInAt, day.sourceLabel)} />
-                {day.punchInAt && <Row label="Punch-out" value={punchOutLine(day.punchOutAt, false, { clock: clockText, duration: durationText }, day.punchInAt)} />}
+                <Row label="Punch-in" value={punchLine(day.punchInAt, day.sourceLabel, ownClock)} />
+                {day.punchInAt && <Row label="Punch-out" value={punchOutLine(day.punchOutAt, false, { clock: ownClock, duration: durationText }, day.punchInAt)} />}
                 {day.punchInAt && day.autoClosed && (
                   <div className="grid gap-1 text-xs text-muted-foreground">
                     <AutoClosedBadge className="justify-self-start" />

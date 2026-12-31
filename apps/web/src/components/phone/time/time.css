@@ -14,7 +14,7 @@
   .pt-page li .truncate { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 
   .pt-hero-nav { display: flex; gap: 8px; margin-top: 12px; }
-  .pt-hero-nav button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 13px; background: rgb(255 255 255 / 0.14); color: var(--hero-ink); touch-action: manipulation; }
+  .pt-hero-nav button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 13px; background: rgb(var(--hero-veil, 255 255 255) / 0.14); color: var(--hero-ink); touch-action: manipulation; }
   .pt-hero-nav button:disabled { opacity: 0.45; }
   .pt-hero-nav svg { width: 20px; height: 20px; }
 
@@ -92,11 +92,11 @@
   /* Punch in: on the dark ground once it is done. */
   .pt-punch { display: grid; gap: 14px; }
   .pt-done { display: grid; justify-items: center; align-content: center; gap: 12px; min-height: 62dvh; text-align: center; color: var(--hero-ink); }
-  .pt-done-mark { display: grid; place-items: center; width: 96px; height: 96px; border-radius: 50%; background: #fff; color: #0d2328; box-shadow: 0 0 0 16px rgb(255 255 255 / 0.14); margin-bottom: 14px; }
+  .pt-done-mark { display: grid; place-items: center; width: 96px; height: 96px; border-radius: 50%; background: #fff; color: #0d2328; box-shadow: 0 0 0 16px rgb(var(--hero-veil, 255 255 255) / 0.14); margin-bottom: 14px; }
   .pt-done-mark svg { width: 44px; height: 44px; stroke-width: 3; }
   .pt-done h3 { font-size: 24px; font-weight: 700; }
   .pt-done p { color: var(--hero-soft); }
-  .pt-done button { width: 100%; min-height: 50px; margin-top: 18px; border-radius: 14px; background: rgb(255 255 255 / 0.14); font-size: 16px; font-weight: 600; }
+  .pt-done button { width: 100%; min-height: 50px; margin-top: 18px; border-radius: 14px; background: rgb(var(--hero-veil, 255 255 255) / 0.14); font-size: 16px; font-weight: 600; }
   html[data-look] [data-phone-sheet]:has(.pt-done) { background: var(--hero); color: var(--hero-ink); border-bottom-color: transparent; }
   /* The greeting stays for a screen reader; the confirmation has the screen. */
   [data-phone-sheet]:has(.pt-done) > :is(div:first-of-type):not(:has(.pt-done)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

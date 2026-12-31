@@ -226,7 +226,7 @@ export function Login() {
 function DesktopSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
-  const { form, failure, submit, pending, seal, ldap, mfa, methodsLoading, workspaceLogo, workspaceName, ssoProviders, passwordEnabled, ldapEnabled, bothLocalMethods, localMethod, chooseLocalMethod, showPasswordForm, showLdapForm } = signIn;
+  const { form, failure, submit, pending, seal, ldap, mfa, methodsLoading, workspaceLogo, workspaceName, ssoProviders, passwordEnabled, ldapEnabled, bothLocalMethods, localMethod, chooseLocalMethod, showPasswordForm, showLdapForm, ssoHidden } = signIn;
 
   return (
     // Two panels at lg and up, one below it. The brand side is second in the DOM but painted first
@@ -282,6 +282,8 @@ function DesktopSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
               <SsoFailureNotice />
 
               {methodsLoading && <Skeleton className="mt-7 h-10 w-full" />}
+
+              {ssoHidden && <p className="mt-6 text-sm text-muted-foreground">Google, Microsoft and company sign-in work in the browser only. In the app, use a password; your administrator can allow one.</p>}
 
               {ssoProviders.length > 0 && (
                 /*
@@ -498,7 +500,7 @@ function DesktopSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
                 </div>
               )}
 
-              {!methodsLoading && !passwordEnabled && ssoProviders.length === 0 && !ldapEnabled && (
+              {!methodsLoading && !passwordEnabled && ssoProviders.length === 0 && !ssoHidden && !ldapEnabled && (
                 <p className="mt-7 rounded-lg bg-muted px-3 py-3 text-sm text-muted-foreground">
                   No sign-in method is currently configured for this workspace. Contact your administrator.
                 </p>
@@ -534,12 +536,12 @@ function DesktopSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
                 ))}
               </ul>
 
-              <p className="mt-6 text-center text-xs text-muted-foreground">
+              {!isStoreApp() && <p className="mt-6 text-center text-xs text-muted-foreground">
                 <Link to="/" className="focus-ring inline-flex items-center gap-1 rounded font-semibold text-primary hover:underline">
                   <ArrowLeft className="h-3 w-3" aria-hidden />
                   New here? See what TimeSphere does
                 </Link>
-              </p>
+              </p>}
             </CardContent>
           </Card>
         </div>

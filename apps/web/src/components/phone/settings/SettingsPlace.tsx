@@ -3,6 +3,7 @@ import { permissions } from "@timesheet/shared";
 import { ArrowLeft, UserPlus } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+import { settingsAreaColour } from "../../../lib/phone-area";
 import { usePhoneFrame } from "../../../lib/phone-look";
 import { useAuthStore } from "../../../store/auth";
 import { settingsTabsFor } from "../../../utils/settings-tabs";
@@ -97,7 +98,7 @@ export function PhoneAreas({ role, onOpen }: Readonly<{ role: string | undefined
           <PhoneSection key={group.name} title={group.name}>
             <PhoneList>
               {areas.map((a) => (
-                <PhoneItem key={a.value} icon={a.icon} title={a.name} text={a.text} onClick={() => onOpen(a.value)} />
+                <PhoneItem key={a.value} area={settingsAreaColour(a.value)} icon={a.icon} title={a.name} text={a.text} onClick={() => onOpen(a.value)} />
               ))}
             </PhoneList>
           </PhoneSection>

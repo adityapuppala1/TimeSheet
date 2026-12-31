@@ -2,7 +2,8 @@
  * Punch / leave guards: the copy and links the four guards share (leave form, punch-in pop-up,
  * the next-day nudge, the short-day hint). Pure, so the wording is tested once.
  */
-import { clockText, durationText } from "./attendance-status";
+import { durationText } from "./attendance-status";
+import { ownClock } from "./own-clock";
 
 type Half = "FULL" | "FIRST_HALF" | "SECOND_HALF";
 
@@ -37,7 +38,7 @@ export function applyPrefill(search: string): { start: string; end: string; half
 
 /** "You punched in at 09:02 on Thu 10 Dec." / "You punched in on 2 of these days (Tue 8 Dec, Thu 10 Dec)." */
 export function overlapMessage(days: ReadonlyArray<{ date: string; punchInAt: string }>): string {
-  if (days.length === 1) return `You punched in at ${clockText(days[0].punchInAt)} on ${guardDay(days[0].date)}.`;
+  if (days.length === 1) return `You punched in at ${ownClock(days[0].punchInAt)} on ${guardDay(days[0].date)}.`;
   const list = days.slice(0, 4).map((d) => guardDay(d.date)).join(", ") + (days.length > 4 ? ", …" : "");
   return `You punched in on ${days.length} of these days (${list}).`;
 }

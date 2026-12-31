@@ -31,6 +31,7 @@
  *   - NO_LOCATION: the punch carried no coordinate (or retention cleared it), or there is no punch.
  *   - NO_SITE: a location exists but no site is enabled, so there is nothing to measure against.
  */
+import { punchSourceLabel } from "./attendance-source-label.js";
 import type { AttendanceSourceKind } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { assertTeamScope, peopleWhere } from "./attendance-team.service.js";
@@ -101,16 +102,6 @@ export function mayReadCoordinates(role: string): boolean {
 
 /* ------------------------------------ the read ------------------------------------ */
 
-const SOURCE_LABELS: Record<AttendanceSourceKind, string> = {
-  WEB: "Web",
-  API: "API",
-  WEBHOOK: "Integration",
-  MCP: "AI assistant",
-  CSV: "Import",
-  REGULARIZATION: "Correction",
-  KIOSK: "Kiosk"
-};
-
 export interface TeamMapQuery {
   date: string;
   search?: string;
@@ -142,6 +133,7 @@ interface MapRecord {
   lat: unknown;
   lng: unknown;
   accuracyM: number | null;
+  userAgent: string | null;
   sourceRef: { name: string } | null;
 }
 
@@ -188,7 +180,7 @@ export function toMapRow(
   const distances = withCoordinates ? exactDistances(c) : coarseDistances(c);
   const row: TeamMapPerson = {
     user: { id: p.id, name: p.name, avatarUrl: p.avatarUrl, jobTitle: p.designation?.trim() || null },
-    punch: r ? { punchInAt: r.punchInAt.toISOString(), source: r.source, sourceLabel: r.sourceRef?.name ?? SOURCE_LABELS[r.source] } : null,
+    punch: r ? { punchInAt: r.punchInAt.toISOString(), source: r.source, sourceLabel: punchSourceLabel(r) } : null,
     status: c.status,
     site: c.site ? { id: c.site.id, name: c.site.name } : null,
     distanceM: distances.distanceM,
@@ -231,7 +223,7 @@ export async function getTeamMap(actor: { id: string; role: string }, query: Tea
   const records = ids.length
     ? await prisma.attendanceRecord.findMany({
         where: { userId: { in: ids }, workDate: new Date(`${query.date}T00:00:00Z`), voidedAt: null, ...(query.source ? { source: query.source } : {}) },
-        select: { userId: true, punchInAt: true, source: true, lat: true, lng: true, accuracyM: true, sourceRef: { select: { name: true } } }
+        select: { userId: true, punchInAt: true, source: true, userAgent: true, lat: true, lng: true, accuracyM: true, sourceRef: { select: { name: true } } }
       })
     : [];
   const recordBy = new Map(records.map((r) => [r.userId, r]));

@@ -23,6 +23,7 @@
  * reasons, reminder notifications) for every person at once, then joins in memory. The query count
  * is the same for 3 people and 3,000 (tests/unit/attendance-team.test.ts counts the calls).
  */
+import { punchSourceLabel } from "./attendance-source-label.js";
 import { punchedOnLeave } from "./attendance-leave-guards.service.js";
 import { hasScope, pickScopedCalendar } from "./leave-calc.js";
 import type { AttendanceSourceKind, Prisma } from "@prisma/client";
@@ -51,16 +52,6 @@ import {
 
 const UNRESTRICTED_ROLES = new Set(["SUPER_ADMIN", "ADMIN"]);
 const MANAGING_ROLES = new Set(["MANAGER", "TEAM_LEAD"]);
-
-const SOURCE_LABELS: Record<AttendanceSourceKind, string> = {
-  WEB: "Web",
-  API: "API",
-  WEBHOOK: "Integration",
-  MCP: "AI assistant",
-  CSV: "Import",
-  REGULARIZATION: "Correction",
-  KIOSK: "Kiosk"
-};
 
 /** The audit actions that mean "this person signed in". Written by auth.service.ts. */
 export const LOGIN_ACTIONS = ["auth.login_succeeded", "auth.sso_login"] as const;
@@ -328,7 +319,7 @@ export async function getTeamDay(actor: { id: string; role: string }, query: Tea
         findLeaveInRange(ids, query.date, query.date),
         prisma.attendanceRecord.findMany({
           where: { userId: { in: ids }, workDate, voidedAt: null },
-          select: { userId: true, punchInAt: true, punchOutAt: true, autoClosedAt: true, source: true, lat: true, lng: true, ip: true, faceAttemptId: true, flagged: true, siteLabel: true, sourceRef: { select: { name: true } } }
+          select: { userId: true, punchInAt: true, punchOutAt: true, autoClosedAt: true, source: true, userAgent: true, lat: true, lng: true, ip: true, faceAttemptId: true, flagged: true, siteLabel: true, sourceRef: { select: { name: true } } }
         }),
         prisma.timesheet.findMany({ where: { userId: { in: ids }, workDate }, select: { userId: true, status: true, totalHours: true } }),
         prisma.missedDayReason.findMany({ where: { userId: { in: ids }, workDate }, select: { userId: true, reasonCode: true, note: true } }),
@@ -405,7 +396,7 @@ export async function getTeamDay(actor: { id: string; role: string }, query: Tea
             punchOutAt: record.punchOutAt?.toISOString() ?? null,
             autoClosed: Boolean(record.autoClosedAt),
             source: record.source,
-            sourceLabel: record.sourceRef?.name ?? SOURCE_LABELS[record.source],
+            sourceLabel: punchSourceLabel(record),
             location: locationLabel(record),
             face: faceResult(record)
           }
@@ -558,7 +549,7 @@ export async function getPersonTimeline(actor: { id: string; role: string }, use
     }),
     prisma.attendanceRecord.findMany({
       where: { userId, workDate: { gte: dayStart(from), lte: dayStart(to) }, voidedAt: null },
-      select: { punchInAt: true, source: true, sourceRef: { select: { name: true } } }
+      select: { punchInAt: true, source: true, userAgent: true, sourceRef: { select: { name: true } } }
     }),
     prisma.auditLog.findMany({
       where: { actorId: userId, entity: "Timesheet", action: { in: [...TIMESHEET_ACTIONS] }, createdAt: { gte: fromAt, lt: toAt } },
@@ -597,7 +588,7 @@ export async function getPersonTimeline(actor: { id: string; role: string }, use
       kind: "PUNCH_IN" as const,
       at: r.punchInAt.toISOString(),
       label: "Punched in",
-      detail: r.sourceRef?.name ?? SOURCE_LABELS[r.source]
+      detail: punchSourceLabel(r)
     })),
     ...sheetAudits.map((a) => {
       const kind = timesheetKind(a.action);
@@ -649,6 +640,7 @@ export async function getMyHistory(userId: string, from: string, to: string, now
         punchOutAt: true,
         autoClosedAt: true,
         source: true,
+        userAgent: true,
         flagged: true,
         faceAttemptId: true,
         siteLabel: true,
@@ -704,7 +696,7 @@ export async function getMyHistory(userId: string, from: string, to: string, now
       punchOutAt: record?.punchOutAt?.toISOString() ?? null,
       /** 7.x: the punch-out was closed automatically at the shift end; its hours are a guess. */
       autoClosed: Boolean(record?.autoClosedAt),
-      sourceLabel: record ? (record.sourceRef?.name ?? SOURCE_LABELS[record.source]) : null,
+      sourceLabel: record ? (punchSourceLabel(record)) : null,
       face: record ? faceResult(record) : null,
       // 7.0.0: the matched work site, never a coordinate.
       siteLabel: record?.siteLabel ?? null,

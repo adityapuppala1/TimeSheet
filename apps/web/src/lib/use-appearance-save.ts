@@ -8,7 +8,7 @@ import { useRef } from "react";
 import { toast } from "../components/ui/toaster";
 import { authApi } from "../services/api";
 import { useAuthStore } from "../store/auth";
-import { currentAccent, currentDensity, currentMode } from "./theme";
+import { applyMode, currentAccent, currentDensity, currentMode, type ThemeMode } from "./theme";
 
 export function useSaveAppearance() {
   const turn = useRef(0);
@@ -26,13 +26,18 @@ export function useSaveAppearance() {
       })
   });
 
-  const chooseLook = (look: PhoneLook) => {
-    const appearance = { mode: currentMode(), accent: currentAccent(), density: currentDensity(), look };
+  const choose = (appearance: AppearancePreference) => {
     // What is on the screen, not what was saved: setUser paints it, and an accent chosen a moment ago may still be on its way.
     const { user, setUser } = useAuthStore.getState();
     if (user) setUser({ ...user, appearance });
     save.mutate(appearance);
   };
 
-  return { save, chooseLook };
+  const chooseLook = (look: PhoneLook) => choose({ mode: currentMode(), accent: currentAccent(), density: currentDensity(), look });
+  const chooseMode = (mode: ThemeMode) => {
+    applyMode(mode);
+    choose({ mode, accent: currentAccent(), density: currentDensity(), look: useAuthStore.getState().user?.appearance?.look });
+  };
+
+  return { save, chooseLook, chooseMode };
 }

@@ -28,6 +28,18 @@ Chat between colleagues, inside TimeSphere. **Off until a super admin switches i
   investigation, below.
 - Chats are encrypted in transit and in storage. The server holds the key. Private chat, below, is different.
 
+### ✨ A new design on phones
+
+**Off until a super admin switches it on** under *Branding*. Computers keep the design they have.
+
+- Pages made for a phone: home, time, work, chat and people, with a menu bar at the bottom and sheets instead of small windows.
+- **Two looks**, Professional and Classic. Classic gives each area a colour of its own. Everyone picks a look, and light, dark or the
+  same as the phone, under *Me*, *Theme*; a super admin can set one look for all.
+- **Weather** of the office or of where the person is, on home. Off until a super admin allows it.
+- **Sign-in and the phone app's start page** show the sky of the hour with a turning globe on which daylight is where it really is.
+- Moving pictures while the app loads and while the server can't be reached. The page comes back by itself. With less motion set on
+  the phone, they stand still.
+
 ### ✨ An app on phones and computers
 
 - **Install** TimeSphere from the browser, with your name and logo, on a phone or a computer. No app store.
@@ -103,6 +115,9 @@ These are for everybody's sign-in, with or without the new parts.
 - An interview that already has its feedback no longer blocks an offer before its planned end, and the recruiter is told
   when feedback arrives.
 - Switching a whole module on in the platform console no longer closes a part that needs another module.
+- A punch made in the phone app says "Phone app" in attendance instead of "Web". "Punched in" is told once, not at every page.
+- People see their own punches in their profile's time zone, also when the phone is set to another one.
+- A chosen theme was sometimes lost when two choices followed each other quickly. The last one counts now.
 - A page opened without a connection stayed on an error after the connection was back. It opens by itself now.
 - With attendance on, nobody is asked for today's time on a weekend, a holiday or approved leave. Inbox entries name their kind in words.
 - The attendance AI summary and attendance scores no longer log a database error when two servers pick up the same job.

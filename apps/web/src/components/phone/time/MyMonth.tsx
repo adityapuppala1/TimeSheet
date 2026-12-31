@@ -7,6 +7,7 @@ import { CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, Clock, Plane, Ti
 import { useMemo, type ReactNode } from "react";
 import { buildMonthGrid, monthLabel, shiftMonth, WEEKDAY_HEADERS } from "../../../lib/attendance-calendar";
 import { dayAriaLabel, durationText, legendFor, shortDay, type StatusMeta } from "../../../lib/attendance-status";
+import { ownClock } from "../../../lib/own-clock";
 import { pageAllowed } from "../../../lib/module-access";
 import { cn } from "../../../lib/utils";
 import type { MyHistoryDay } from "../../../services/attendance-api";
@@ -169,7 +170,7 @@ function Calendar({ today, month, cellOf, onOpen, latenessOn, leaveOn }: Readonl
                     type="button"
                     className={cn("pt-day focus-ring", (blank || data.meta.key === "WEEKEND") && "pt-day-off")}
                     aria-current={cell.isToday ? "date" : undefined}
-                    aria-label={blank ? `${shortDay(data.day.date)}, upcoming` : dayAriaLabel({ ...data.day, leaveName: data.day.leave?.type }, data.meta)}
+                    aria-label={blank ? `${shortDay(data.day.date)}, upcoming` : dayAriaLabel({ ...data.day, leaveName: data.day.leave?.type }, data.meta, ownClock)}
                     onClick={() => onOpen(data)}
                   >
                     {cell.day}

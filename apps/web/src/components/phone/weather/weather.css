@@ -18,7 +18,7 @@
   /* The sun stands behind the clouds. */
   .b-sky:has(.wx:is([data-code="rain"], [data-code="storm"], [data-code="snow"], [data-code="fog"])) .b-sky-sun { opacity: 0.35; }
 
-  .wx-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 9px; border-radius: 999px; background: rgb(255 255 255 / 0.12); color: var(--hero-ink); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .wx-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 9px; border-radius: 999px; background: rgb(var(--hero-veil, 255 255 255) / 0.12); color: var(--hero-ink); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .b-sky[data-light] .wx-chip { background: rgb(255 255 255 / 0.45); }
   .wx-chip svg { width: 18px; height: 18px; flex: none; }
 

@@ -79,10 +79,11 @@ export function clockText(iso: string | null | undefined): string {
 /** The calendar cell's accessible name: "12 Nov, Present, in 09:42" / "25 Dec, Holiday, Christmas". */
 export function dayAriaLabel(
   day: { date: string; status: AttendanceDayStatus; punchInAt?: string | null; holidayName?: string | null; leaveName?: string | null },
-  meta: StatusMeta
+  meta: StatusMeta,
+  clock: (iso: string) => string = clockText
 ): string {
   const parts = [shortDay(day.date), meta.label];
-  if (day.punchInAt) parts.push(`in ${clockText(day.punchInAt)}`);
+  if (day.punchInAt) parts.push(`in ${clock(day.punchInAt)}`);
   else if (day.status === "HOLIDAY" && day.holidayName) parts.push(day.holidayName);
   else if (day.status === "LEAVE" && day.leaveName) parts.push(day.leaveName);
   return parts.join(", ");
@@ -111,7 +112,7 @@ export function minutesSince(iso: string, now: Date = new Date()): number {
 }
 
 /** The day sheet's punch line: "09:42 · Web", or "No punch". */
-export function punchLine(punchInAt: string | null | undefined, sourceLabel: string | null | undefined): string {
+export function punchLine(punchInAt: string | null | undefined, sourceLabel: string | null | undefined, clock: typeof clockText = clockText): string {
   if (!punchInAt) return "No punch";
-  return sourceLabel ? `${clockText(punchInAt)} · ${sourceLabel}` : clockText(punchInAt);
+  return sourceLabel ? `${clock(punchInAt)} · ${sourceLabel}` : clock(punchInAt);
 }

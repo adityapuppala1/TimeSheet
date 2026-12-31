@@ -71,16 +71,25 @@
   .signin-pick svg { flex: none; width: 18px; height: 18px; }
   .signin-others { display: grid; justify-items: center; margin-top: 18px; font-size: 15px; color: hsl(var(--muted-foreground)); text-align: center; }
 
-  /* The dark head with the globe. */
-  .signin-hero { position: relative; overflow: hidden; height: calc(190px + env(safe-area-inset-top)); padding: calc(10px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right)) 0 calc(20px + env(safe-area-inset-left)); background: var(--hero); color: var(--hero-ink); }
+  /* The head: the sky of this hour, as on the phone app's start page (mobile/www/style.css), with the globe in it. */
+  .signin-hero { position: relative; overflow: hidden; height: calc(212px + env(safe-area-inset-top)); padding: calc(10px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right)) 0 calc(20px + env(safe-area-inset-left)); background: linear-gradient(#0a4a82, #1b78b5 60%, #5fb3dc); color: #fff; }
+  .signin-hero[data-sky="dawn"] { background: linear-gradient(#27336f, #8d3f6d 58%, #e08a5c); }
+  .signin-hero[data-sky="dusk"] { background: linear-gradient(#2a1f5c, #83376f 58%, #de7852); }
+  .signin-hero[data-sky="night"] { background: linear-gradient(#070f2b, #122a5e 58%, #2b5f93); }
+  .signin-stars { position: absolute; inset: 0; opacity: 0; background: radial-gradient(1.5px 1.5px at 8% 48%, #fff, transparent), radial-gradient(1px 1px at 22% 72%, #fff, transparent), radial-gradient(1.5px 1.5px at 47% 14%, #fff, transparent), radial-gradient(1px 1px at 38% 40%, #fff, transparent), radial-gradient(2px 2px at 58% 26%, #ffe9b8, transparent), radial-gradient(1px 1px at 88% 8%, #fff, transparent); }
+  [data-sky="night"] > .signin-stars { opacity: 0.9; }
+  :is([data-sky="dawn"], [data-sky="dusk"]) > .signin-stars { opacity: 0.4; }
+  .signin-greeting { position: absolute; z-index: 1; left: calc(20px + env(safe-area-inset-left)); bottom: 46px; max-width: 5.3em; font-family: var(--look-heading), sans-serif; font-size: 28px; font-weight: 800; line-height: 1.12; letter-spacing: -0.02em; text-shadow: 0 1px 12px rgb(5 15 40 / 0.5); }
+  /* The page lies over the sky like a sheet. */
+  .signin > .signin-body { position: relative; z-index: 2; max-width: none; margin-top: -26px; border-radius: 26px 26px 0 0; background: hsl(var(--background)); }
+  .signin > .signin-body > * { max-width: 480px; margin-inline: auto; }
   .signin-home { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 10px; min-height: 44px; max-width: 64%; border-radius: 10px; font-family: var(--look-heading), sans-serif; font-size: 19px; font-weight: 700; line-height: 1.2; }
   .signin-home > span { min-width: 0; overflow-wrap: anywhere; }
   .signin-home > img { flex: none; width: 38px; height: 38px; padding: 3px; border-radius: 10px; object-fit: contain; background: #fff; }
   .signin-home > svg { flex: none; width: 32px; height: 32px; }
   .signin-globe { position: absolute; right: -54px; top: calc(16px + env(safe-area-inset-top)); }
   /* The globe draws itself in the theme's colours; on the dark head it has these. */
-  .signin-hero .signin-globe { --card: 190 55% 30%; --background: 195 65% 13%; --foreground: 0 0% 100%; --muted-foreground: 190 30% 70%; --primary: 40 100% 57%; }
-  html[data-look="classic"] .signin-hero .signin-globe { --card: 213 55% 40%; --background: 224 50% 17%; --muted-foreground: 214 45% 76%; }
+  .signin-hero .signin-globe { --card: 207 68% 52%; --background: 214 75% 22%; --foreground: 138 100% 90%; --muted-foreground: 38 100% 72%; --primary: 40 100% 57%; border-radius: 50%; box-shadow: 0 0 44px 4px rgb(150 215 255 / 0.4); }
 
   /* The parts of the two-factor panel, which Profile shares, as large as a finger needs them. */
   .signin-held .signin-body { padding-top: calc(28px + env(safe-area-inset-top)); }
@@ -100,7 +109,8 @@
   .signin-hero { position: sticky; top: 0; height: 100dvh; }
   .signin-home { max-width: 100%; }
   .signin-globe { right: auto; left: 50%; top: auto; bottom: -40px; translate: -50% 0; }
-  .signin > .signin-body { align-self: center; }
+  .signin > .signin-body { align-self: center; margin-top: 0; border-radius: 0; }
+  .signin-greeting { top: calc(74px + env(safe-area-inset-top)); bottom: auto; }
 }
 /* Colours chosen by the person's system: the letters of the field cannot be hidden, so the boxes are. */
 @media screen and (forced-colors: active) {

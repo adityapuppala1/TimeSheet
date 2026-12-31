@@ -168,3 +168,26 @@ it("lets a new code take the place of a refused one", () => {
   expect(nextCode("111111", "11111", true)).toBe("11111");
   expect(nextCode("12", "123", true)).toBe("123");
 });
+
+describe("in the phone app from a store", () => {
+  beforeEach(() => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 16; wv) Chrome/140.0 TimeSphereApp/9.0.1");
+    vi.spyOn(brandingApi, "get").mockResolvedValue(answer(ON));
+  });
+
+  it("offers no company sign-in it cannot do, and no way to the page that sells the product", async () => {
+    vi.spyOn(authApi, "ssoMethods").mockResolvedValue({ passwordEnabled: true, providers: ["GOOGLE"], apex: false } as never);
+    await show(createElement(Login));
+    expect(host.textContent).toContain("Here, use your password");
+    expect(host.textContent).not.toContain("Continue with Google");
+    expect(host.textContent).not.toContain("See what TimeSphere does");
+    expect(host.querySelector('a[href="/"]')).toBeNull();
+  });
+
+  it("says so when company sign-in is the only way", async () => {
+    vi.spyOn(authApi, "ssoMethods").mockResolvedValue({ passwordEnabled: false, providers: ["SAML"], apex: false } as never);
+    await show(createElement(Login));
+    expect(host.textContent).toContain("ask your administrator to allow a password");
+    expect(host.textContent).not.toContain("No sign-in method is currently configured");
+  });
+});

@@ -12,6 +12,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Suspense, useEffect, useState } from "react";
+import { isStoreApp } from "./lib/pwa/install";
 import { lazy, pageKey, routesAre } from "./components/phone/move/lazy-page";
 import { PageOutline } from "./components/phone/move/PageOutline";
 import { AppLoader } from "./components/ui/app-loader";
@@ -266,18 +267,21 @@ const queryClient = new QueryClient({
   }
 });
 
+/** Pages that sell the product. The phone apps are for people who have a workspace already, and the stores do not allow buying outside their own payment. */
+const OutsideTheApp = ({ children }: { children: ReactNode }) => (isStoreApp() ? <Navigate to="/login" replace /> : children);
+
 const router = createBrowserRouter([
   // Pathless parent: its errorElement catches every route error (incl. a page chunk that failed to
   // load) so users never see React Router's raw developer screen. See components/RouteError.tsx.
   { errorElement: <RouteError />, children: [
-  { path: "/", element: <PageShell><Landing /></PageShell> },
+  { path: "/", element: <OutsideTheApp><PageShell><Landing /></PageShell></OutsideTheApp> },
   // The pitch — a public, standalone explanation of the product for prospects and reviewers.
   // Separate from `/` on purpose: the landing page sells the features, this one sells the thesis.
-  { path: "/pitch", element: <PageShell><PitchDeck /></PageShell> },
+  { path: "/pitch", element: <OutsideTheApp><PageShell><PitchDeck /></PageShell></OutsideTheApp> },
   // Talk to sales. NO auth guard and deliberately not wrapped in `RedirectIfAuthenticated`: a
   // signed-in customer asking about an Enterprise upgrade is one of the enquiries this page most
   // wants, and bouncing them to /app would be the product refusing to be sold.
-  { path: "/contact", element: <PageShell><Contact /></PageShell> },
+  { path: "/contact", element: <OutsideTheApp><PageShell><Contact /></PageShell></OutsideTheApp> },
   { path: "/login", element: <PageShell><RedirectIfAuthenticated><Login /></RedirectIfAuthenticated></PageShell> },
   { path: "/forgot-password", element: <PageShell><RedirectIfAuthenticated><ForgotPassword /></RedirectIfAuthenticated></PageShell> },
   // Public and unauthenticated, like the two beside it — a person who cannot remember their
@@ -289,7 +293,7 @@ const router = createBrowserRouter([
      RedirectIfAuthenticated: arriving here with a stale session from another tab must still redeem
      the code, or the person is bounced into whichever workspace they were last in. */
   { path: "/sso/handoff", element: <PageShell><SsoHandoff /></PageShell> },
-  { path: "/signup", element: <PageShell><RedirectIfAuthenticated><Signup /></RedirectIfAuthenticated></PageShell> },
+  { path: "/signup", element: <OutsideTheApp><PageShell><RedirectIfAuthenticated><Signup /></RedirectIfAuthenticated></PageShell></OutsideTheApp> },
   { path: "/reset-password", element: <PageShell><ResetPassword /></PageShell> },
   // Public, no-session attestation viewer. Deliberately OUTSIDE /app: the reader is a client
   // with no account, so it must never hit AppLayout (which assumes an authenticated user) or

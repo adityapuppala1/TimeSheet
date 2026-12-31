@@ -4,7 +4,8 @@
  */
 import type { ComponentProps, ReactNode } from "react";
 import { punchOutLine } from "../../../lib/auto-punch-out";
-import { clockText, durationText, localMinuteOf } from "../../../lib/attendance-status";
+import { durationText, localMinuteOf } from "../../../lib/attendance-status";
+import { ownClock, ownDate } from "../../../lib/own-clock";
 import { relativeDay } from "../../../lib/leave-ui";
 import { AttendanceStatusBadge } from "../../attendance/AttendanceStatusBadge";
 import { AutoClosedBadge } from "../../attendance/AutoClosedBadge";
@@ -38,17 +39,17 @@ export function DayDetail({ data, today, running, onClose, shift, facts, actions
 /** From when to when somebody was at work, in minutes of that day; up to now while it is `open`. */
 function workSpan({ punchInAt, punchOutAt }: Pick<CellData["day"], "punchInAt" | "punchOutAt">, open: boolean): { from: number; to: number } | null {
   if (!punchInAt || (!punchOutAt && !open)) return null;
-  const from = localMinuteOf(punchInAt);
-  const now = new Date();
-  const to = punchOutAt ? localMinuteOf(punchOutAt) : now.getHours() * 60 + now.getMinutes();
+  const from = localMinuteOf(ownDate(punchInAt).toISOString());
+  const now = ownDate(new Date());
+  const to = punchOutAt ? localMinuteOf(ownDate(punchOutAt).toISOString()) : now.getHours() * 60 + now.getMinutes();
   return { from, to: to <= from ? to + 1440 : to };
 }
 
 function punchSteps(day: CellData["day"], punchInAt: string, open: boolean): ComponentProps<typeof Steps>["of"] {
-  const inAt = { state: "done" as const, title: `${clockText(punchInAt)}, punched in`, text: [day.siteLabel, day.sourceLabel, day.late && "Late"].filter(Boolean).join(", ") || undefined };
+  const inAt = { state: "done" as const, title: `${ownClock(punchInAt)}, punched in`, text: [day.siteLabel, day.sourceLabel, day.late && "Late"].filter(Boolean).join(", ") || undefined };
   if (!day.punchOutAt) return [inAt, open ? { state: "next", title: "Not punched out yet" } : { state: "now", title: "No punch-out" }];
-  const text = punchOutLine(day.punchOutAt, false, { clock: clockText, duration: durationText }, punchInAt);
-  const title = `${clockText(day.punchOutAt)}, punched out`;
+  const text = punchOutLine(day.punchOutAt, false, { clock: ownClock, duration: durationText }, punchInAt);
+  const title = `${ownClock(day.punchOutAt)}, punched out`;
   return [inAt, day.autoClosed ? { state: "now", title: `${title} (estimated)`, text } : { state: "done", title, text }];
 }
 
@@ -70,7 +71,7 @@ function Body({ data, today, running, shift, facts, actions }: Readonly<Omit<Pro
         <AttendanceStatusBadge statusKey={meta.key} className="justify-self-start" />
         {span && (
           <div className="pt-daybar">
-            <DayBar shift={frame} parts={[{ ...span, kind: "work" }]} now={span.to} label={["At work from", clockText(day.punchInAt), ...(day.punchOutAt ? ["to", clockText(day.punchOutAt)] : [])].join(" ")} />
+            <DayBar shift={frame} parts={[{ ...span, kind: "work" }]} now={span.to} label={["At work from", ownClock(day.punchInAt), ...(day.punchOutAt ? ["to", ownClock(day.punchOutAt)] : [])].join(" ")} />
           </div>
         )}
         {day.punchInAt ? (

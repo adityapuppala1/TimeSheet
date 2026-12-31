@@ -38,7 +38,7 @@
   html[data-look] .phone-remind [class*="bg-warning"] { background: none; }
   html[data-look]:has(.phone-hero) .phone-remind { background: var(--hero-top, var(--hero)); color: var(--hero-ink); }
   html[data-look]:has(.phone-hero) .phone-remind :is(svg, button, a, span) { color: inherit; }
-  html[data-look]:has(.phone-hero) .phone-remind :is(button, a)[data-size="sm"] { border-color: transparent; background: rgb(255 255 255 / 0.16); }
+  html[data-look]:has(.phone-hero) .phone-remind :is(button, a)[data-size="sm"] { border-color: transparent; background: rgb(var(--hero-veil, 255 255 255) / 0.16); }
 
   .phone-page-head { display: grid; gap: 4px; padding: 4px 0 2px; }
   .phone-page-lead { color: hsl(var(--muted-foreground)); font-size: 15px; line-height: 1.4; }

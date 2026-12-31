@@ -14,6 +14,7 @@ import { runInBackground } from "../../lib/run-in-background";
 import { decidesAsLine } from "../../lib/decides-as";
 import { addDayKeys } from "../../lib/attendance-calendar";
 import { clockText } from "../../lib/attendance-status";
+import { ownClock, ownDate, ownInstant } from "../../lib/own-clock";
 import { MY_TODAY_QUERY_KEY, regularizationApi, type RegularizationRow } from "../../services/attendance-api";
 import { useMyToday } from "../PunchIn";
 import { Button } from "../ui/button";
@@ -48,22 +49,22 @@ export function useCorrectionsToDecide(): boolean {
   return allowed && (!punch || Boolean(reg));
 }
 
-/** "HH:mm" from an ISO instant, in the browser's zone (pure apart from the zone). */
-export function timeOf(iso: string | null | undefined): string {
+/** "HH:mm" of the person's own punch in their profile's zone, or as another `clock` shows it. */
+export function timeOf(iso: string | null | undefined, clock = ownDate): string {
   if (!iso) return "";
-  const d = new Date(iso);
+  const d = clock(iso);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 /**
- * The instants a person means by "in at 09:00, out at 17:30" on `date`, in the browser's zone. An
+ * The instants a person means by "in at 09:00, out at 17:30" on `date`, in their profile's zone. An
  * out time at or before the in time is the next morning (a night shift). Pure apart from the zone.
  */
 export function punchInstants(date: string, inTime: string, outTime: string): { punchInAt: string; punchOutAt: string | null } {
-  const inAt = new Date(`${date}T${inTime}:00`);
+  const inAt = ownInstant(date, inTime);
   if (!outTime) return { punchInAt: inAt.toISOString(), punchOutAt: null };
   const outDay = outTime <= inTime ? addDayKeys(date, 1) : date;
-  return { punchInAt: inAt.toISOString(), punchOutAt: new Date(`${outDay}T${outTime}:00`).toISOString() };
+  return { punchInAt: inAt.toISOString(), punchOutAt: ownInstant(outDay, outTime).toISOString() };
 }
 
 /** May this day be corrected now? Pure. */
@@ -71,10 +72,10 @@ export function canRequestCorrection(date: string, today: string, maxDaysBack: n
   return date < today && date >= addDayKeys(today, -maxDaysBack);
 }
 
-function pair(inAt: string | null, outAt: string | null): string {
+function pair(inAt: string | null, outAt: string | null, clock = clockText): string {
   if (!inAt) return "no punch";
-  const out = outAt ? " · out " + clockText(outAt) : " · no punch-out";
-  return "in " + clockText(inAt) + out;
+  const out = outAt ? " · out " + clock(outAt) : " · no punch-out";
+  return "in " + clock(inAt) + out;
 }
 
 function useInvalidate() {
@@ -206,7 +207,7 @@ export function RegularizationDayAction({
     return (
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3 text-sm" aria-live="polite">
         <p className="min-w-0">
-          Correction waiting for approval: {pair(pending.punchInAt, pending.punchOutAt)}
+          Correction waiting for approval: {pair(pending.punchInAt, pending.punchOutAt, ownClock)}
         </p>
         <Button variant="ghost" size="sm" className="min-h-[44px] sm:min-h-8" disabled={cancel.isPending} onClick={() => cancel.mutate(pending.id)}>
           Cancel

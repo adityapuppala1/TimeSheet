@@ -1,4 +1,10 @@
-/* The two looks in the sheet of the phone Home. Loaded with the sheet. */
+/* The choices in the Theme sheet (LookSheet.tsx). Loaded with the sheet. */
+.b-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.b-looks > legend, .b-modes > legend { grid-column: 1 / -1; padding-bottom: 8px; font-size: 15px; font-weight: 700; }
+.b-modes label { display: grid; gap: 6px; justify-items: center; align-content: center; min-height: 76px; padding: 8px 4px; border: 2px solid hsl(var(--border)); border-radius: 16px; font-size: 14px; font-weight: 600; text-align: center; cursor: pointer; }
+.b-modes label > svg { width: 22px; height: 22px; }
+.b-modes label:has(:checked) { border-color: hsl(var(--primary)); background: hsl(var(--primary) / 0.1); }
+.b-modes label:has(:focus-visible) { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 .b-looks { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
 .b-looks label { display: grid; gap: 8px; justify-items: center; min-height: 44px; padding: 8px 8px 10px; border: 2px solid hsl(var(--border)); border-radius: 18px; font-size: 15px; font-weight: 700; cursor: pointer; }
 .b-looks label:has(:checked) { border-color: hsl(var(--primary)); background: hsl(var(--primary) / 0.1); }

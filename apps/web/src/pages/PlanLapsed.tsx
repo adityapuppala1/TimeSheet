@@ -37,6 +37,7 @@ import { Skeleton } from "../components/ui/skeleton";
 import { toast } from "../components/ui/toaster";
 import { exportStamp, saveBlob } from "../lib/download";
 import { isPasswordChangeRequired } from "../lib/password-change-gate";
+import { isStoreApp } from "../lib/pwa/install";
 import { runInBackground } from "../lib/run-in-background";
 import { signOut } from "../lib/sign-out";
 import { authApi, billingApi, reportApi } from "../services/api";
@@ -247,6 +248,7 @@ function AdminActions({ role }: { role: string }) {
   });
 
   if (!actions) return null;
+  const inApp = isStoreApp();
   const busy = checkout.isPending || portal.isPending;
 
   return (
@@ -256,7 +258,7 @@ function AdminActions({ role }: { role: string }) {
       {actions.unavailable && (
         <div className="grid gap-2">
           <p className="text-sm leading-6 text-muted-foreground">
-            This workspace's billing couldn't be loaded just now, so there's nothing to pay with yet. Try again in a moment — if it
+            This workspace's billing couldn't be loaded just now. Try again in a moment — if it
             keeps failing, sign out and back in.
           </p>
           <Button variant="outline" className="justify-self-start" disabled={billing.isFetching} onClick={() => runInBackground(billing.refetch())}>
@@ -265,7 +267,9 @@ function AdminActions({ role }: { role: string }) {
         </div>
       )}
 
-      {actions.plans.length > 0 && (
+      {inApp && <p className="text-sm leading-6 text-muted-foreground">The plan can't be renewed in the app.</p>}
+
+      {!inApp && actions.plans.length > 0 && (
         <div className="grid gap-2">
           <p className="text-sm font-medium">Choose a plan</p>
           <div className="flex flex-wrap gap-2">
@@ -279,7 +283,7 @@ function AdminActions({ role }: { role: string }) {
         </div>
       )}
 
-      {actions.portal && (
+      {!inApp && actions.portal && (
         <div className="grid gap-2">
           <Button size="lg" className="justify-self-start" disabled={busy} onClick={() => portal.mutate()}>
             <CreditCard className="h-4 w-4" />
@@ -291,7 +295,7 @@ function AdminActions({ role }: { role: string }) {
         </div>
       )}
 
-      {actions.checkoutUnconfigured && (
+      {!inApp && actions.checkoutUnconfigured && (
         <p className="text-sm leading-6 text-muted-foreground">
           Plans can't be bought on this deployment yet — contact your platform administrator to renew it.
         </p>

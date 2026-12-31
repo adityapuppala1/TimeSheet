@@ -23,7 +23,9 @@ const serverMessage = (err: unknown, fallback: string) => (err as { response?: {
 
 /** "09:00–17:30" or "09:00 (no punch-out)" (pure apart from the browser zone; exported for the unit test). */
 export function correctionTimes(r: Pick<RegularizationRow, "punchInAt" | "punchOutAt">): string {
-  return r.punchOutAt ? `${timeOf(r.punchInAt)}–${timeOf(r.punchOutAt)}` : `${timeOf(r.punchInAt)} (no punch-out)`;
+  // Other people's punches: on the clock of whoever looks, as in every team list.
+  const at = (iso: string) => timeOf(iso, (i) => new Date(i));
+  return r.punchOutAt ? `${at(r.punchInAt)}–${at(r.punchOutAt)}` : `${at(r.punchInAt)} (no punch-out)`;
 }
 
 export function ApprovedCorrections() {

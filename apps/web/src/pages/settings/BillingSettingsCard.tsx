@@ -12,6 +12,7 @@
  * follow it — promising "a Stripe Checkout page" to somebody who will never see one is the small
  * lie that makes people distrust the whole screen.
  */
+import { isStoreApp } from "../../lib/pwa/install";
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, ExternalLink, Receipt } from "lucide-react";
@@ -90,6 +91,8 @@ function InvoiceRow({ invoice }: { invoice: BillingInvoice }) {
 }
 
 export function BillingSettingsCard({ readOnly }: { readOnly: boolean }) {
+  // The stores do not allow buying outside their own payment, nor pointing to it.
+  const inApp = isStoreApp();
   const queryClient = useQueryClient();
   const status = useQuery({ queryKey: ["billing", "status"], queryFn: billingApi.status });
 
@@ -209,7 +212,7 @@ export function BillingSettingsCard({ readOnly }: { readOnly: boolean }) {
               <span className="text-sm text-muted-foreground">
                 {status.data.activeSeats} / {status.data.seatLimit} seats used
               </span>
-              {!readOnly && status.data.hasStripeCustomer && (
+              {!readOnly && !inApp && status.data.hasStripeCustomer && (
                 /* The one button that covers card updates, billing address, tax ids, receipts and
                    cancellation — none of which this product implements, and none of which it
                    should. It renders on `hasStripeCustomer` rather than on `hasSubscription`
@@ -222,7 +225,8 @@ export function BillingSettingsCard({ readOnly }: { readOnly: boolean }) {
               )}
             </div>
 
-            {!readOnly && status.data.planTier !== "ENTERPRISE" && (
+            {inApp && <p className="text-sm text-muted-foreground">The plan can't be changed in the app.</p>}
+            {!readOnly && !inApp && status.data.planTier !== "ENTERPRISE" && (
               /* The Stripe mark sits with the PLAN-CHANGE buttons, not on the card header. The
                  header is "Plan & billing", which is this product's own concept; what happens when
                  one of these is pressed depends on whether there is already a subscription, and
@@ -270,7 +274,7 @@ export function BillingSettingsCard({ readOnly }: { readOnly: boolean }) {
               </div>
             )}
 
-            {!status.data.checkoutAvailable.TEAM && !status.data.checkoutAvailable.ENTERPRISE && (
+            {!inApp && !status.data.checkoutAvailable.TEAM && !status.data.checkoutAvailable.ENTERPRISE && (
               <p className="text-xs text-muted-foreground">
                 Self-serve upgrades aren't configured on this deployment yet — contact your platform administrator to change plans.
               </p>

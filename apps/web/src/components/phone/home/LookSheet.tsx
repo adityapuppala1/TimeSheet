@@ -1,10 +1,11 @@
-/** WHAT: the "Look of the app" sheet of the phone Home. The chosen look spreads from the finger. */
+/** WHAT: the "Theme" sheet: light, dark or as the phone, and the look of the app. Opened from the face on Home and from Me. What is chosen spreads from the finger. */
 import { PHONE_LOOKS, PHONE_LOOK_LABELS, type PhoneLook } from "@timesheet/shared";
-import { useRef } from "react";
+import { Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
+import { useRef, type KeyboardEvent, type PointerEvent, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { calm } from "../../../lib/phone-motion";
 import { runInBackground } from "../../../lib/run-in-background";
-import { centreOf } from "../../../lib/theme";
+import { centreOf, currentMode, subscribeTheme, type ThemeMode } from "../../../lib/theme";
 import { useSaveAppearance } from "../../../lib/use-appearance-save";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../../ui/sheet";
 import { WeatherChoice } from "../weather";
@@ -61,32 +62,51 @@ function Picture({ look }: Readonly<{ look: PhoneLook }>) {
   );
 }
 
-export default function LookSheet({ look, open, onOpenChange }: Readonly<{ look: PhoneLook; open: boolean; onOpenChange: (open: boolean) => void }>) {
-  const { chooseLook } = useSaveAppearance();
+const MODES: { value: ThemeMode; label: string; icon: LucideIcon }[] = [
+  { value: "system", label: "Same as phone", icon: Monitor },
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon }
+];
+
+/** `fixed`: the workspace has chosen the look for everybody. Light and dark stay the person's own. */
+export default function LookSheet({ look, fixed = false, open, onOpenChange }: Readonly<{ look: PhoneLook; fixed?: boolean; open: boolean; onOpenChange: (open: boolean) => void }>) {
+  const { chooseLook, chooseMode } = useSaveAppearance();
   /** Where the finger was, or the middle of the choice a key stands on. */
   const from = useRef<Point | undefined>(undefined);
-  const choose = (next: PhoneLook) => spreadFrom(from.current, () => chooseLook(next));
+  const mode = useSyncExternalStore(subscribeTheme, currentMode, () => "system" as ThemeMode);
+  const aim = {
+    onPointerDown: (e: PointerEvent<HTMLElement>) => { from.current = { x: e.clientX, y: e.clientY }; },
+    onKeyDown: (e: KeyboardEvent<HTMLElement>) => { from.current = centreOf(e.currentTarget); }
+  };
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" className="mx-auto max-w-lg overflow-y-auto">
         <SheetHeader className="text-left">
-          <SheetTitle>Look of the app</SheetTitle>
-          <SheetDescription>Same pages, same rights. Change it as often as you like.</SheetDescription>
+          <SheetTitle>Theme</SheetTitle>
+          <SheetDescription>Kept with your account. Change it as often as you like.</SheetDescription>
         </SheetHeader>
+        <fieldset className="b-modes">
+          <legend>Light or dark</legend>
+          {MODES.map(({ value, label, icon: Icon }) => (
+            <label key={value} {...aim}>
+              <input type="radio" name="theme-of-the-app" className="sr-only" checked={mode === value} onChange={() => spreadFrom(from.current, () => chooseMode(value))} />
+              <Icon aria-hidden="true" />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        {fixed ? <p className="mt-4 text-sm text-muted-foreground">Your workspace has chosen the look for everybody.</p> : (
         <fieldset className="b-looks">
-          <legend className="sr-only">Look</legend>
+          <legend>Look</legend>
           {PHONE_LOOKS.map((choice) => (
-            <label
-              key={choice}
-              onPointerDown={(e) => (from.current = { x: e.clientX, y: e.clientY })}
-              onKeyDown={(e) => (from.current = centreOf(e.currentTarget))}
-            >
-              <input type="radio" name="look-of-the-app" className="sr-only" checked={look === choice} onChange={() => choose(choice)} />
+            <label key={choice} {...aim}>
+              <input type="radio" name="look-of-the-app" className="sr-only" checked={look === choice} onChange={() => spreadFrom(from.current, () => chooseLook(choice))} />
               <Picture look={choice} />
               {PHONE_LOOK_LABELS[choice]}
             </label>
           ))}
         </fieldset>
+        )}
         <WeatherChoice />
       </SheetContent>
     </Sheet>

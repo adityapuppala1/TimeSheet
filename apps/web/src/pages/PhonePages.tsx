@@ -7,15 +7,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftRight, ChevronRight, CircleHelp, Compass, Download, FileClock, LayoutGrid, LogOut, Palette, RefreshCw, Search, Sparkles, UserRound, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link, Navigate } from "react-router";
-import type { RoleName } from "@timesheet/shared";
+import { phoneLookOf, type RoleName } from "@timesheet/shared";
 import { useAccountActions } from "../components/AccountMenu";
 import { navLabel, NavLinkRow, SECTION_ORDER, useVisibleNav } from "../components/Sidebar";
-import { AnimatedThemeToggler } from "../components/ui/animated-theme-toggler";
 import { PhoneGlobe } from "../components/phone/globe/PhoneGlobe";
+import { ThemeButton } from "../components/phone/home/LookFace";
 import { MeFigures, MeHero, MeSections } from "../components/phone/me/MeParts";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
-import { rememberTheme } from "../lib/remember-theme";
+import { areaOf } from "../lib/phone-area";
 import { usePhoneFrame } from "../lib/phone-look";
 import { runInBackground } from "../lib/run-in-background";
 import { install } from "../lib/pwa/install";
@@ -73,14 +73,14 @@ export function PhoneMePage() {
         </label>
       )}
       <Group>
-        <Link to="/app/pages" className="phone-row focus-ring"><RowBody icon={LayoutGrid} label="All pages" note="Everything you can open" /></Link>
-        <Link to="/app/history" className="phone-row focus-ring"><RowBody icon={FileClock} label="My history" /></Link>
+        <Link to="/app/pages" data-area={areaOf("/app/pages")} className="phone-row focus-ring"><RowBody icon={LayoutGrid} label="All pages" note="Everything you can open" /></Link>
+        <Link to="/app/history" data-area={areaOf("/app/history")} className="phone-row focus-ring"><RowBody icon={FileClock} label="My history" /></Link>
       </Group>
       <Group title="App and account">
-        <Link to="/app/profile?tab=account" className="phone-row focus-ring"><RowBody icon={UserRound} label="Profile and security" /></Link>
-        <div className="phone-row"><RowBody icon={Palette} label="Light or dark" end={<AnimatedThemeToggler onChange={rememberTheme} />} /></div>
-        <Link to="/app/help" className="phone-row focus-ring"><RowBody icon={CircleHelp} label="Help" /></Link>
-        <Link to="/app/whats-new" className="phone-row focus-ring">
+        <Link to="/app/profile?tab=account" data-area={areaOf("/app/profile?tab=account")} className="phone-row focus-ring"><RowBody icon={UserRound} label="Profile and security" /></Link>
+        <ThemeButton look={phoneLookOf(user.phoneDesign, user.appearance?.look) ?? "professional"} className="phone-row focus-ring"><RowBody icon={Palette} label="Theme" note="Light, dark and the look of the app" /></ThemeButton>
+        <Link to="/app/help" data-area={areaOf("/app/help")} className="phone-row focus-ring"><RowBody icon={CircleHelp} label="Help" /></Link>
+        <Link to="/app/whats-new" data-area={areaOf("/app/whats-new")} className="phone-row focus-ring">
           <RowBody icon={Sparkles} label="What's new" note={account.unseenRelease ? "A new version is here" : undefined} />
         </Link>
         <button type="button" className="phone-row focus-ring" onClick={account.startTour}><RowBody icon={Compass} label="Take the tour" /></button>
@@ -88,7 +88,7 @@ export function PhoneMePage() {
           <button type="button" className="phone-row focus-ring" onClick={() => runInBackground(install())}><RowBody icon={Download} label="Install the app" /></button>
         )}
         {account.installState === "IPHONE" && (
-          <Link to="/app/profile?tab=account#devices" className="phone-row focus-ring"><RowBody icon={Download} label="Install the app" /></Link>
+          <Link to="/app/profile?tab=account#devices" data-area={areaOf("/app/profile?tab=account#devices")} className="phone-row focus-ring"><RowBody icon={Download} label="Install the app" /></Link>
         )}
         {/* What pulling down does, for whoever does not pull. */}
         <button type="button" className="phone-row focus-ring" onClick={() => runInBackground(client.invalidateQueries())}><RowBody icon={RefreshCw} label="Load everything again" end={null} /></button>

@@ -14,7 +14,7 @@ export function HelpTopics({ onPick }: Readonly<{ onPick: (categoryId: string) =
       <div className="self-tiles">
         {topics.map((t) => (
           <button key={t.id} type="button" className="focus-ring" aria-haspopup="dialog" onClick={() => onPick(t.id)}>
-            <span className="phone-tile" data-tone="info"><MessageCircle aria-hidden="true" /></span>
+            <span className="phone-tile" data-tone="main" data-area="chat"><MessageCircle aria-hidden="true" /></span>
             {t.name}
           </button>
         ))}

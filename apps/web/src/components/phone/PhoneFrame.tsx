@@ -4,9 +4,10 @@
  * show their old selves otherwise. Movement, sheets and sizes are in phone-frame.css; what is in the menus is in lib/phone-nav.ts.
  */
 import { ArrowLeft, ChevronRight, Plus, Search, Sparkles } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { activeTab, barePath, createItems, phoneTabs } from "../../lib/phone-nav";
+import { areaOf } from "../../lib/phone-area";
 import { isApple } from "../../lib/phone-look";
 import { watchTyping } from "../../lib/phone-typing";
 import { cn } from "../../lib/utils";
@@ -48,8 +49,23 @@ function useScrolledTitle(path: string): string {
   return title;
 }
 
+/** The subject of the page on <html>: its colour in Classic. */
+function useArea(address: string): void {
+  const area = areaOf(address);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.area = area;
+  }, [area]);
+  useLayoutEffect(
+    () => () => {
+      delete document.documentElement.dataset.area;
+    },
+    []
+  );
+}
+
 export function PhoneTopbar({ onSearch }: Readonly<{ onSearch: () => void }>) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  useArea(pathname + search);
   const navigate = useNavigate();
   const role = useAuthStore((s) => s.user?.role);
   const open = useOpenPages();
@@ -106,7 +122,7 @@ function CreateButton({ className, plain = false }: Readonly<{ className?: strin
           <ul className="mt-2 divide-y divide-border">
             {items.map((item) => (
               <li key={item.label}>
-                <Link to={item.to} onClick={() => setOpen(false)} className="phone-row focus-ring">
+                <Link to={item.to} onClick={() => setOpen(false)} data-area={areaOf(item.to)} className="phone-row focus-ring">
                   <span className="phone-row-icon">
                     <item.icon />
                   </span>

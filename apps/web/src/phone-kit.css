@@ -93,9 +93,9 @@
   html[data-os="apple"] .phone-foot { background: linear-gradient(transparent, hsl(var(--background)) 14px); border: 0; }
 
   .phone-day { position: relative; height: 60px; margin-top: 14px; }
-  .phone-day-band { position: absolute; inset: 12px 0 auto; height: 26px; overflow: hidden; border-radius: 7px; background: repeating-linear-gradient(90deg, rgb(255 255 255 / 0.18) 0 1px, transparent 1px calc(100% / var(--hours))), rgb(255 255 255 / 0.07); }
+  .phone-day-band { position: absolute; inset: 12px 0 auto; height: 26px; overflow: hidden; border-radius: 7px; background: repeating-linear-gradient(90deg, rgb(var(--hero-veil, 255 255 255) / 0.18) 0 1px, transparent 1px calc(100% / var(--hours))), rgb(var(--hero-veil, 255 255 255) / 0.07); }
   .phone-day-band > i { position: absolute; top: 0; bottom: 0; }
-  .phone-day-shift { border-radius: 7px; box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.42); }
+  .phone-day-shift { border-radius: 7px; box-shadow: inset 0 0 0 1.5px rgb(var(--hero-veil, 255 255 255) / 0.42); }
   .phone-day-work { background: var(--hero-work); }
   .phone-day-break { background: repeating-linear-gradient(115deg, transparent 0 4px, var(--hero-work) 4px 6px); }
   .phone-day-now { position: absolute; top: 4px; width: 2.5px; height: 40px; margin-left: -1px; border-radius: 2px; background: var(--hero-now); }

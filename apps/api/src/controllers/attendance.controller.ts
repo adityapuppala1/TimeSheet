@@ -257,7 +257,7 @@ attendanceRouter.post("/punch-in", requireAuth, validate(z.object({ body: punchI
 
 /** Punch out of today's web punch. No body: the server stamps the time, so a client cannot backdate it. */
 attendanceRouter.post("/punch-out", requireAuth, async (req, res) => {
-  const result = await punchOut({ userId: req.user!.id });
+  const result = await punchOut({ userId: req.user!.id, userAgent: req.get("user-agent") ?? null });
   res.status(result.updated ? 201 : 200).json(result);
 });
 

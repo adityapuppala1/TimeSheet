@@ -12,6 +12,7 @@
  * on the ticket half and already have a home in the ticket sheet, which this page links to. Building
  * second copies is how two surfaces start disagreeing about the same conversation.
  */
+import { isStoreApp } from "../lib/pwa/install";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState } from "../components/ui/empty-state";
@@ -69,6 +70,9 @@ import { PhoneChanges } from "../components/phone/change/PhoneChanges";
 import { usePhoneFrame } from "../lib/phone-look";
 import { runInBackground } from "../lib/run-in-background";
 import { changeRedirectFor } from "../utils/change-links";
+
+/** The store apps may not point to a purchase. */
+const notInPlan = () => `Change management is not included in this plan.${isStoreApp() ? "" : " Upgrade to Team or Enterprise to request, approve and review changes."}`;
 
 const serverMessage = (err: any, fallback: string) => err?.response?.data?.message ?? fallback;
 
@@ -203,7 +207,7 @@ export function Changes() {
           <CardDescription>
             {entitled
               ? "This workspace has not switched change management on yet. A super admin can enable it in Workspace Settings → Change management."
-              : "Change management is not included in this plan. Upgrade to Team or Enterprise to request, approve and review changes."}
+              : notInPlan()}
           </CardDescription>
         </CardHeader>
       </Card>

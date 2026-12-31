@@ -9,6 +9,7 @@
  * (`MobileDrawerNav`, opened by the hamburger button).
  */
 import { PhoneNav } from "./phone/PhoneFrame";
+import { areaOf } from "../lib/phone-area";
 import { usePhoneFrame } from "../lib/phone-look";
 import { useOvertimeInboxCount } from "./attendance/Overtime";
 import { useChangesOn } from "../lib/use-changes-on";
@@ -631,6 +632,7 @@ export function NavLinkRow({ item, onNavigate, slim = false }: { item: NavItem; 
     <NavLink
       to={item.to}
       end={item.end ?? false}
+      data-area={areaOf(item.to)}
       onClick={onNavigate}
       className={({ isActive }) =>
         cn(

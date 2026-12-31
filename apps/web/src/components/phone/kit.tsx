@@ -6,6 +6,7 @@
 import { ChevronRight, type LucideIcon } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router";
+import { areaOf, type PhoneArea } from "../../lib/phone-area";
 import { cn } from "../../lib/utils";
 import "../../phone-kit.css";
 
@@ -67,6 +68,8 @@ export function PhoneList({ children, label }: Readonly<{ children: ReactNode; l
 }
 
 interface RowProps {
+  /** The subject of the row, for its colour in Classic. A row that leads somewhere has that page's. */
+  area?: PhoneArea;
   icon?: LucideIcon;
   /** In place of the icon: a face, a mark. */
   mark?: ReactNode;
@@ -81,10 +84,10 @@ interface RowProps {
 }
 
 /** One line of a PhoneList. A control in `end` must not be put in a row that is itself a link or a button. */
-export function PhoneItem({ icon: Icon, mark, tone = "main", title, text, end, to, onClick, disabled }: Readonly<RowProps>) {
+export function PhoneItem({ area, icon: Icon, mark, tone = "main", title, text, end, to, onClick, disabled }: Readonly<RowProps>) {
   const inside = (
     <>
-      {mark ?? (Icon && <span className="phone-tile" data-tone={tone}><Icon aria-hidden="true" /></span>)}
+      {mark ?? (Icon && <span className="phone-tile" data-tone={tone} data-area={area ?? (to && areaOf(to))}><Icon aria-hidden="true" /></span>)}
       <span className="min-w-0 flex-1">
         <span className="phone-item-title">{title}</span>
         {text && <span className="phone-item-text">{text}</span>}

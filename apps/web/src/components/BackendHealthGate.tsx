@@ -22,13 +22,15 @@
  * nothing is drawn over it either. Whoever leaves it sees the overlay on the next page.
  */
 import { AlertTriangle, Loader2, RefreshCw, Sparkles, WifiOff, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useBackendHealth } from "../hooks/use-backend-health";
 import { useBuddyShell } from "../lib/buddy-shell";
 import { useOutage } from "../lib/buddy/outage";
-import { PhoneGlobe, preloadGlobe } from "./phone/globe/PhoneGlobe";
+import { GlobeScene } from "./phone/globe/GlobeScene";
+import { preloadGlobe } from "./phone/globe/PhoneGlobe";
 import { usePhoneLooks } from "./phone/globe/use-phone-looks";
 import { Button } from "./ui/button";
+import { toast } from "./ui/toaster";
 
 export function BackendHealthGate() {
   const { level, lastOkAt, newServerVersion, checkNow } = useBackendHealth();
@@ -41,6 +43,12 @@ export function BackendHealthGate() {
   const saysItself = useOutage((s) => s.chatPageOpen || s.quizOpen);
   const chatWindowOpen = useBuddyShell((s) => s.dockOpen);
   useEffect(() => useOutage.setState({ level }), [level]);
+  // The screen goes away by itself; one line says why.
+  const wasDown = useRef(false);
+  useEffect(() => {
+    if (level === "healthy" && wasDown.current) toast.success("You're connected again");
+    if (level !== "degraded") wasDown.current = level === "down" && !saysItself;
+  }, [level, saysItself]);
   const raised = level === "down" && chatWindowOpen && !saysItself;
   useEffect(() => {
     if (!raised) return;
@@ -113,15 +121,8 @@ export function BackendHealthGate() {
       className="phone-state fixed inset-0 z-100 grid place-items-center bg-background/80 p-4 backdrop-blur-xs"
     >
       <div className="w-full max-w-md rounded-lg border border-destructive/40 bg-card p-6 shadow-lg">
-        {/* In the phone design one picture: the globe, standing still, with the lost connection on it. */}
-        {looks && (
-          <div className="relative mx-auto mb-4 w-fit">
-            <PhoneGlobe size={112} still />
-            <span className="absolute -right-1 bottom-0 grid h-10 w-10 place-items-center rounded-full border-2 border-card bg-destructive text-destructive-foreground">
-              <WifiOff className="h-5 w-5" aria-hidden="true" />
-            </span>
-          </div>
-        )}
+        {/* In the phone design one picture: the phone calling the globe, and the line between them broken. */}
+        {looks && <div className="mb-4"><GlobeScene mood="offline" /></div>}
         <div className="flex items-start gap-3">
           {/* Hidden, not left out, in the phone design: phone-states.css styles the first child as the icon. */}
           <div className={looks ? "hidden" : "grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive-ink"}>

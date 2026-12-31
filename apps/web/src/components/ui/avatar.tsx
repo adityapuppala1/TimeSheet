@@ -18,12 +18,20 @@ export const AvatarImage = React.forwardRef<
 ));
 AvatarImage.displayName = AvatarPrimitive.Image.displayName;
 
+/** The same letters always have the same colour. Only the Classic look shows it (classic-colours.css). */
+function hueOf(children: React.ReactNode): number | undefined {
+  const letters = React.Children.toArray(children)[0];
+  if (typeof letters !== "string") return undefined;
+  return [...letters].reduce((sum, letter) => sum * 31 + letter.charCodeAt(0), 0) % 7;
+}
+
 export const AvatarFallback = React.forwardRef<
   React.ElementRef<typeof AvatarPrimitive.Fallback>,
   React.ComponentPropsWithoutRef<typeof AvatarPrimitive.Fallback>
 >(({ className, ...props }, ref) => (
   <AvatarPrimitive.Fallback
     ref={ref}
+    data-hue={hueOf(props.children)}
     className={cn("flex h-full w-full items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground", className)}
     {...props}
   />

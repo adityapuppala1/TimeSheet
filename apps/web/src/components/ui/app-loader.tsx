@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 
 import { usePhoneFrame } from "../../lib/phone-look";
 import { cn } from "../../lib/utils";
-import { PhoneGlobe } from "../phone/globe/PhoneGlobe";
+import { GlobeScene } from "../phone/globe/GlobeScene";
 import { usePhoneLooks } from "../phone/globe/use-phone-looks";
 
 // Lazy: this loader is on the first-paint path of every page, and Strands brings the whole WebGL
@@ -98,11 +98,11 @@ function PhoneLoading({ label }: Readonly<{ label: string }>) {
   );
 }
 
-/** The start of the app in the phone design: the globe, turning while the session is read. */
+/** The start of the app in the phone design: the globe turns while the session is read, and the working day travels round it. */
 function PhoneStarting({ label }: Readonly<{ label: string }>) {
   return (
     <div role="status" aria-live="polite" className="fixed inset-0 z-50 grid place-content-center justify-items-center gap-4 bg-background px-6 text-center">
-      <PhoneGlobe size={132} decorative />
+      <GlobeScene mood="loading" />
       <p className="text-sm font-medium text-muted-foreground">{label}</p>
     </div>
   );

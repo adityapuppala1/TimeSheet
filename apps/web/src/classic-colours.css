@@ -1,0 +1,67 @@
+/*
+ * The colours of the Classic look: every subject has its own (lib/phone-area.ts), for the head of its pages, the tiles of its rows and
+ * the mark in the menu. Navy is written on all of them. scripts/contrast-check.mjs reads the colours from here.
+ * Phones and tablets only, as the rest of the phone design. Professional has none of this.
+ */
+@media screen and (max-width: 1023.98px) {
+  html[data-look="classic"] {
+    --area-home: #ffc94a;
+    --area-time: #ffc94a;
+    --area-leave: #8ce0b6;
+    --area-work: #ff9f80;
+    --area-people: #a5cbff;
+    --area-money: #d3c0ff;
+    --area-chat: #8fe0e6;
+    --area-admin: #ffb3cf;
+    --area-ink: #14203a;
+  }
+  html[data-look="classic"] :is([data-area="home"], [data-hue="0"]), html[data-look="classic"][data-area="home"] { --area: var(--area-home); }
+  html[data-look="classic"] :is([data-area="time"]), html[data-look="classic"][data-area="time"] { --area: var(--area-time); }
+  html[data-look="classic"] :is([data-area="leave"], [data-hue="1"]), html[data-look="classic"][data-area="leave"] { --area: var(--area-leave); }
+  html[data-look="classic"] :is([data-area="work"], [data-hue="2"]), html[data-look="classic"][data-area="work"] { --area: var(--area-work); }
+  html[data-look="classic"] :is([data-area="people"], [data-hue="3"]), html[data-look="classic"][data-area="people"] { --area: var(--area-people); }
+  html[data-look="classic"] :is([data-area="money"], [data-hue="4"]), html[data-look="classic"][data-area="money"] { --area: var(--area-money); }
+  html[data-look="classic"] :is([data-area="chat"], [data-hue="5"]), html[data-look="classic"][data-area="chat"] { --area: var(--area-chat); }
+  html[data-look="classic"] :is([data-area="admin"], [data-hue="6"]), html[data-look="classic"][data-area="admin"] { --area: var(--area-admin); }
+
+  /* The head of a page. Home has its sky instead. */
+  html[data-look="classic"][data-area]:not([data-area="home"]) {
+    --hero-top: var(--area);
+    --hero: var(--area);
+    --hero-ink: #14203a;
+    --hero-soft: #2b3856;
+    --hero-work: #14203a;
+    --hero-now: #a3123a;
+    --hero-veil: 20 32 58;
+    --wash: color-mix(in srgb, var(--area) 36%, hsl(var(--background)));
+  }
+  html[data-look="classic"][data-area].dark:not([data-area="home"]) {
+    --hero-top: color-mix(in srgb, var(--area) 30%, #0c1322);
+    --hero: color-mix(in srgb, var(--area) 30%, #0c1322);
+    --hero-ink: #fff;
+    --hero-soft: #dfe7f5;
+    --hero-work: var(--area);
+    --hero-now: #ffc233;
+    --hero-veil: 255 255 255;
+    --wash: color-mix(in srgb, var(--area) 24%, hsl(var(--background)));
+  }
+  html[data-look="classic"][data-area]:not([data-area="home"], .dark) .phone-hero .phone-hero-button { background: #14203a; color: #fff; }
+  /* A page without a head of its own: its colour comes down from the top bar and fades. */
+  html[data-look="classic"][data-area]:not([data-area="home"], :has(.phone-hero)) .phone-top:not([data-scrolled]) { background: var(--wash); }
+  html[data-look="classic"][data-area]:not([data-area="home"], :has(.phone-hero)) .phone-body { background: linear-gradient(var(--wash), transparent) 0 0 / 100% 200px no-repeat; }
+
+  /* Tiles. The ones that say good, late or refused keep the colour of that. */
+  html[data-look="classic"] :is(.phone-row-icon, .phone-tile:is([data-tone="main"], :not([data-tone]))),
+  html[data-look="classic"] .phone-links > a:not(.phone-row) > span:first-child { background: var(--area, var(--area-home)); color: var(--area-ink); }
+  html[data-look="classic"] [data-hue] { background: var(--area); color: var(--area-ink); }
+
+  /* The menu and "Create". */
+  html[data-look="classic"] .phone-nav-mark { background: var(--area, var(--area-home)); }
+  html[data-look="classic"] .phone-nav-row > a[aria-current] > svg { color: var(--area-ink); }
+  html[data-look="classic"][data-os="apple"] .phone-nav[data-mobile-nav] a[aria-current] { color: var(--area-ink); }
+  html[data-look="classic"] .phone-create { background: #ffc233; color: #14203a; }
+}
+@media screen and (min-width: 640px) and (max-width: 1023.98px) {
+  /* The rail's mark lies behind the word as well. */
+  html[data-look="classic"] .phone-nav-row > a[aria-current] { color: var(--area-ink); }
+}

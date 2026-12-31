@@ -146,8 +146,19 @@ export const usePunchInGate = create<PunchInGateState>((set) => ({
   requestReopen: (reopenRequested, confirmed = false) => set({ reopenRequested, confirmed: reopenRequested && confirmed })
 }));
 
+/** Whether this punch has not been told yet. Kept on the device: the phone app starts its page again far more often than a person starts a day. */
+export function firstNotice(punchInAt: string): boolean {
+  const key = "attendance.punch-notice";
+  try {
+    if (window.localStorage.getItem(key) === punchInAt) return false;
+    window.localStorage.setItem(key, punchInAt);
+  } catch {
+    /* storage unavailable: told once per page load */
+  }
+  return true;
+}
+
 /** "08:50" in the viewer's locale — for the "Punched in 08:50 via Biometric" notice. */
-export function punchNotice(record: { punchInAt: string; sourceLabel: string }): string {
-  const time = new Date(record.punchInAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+export function punchNotice(record: { punchInAt: string; sourceLabel: string }, time = new Date(record.punchInAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })): string {
   return `Punched in ${time} via ${record.sourceLabel}`;
 }

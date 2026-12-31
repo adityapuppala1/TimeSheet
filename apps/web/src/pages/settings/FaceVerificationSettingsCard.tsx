@@ -12,6 +12,7 @@
  * comes for and the log is what a reviewer comes for, and neither had to scroll past the other
  * before. Every card below is unchanged and renders frameless inside its section.
  */
+import { isStoreApp } from "../../lib/pwa/install";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SectionBoard, SettingsSection, useOpenSections, type BoardEntry } from "../../components/settings/settings-sections";
@@ -133,6 +134,16 @@ const TUNING_KEYS = [
   "verificationTtlSeconds",
   "imageRetentionDays"
 ] as const;
+
+/** The store apps may not point to a purchase. */
+function WhereToUpgrade() {
+  if (isStoreApp()) return null;
+  return (
+    <>
+      Upgrade from the <strong>Billing</strong> tab.
+    </>
+  );
+}
 
 export function FaceVerificationSettingsCard({ readOnly = false }: { readOnly?: boolean }) {
   const queryClient = useQueryClient();
@@ -268,7 +279,7 @@ export function FaceVerificationSettingsCard({ readOnly = false }: { readOnly?: 
                 {enabled
                   ? " Your plan no longer includes it: identity checks have stopped being enforced, and stored face data will be purged after a 30-day grace period unless the plan is upgraded."
                   : " You can stage the configuration below now — enabling it activates the moment your workspace is on Enterprise."}{" "}
-                Upgrade from the <strong>Billing</strong> tab.
+                <WhereToUpgrade />
               </p>
             </div>
           )}

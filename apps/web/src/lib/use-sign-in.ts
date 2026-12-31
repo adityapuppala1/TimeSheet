@@ -18,6 +18,7 @@ import { toast } from "../components/ui/toaster";
 import { authApi, brandingApi, brandingLogoUrl, isMaintenanceLockoutError, type LoginResponse } from "../services/api";
 import { useAuthStore } from "../store/auth";
 import { safeReturnTo } from "../utils/return-to";
+import { isStoreApp } from "./pwa/install";
 import { usePhoneKeyOffer, usePhoneKeySignIn } from "./use-phone-key-sign-in";
 
 // LDAP has no entry here — it's a direct bind, not a redirect, so it gets its own inline form
@@ -129,6 +130,8 @@ export function useSignIn() {
   // rather than joining the "Continue with…" button list.
   const ssoProviders = allProviders.filter((p): p is "GOOGLE" | "MICROSOFT" | "SAML" => p !== "LDAP");
   const ldapEnabled = allProviders.includes("LDAP");
+  // The phone app has no way back from a provider's page yet, so it does not offer a button that ends nowhere.
+  const ssoHidden = isStoreApp() && ssoProviders.length > 0;
 
   /* A workspace can enable BOTH password and LDAP sign-in, and until now both forms rendered one
      under the other — two "email" fields and two "password" fields on one page. That is ambiguous
@@ -204,7 +207,9 @@ export function useSignIn() {
     methodsLoading: ssoMethods.isLoading,
     workspaceLogo,
     workspaceName,
-    ssoProviders,
+    ssoProviders: ssoHidden ? [] : ssoProviders,
+    /** Company sign-in is on, but this is the phone app, which cannot do it. */
+    ssoHidden,
     passwordEnabled,
     ldapEnabled,
     bothLocalMethods,

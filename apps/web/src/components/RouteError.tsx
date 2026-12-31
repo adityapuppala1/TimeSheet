@@ -18,6 +18,8 @@ import { isRouteErrorResponse, useRouteError } from "react-router";
 import { usePhoneSignInKept } from "../lib/phone-look";
 import { runInBackground } from "../lib/run-in-background";
 import { SERVER_ORIGIN } from "../services/api";
+import { GlobeScene } from "./phone/globe/GlobeScene";
+import { usePhoneLooks } from "./phone/globe/use-phone-looks";
 import { Button } from "./ui/button";
 
 const RELOAD_KEY = "ts:chunk-reload-at";
@@ -135,6 +137,9 @@ export function RouteError() {
     console.error("[RouteError]", error);
   }, [error]);
 
+  // The same picture as "Can't reach the server" (BackendHealthGate.tsx).
+  const calling = usePhoneLooks() && step === "wait";
+
   if (step === "reload") {
     return <div className="grid min-h-screen place-items-center bg-background p-4 text-sm text-muted-foreground">Loading the latest version…</div>;
   }
@@ -142,8 +147,10 @@ export function RouteError() {
   return (
     <div className="phone-state grid min-h-screen place-items-center bg-background p-4">
       <div role="alert" className="w-full max-w-lg rounded-lg border border-destructive/40 bg-card p-6 shadow-lg">
+        {calling && <div className="mb-4"><GlobeScene mood="offline" /></div>}
         <div className="flex items-start gap-3">
-          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive-ink">
+          {/* Hidden, not left out: phone-states.css styles the first child as the icon. */}
+          <div className={calling ? "hidden" : "grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive-ink"}>
             <AlertTriangle className="h-5 w-5" />
           </div>
           <div className="min-w-0">

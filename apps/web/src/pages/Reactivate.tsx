@@ -10,6 +10,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowRight, CalendarClock, CheckCircle2, Loader2, RotateCcw } from "lucide-react";
 import { useParams } from "react-router";
+import { isStoreApp } from "../lib/pwa/install";
 import { Button } from "../components/ui/button";
 import { platformPublicApi } from "../services/platform-admin-api";
 import { useSignupStatus } from "../hooks/use-signup-status";
@@ -36,7 +37,7 @@ export function ReactivatePage() {
           <p className="mt-2 text-sm text-muted-foreground">
             Restore links expire, and a workspace that has passed its retention date cannot be restored — deletion is permanent.
             {/* Offered only when signup is known to be open — otherwise the way back is a conversation. */}
-            {signupOpen === true ? (
+            {!isStoreApp() && (signupOpen === true ? (
               <>
                 {" "}You can always{" "}
                 <a href="/signup" className="font-medium text-accent underline">
@@ -52,7 +53,7 @@ export function ReactivatePage() {
                 </a>{" "}
                 about setting one up again.
               </>
-            )}
+            ))}
           </p>
         </div>
       </div>

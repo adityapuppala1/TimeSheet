@@ -116,6 +116,16 @@ function look(name, theme) {
   return Object.assign({}, theme === "light" ? light : dark, ...rules.map((rule) => tokens(rule, looksCss)));
 }
 
+/** Classic's colour for each subject (classic-colours.css), and the navy written on them, as rgb arrays. */
+const areasCss = readFileSync(resolve(here, "../apps/web/src/classic-colours.css"), "utf8");
+const hexRgb = (hex) => hex.slice(1).match(/../g).map((d) => parseInt(d, 16) / 255);
+const areas = [...areasCss.matchAll(/--area-([a-z]+): (#[0-9a-f]{6});/g)].map((m) => ({ id: m[1], rgb: hexRgb(m[2]) }));
+const areaInk = areas.find((a) => a.id === "ink")?.rgb;
+if (areas.length !== 9 || !areaInk) throw new Error("the colours of the Classic look were not parsed");
+const mix = (a, b, share) => a.map((v, i) => v * share + b[i] * (1 - share));
+/** What classic-colours.css writes on a page's head in each theme. */
+const AREA_HEAD = { light: { ground: null, share: 1, ink: "#14203a", soft: "#2b3856", work: "#14203a", now: "#a3123a", wash: 0.36 }, dark: { ground: "#0c1322", share: 0.3, ink: "#ffffff", soft: "#dfe7f5", work: null, now: "#ffc233", wash: 0.24 } };
+
 /** The dark head of a page (phone-kit.css), as rgb arrays: its ground, which may run from one colour to another, and what is written on it. */
 function hero(name, theme) {
   const root = `html[data-look="${name}"]`;
@@ -250,6 +260,22 @@ for (const [theme, t, ink, name] of [
       check(theme, "head: text", contrastRgb(head.soft, ground), TEXT);
       check(theme, "head: hours worked", contrastRgb(head.work, ground), UI);
       check(theme, "head: now", contrastRgb(head.now, ground), UI);
+    }
+    // Classic: every subject's tile, its page head, and the wash of a page without a head.
+    if (name === "classic") {
+      const h = AREA_HEAD[theme];
+      for (const a of areas.filter((a) => a.id !== "ink")) {
+        check(theme, `area ${a.id}: icon and letters on the tile`, contrastRgb(areaInk, a.rgb), TEXT);
+        const ground = h.ground ? mix(a.rgb, hexRgb(h.ground), h.share) : a.rgb;
+        check(theme, `area ${a.id}: head title`, contrastRgb(hexRgb(h.ink), ground), TEXT);
+        check(theme, `area ${a.id}: head text`, contrastRgb(hexRgb(h.soft), ground), TEXT);
+        check(theme, `area ${a.id}: hours worked`, contrastRgb(h.work ? hexRgb(h.work) : a.rgb, ground), UI);
+        check(theme, `area ${a.id}: now`, contrastRgb(hexRgb(h.now), ground), UI);
+        const wash = mix(a.rgb, hslTripletToRgb(t.background), h.wash);
+        check(theme, `area ${a.id}: text on the wash`, contrastRgbVsTriplet(wash, t.foreground), TEXT);
+        check(theme, `area ${a.id}: quiet text on the wash`, contrastRgbVsTriplet(wash, t["muted-foreground"]), TEXT);
+        check(theme, `area ${a.id}: link on the wash`, contrastRgbVsTriplet(wash, t.primary), TEXT);
+      }
     }
     // Pills and notes of the phone's kit: a tint of 10%, on a card or straight on the page.
     for (const surface of ["card", "background"]) {

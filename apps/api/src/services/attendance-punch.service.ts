@@ -16,8 +16,9 @@
  * row and never consumes a face verification or rewrites evidence. The P2002 catch covers the race
  * where two requests both saw "no record yet".
  */
+import { isPhoneApp, punchSourceLabel } from "./attendance-source-label.js";
 import { effectiveCalendarId } from "./attendance-team.service.js";
-import type { AttendanceRecord, AttendanceSourceKind } from "@prisma/client";
+import type { AttendanceRecord } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { serverTimezone } from "../config/env.js";
@@ -38,16 +39,6 @@ import { assertEmployee, isEmployee } from "./people-visibility.service.js";
 /** Shown when the admin left locationConsentText empty. Plain about what is kept and for how long. */
 export const DEFAULT_LOCATION_CONSENT =
   "When you punch in, your workspace records your approximate location, network address and browser so attendance can be verified. It is kept for a limited time set by your administrator and is visible only to people who manage attendance.";
-
-const SOURCE_LABELS: Record<AttendanceSourceKind, string> = {
-  WEB: "Web",
-  API: "API",
-  WEBHOOK: "Integration",
-  MCP: "AI assistant",
-  CSV: "Import",
-  REGULARIZATION: "Correction",
-  KIOSK: "Kiosk"
-};
 
 /** `known`: the settings row, when the caller has read it already. */
 export async function isAttendanceOn(known?: { attendanceEnabled: boolean }): Promise<boolean> {
@@ -123,8 +114,7 @@ export function publicRecord(record: (AttendanceRecord & { sourceRef?: { name: s
     /** 7.x: the punch-out was closed automatically at the shift end; its hours are a guess. */
     autoClosed: Boolean(record.autoClosedAt),
     source: record.source,
-    // A named integration ("Front door biometric") says more than its kind ever could.
-    sourceLabel: record.sourceRef?.name ?? SOURCE_LABELS[record.source],
+    sourceLabel: punchSourceLabel(record),
     flagged: record.flagged,
     faceVerified: Boolean(record.faceAttemptId) && !record.flagged,
     hasLocation: record.lat != null && record.lng != null,
@@ -361,6 +351,7 @@ export async function punchIn(input: PunchInInput): Promise<{ created: boolean; 
   await audit(input.userId, "attendance.punched_in", "AttendanceRecord", record.id, {
     workDate: dateKey,
     source: "WEB",
+    phoneApp: isPhoneApp(input.userAgent),
     hasLocation: Boolean(location),
     faceVerified: Boolean(faceAttemptId) && !flagged,
     flagged
@@ -370,6 +361,8 @@ export async function punchIn(input: PunchInInput): Promise<{ created: boolean; 
 
 export interface PunchOutInput {
   userId: string;
+  /** Only for the audit line: the record keeps what the punch-in was made with. */
+  userAgent?: string | null;
   now?: Date;
 }
 
@@ -408,7 +401,7 @@ export async function punchOut(input: PunchOutInput): Promise<{ updated: boolean
   });
   const record = await prisma.attendanceRecord.findUnique({ where: { userId_workDate: { userId: input.userId, workDate } }, include });
   if (!record) throw new AppError(409, "Your punch-out could not be recorded. Please try again.");
-  await audit(input.userId, "attendance.punched_out", "AttendanceRecord", record.id, { workDate: dateKey, source: "WEB" });
+  await audit(input.userId, "attendance.punched_out", "AttendanceRecord", record.id, { workDate: dateKey, source: "WEB", phoneApp: isPhoneApp(input.userAgent) });
   return { updated: true, record: publicRecord(record)! };
 }
 

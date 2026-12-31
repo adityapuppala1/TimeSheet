@@ -20,6 +20,7 @@ import { Checkbox } from "../../ui/checkbox";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "../../ui/form";
 import { Label } from "../../ui/label";
 import { Skeleton } from "../../ui/skeleton";
+import { skyAt } from "../../../lib/day-sky";
 import { PhoneGlobe } from "../globe/PhoneGlobe";
 import { CodeInput, IconInput, PasswordInput, Problem, SignInPage } from "./parts";
 
@@ -33,6 +34,8 @@ const Mark = () => (
     </g>
   </svg>
 );
+
+const NO_WAY_IN = "Your workspace signs in with Google, Microsoft or a company account, and that works in the browser only. To use the app, ask your administrator to allow a password for you.";
 
 const SAID: Record<SealState, string> = { idle: "", error: "", scanning: "Checking your credentials…", success: "Signed in" };
 
@@ -183,17 +186,21 @@ export function PhoneSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
   // Beside the form the head is the whole height, and the globe is larger.
   const beside = useMediaQuery("(min-width: 640px)");
   if (signIn.mfa.asked) return <CodePage step={signIn.mfa} />;
-  const { workspaceLogo, workspaceName, methodsLoading, ssoProviders, passwordEnabled, ldapEnabled, bothLocalMethods, showPasswordForm, showLdapForm } = signIn;
+  const { workspaceLogo, workspaceName, methodsLoading, ssoProviders, passwordEnabled, ldapEnabled, bothLocalMethods, showPasswordForm, showLdapForm, ssoHidden } = signIn;
   const ssoProblem = ssoErrorMessage(params.get("sso_error"));
   const local = passwordEnabled || ldapEnabled;
+  const inApp = isStoreApp();
+  const { sky, greeting } = skyAt(new Date().getHours());
   return (
     <div className="signin">
-      <header className="signin-hero">
-        <Link to="/" className="signin-home focus-ring">
+      <header className="signin-hero" data-sky={sky}>
+        <i className="signin-stars" aria-hidden="true" />
+        <Link to={inApp ? "/login" : "/"} className="signin-home focus-ring">
           {workspaceLogo ? <img src={workspaceLogo} alt="" /> : <Mark />}
           <span>{workspaceName}</span>
         </Link>
         <PhoneGlobe size={beside ? 360 : 270} className="signin-globe" />
+        <p className="signin-greeting">{greeting}</p>
       </header>
       <main className="signin-body">
         <h1>Sign in</h1>
@@ -223,20 +230,21 @@ export function PhoneSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
           {bothLocalMethods && <MethodPick signIn={signIn} />}
           {showPasswordForm && <PasswordForm signIn={signIn} />}
           {showLdapForm && <DirectoryForm ldap={signIn.ldap} />}
-          {!methodsLoading && !local && ssoProviders.length === 0 && (
+          {ssoHidden && <p className="signin-text">{local ? "Google, Microsoft and company sign-in work in the browser. Here, use your password." : NO_WAY_IN}</p>}
+          {!methodsLoading && !local && !ssoHidden && ssoProviders.length === 0 && (
             <p className="signin-text">No sign-in method is currently configured for this workspace. Contact your administrator.</p>
           )}
         </div>
         <div className="signin-others">
           <p>
             Not your workspace?{" "}
-            {isStoreApp() ? (
+            {inApp ? (
               <a href={STORE_APP_WORKSPACES} className="signin-link focus-ring">Change it</a>
             ) : (
               <Link to="/find-workspace" className="signin-link focus-ring">Find yours</Link>
             )}
           </p>
-          <Link to="/" className="signin-link focus-ring">New here? See what TimeSphere does</Link>
+          {!inApp && <Link to="/" className="signin-link focus-ring">New here? See what TimeSphere does</Link>}
         </div>
       </main>
       <PhoneKeyOffer offer={signIn.offer} />
