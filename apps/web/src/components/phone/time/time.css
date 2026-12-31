@@ -1,0 +1,116 @@
+/* The phone screens of attendance and leave. Only drawn inside the phone frame; everything starts with pt-. */
+@media screen {
+  .pt-page { min-width: 0; }
+  .pt-gap { margin-top: 14px; min-width: 0; }
+  .pt-cards { display: grid; gap: 14px; margin-top: 14px; min-width: 0; }
+  .pt-cards:empty { display: none; }
+  .pt-cards > :empty { display: none; }
+  html[data-look] .pt-page :is(button, a)[data-size="icon"] { min-width: 44px; min-height: 44px; }
+
+  html[data-look] .pt-page :is(.phone-note > button, .phone-more, [role="radio"]) { min-width: 44px; min-height: 44px; }
+  html[data-look] .pt-page .phone-more { justify-content: flex-end; }
+  html[data-look] .pt-page [aria-label="Date range"] button { min-width: 44px; min-height: 44px; }
+  /* Names in the cards shared with the desktop wrap instead of being cut off. */
+  .pt-page li .truncate { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+
+  .pt-hero-nav { display: flex; gap: 8px; margin-top: 12px; }
+  .pt-hero-nav button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 13px; background: rgb(255 255 255 / 0.14); color: var(--hero-ink); touch-action: manipulation; }
+  .pt-hero-nav button:disabled { opacity: 0.45; }
+  .pt-hero-nav svg { width: 20px; height: 20px; }
+
+  .pt-tabs { margin-top: 10px; }
+  .phone-chips.pt-tabs > a { flex: none; display: inline-flex; align-items: center; min-height: 44px; padding-inline: 15px; border-radius: 22px; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); font-size: 14.5px; font-weight: 600; }
+  .phone-chips.pt-tabs > a[aria-current] { background: hsl(var(--foreground)); border-color: hsl(var(--foreground)); color: hsl(var(--background)); }
+
+  .pt-month-section { margin-top: 14px; }
+  .pt-month-section > .phone-section-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  /* Seven columns of 44px at the least, so on the narrowest screens the calendar goes to the edges. */
+  .pt-cal { padding: 8px 4px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+  .pt-cal-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .pt-cal-head { text-align: center; font-size: 12.5px; color: hsl(var(--muted-foreground)); }
+  .pt-cal-head > span { padding-block: 4px; }
+  .pt-day { position: relative; display: flex; width: 100%; min-height: 46px; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 12px; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; touch-action: manipulation; }
+  button.pt-day:active { background: hsl(var(--muted)); }
+  .pt-day:focus-visible { outline-offset: -2px; }
+  .pt-day-off { color: hsl(var(--muted-foreground)); font-weight: 500; }
+  .pt-day[aria-current="date"] { box-shadow: inset 0 0 0 2px hsl(var(--primary)); }
+  .pt-day[aria-pressed="true"] { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+  .pt-day[aria-pressed="true"][data-inside] { background: hsl(var(--primary) / 0.14); color: hsl(var(--foreground)); border-radius: 0; }
+  .pt-day:disabled { opacity: 0.4; }
+  .pt-mark { width: 13px; height: 13px; stroke-width: 3; }
+  .pt-dot { width: 14px; height: 3px; border-radius: 2px; background: hsl(var(--status-holiday)); }
+  .pt-dot-none { width: 14px; height: 3px; }
+  .pt-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 10px 2px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+  .pt-legend li { display: inline-flex; align-items: center; gap: 5px; }
+  .pt-legend svg { width: 13px; height: 13px; stroke-width: 3; }
+
+  .pt-daybar { padding: 0 14px 6px; border-radius: var(--radius); background: var(--hero); color: var(--hero-ink); overflow: hidden; }
+  .pt-facts { border-top: 1px solid hsl(var(--border)); }
+  .pt-facts > div { display: flex; justify-content: space-between; gap: 14px; padding-block: 9px; border-bottom: 1px solid hsl(var(--border)); font-size: 14.5px; }
+  .pt-facts dt { color: hsl(var(--muted-foreground)); }
+  .pt-facts dd { min-width: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+
+  /* A bar at the foot of a sheet: the sheet has no menu under it. */
+  .pt-foot { position: sticky; z-index: 5; bottom: -24px; display: grid; gap: 8px; margin: 16px -24px -24px; padding: 10px 24px 14px; background: hsl(var(--popover)); border-top: 1px solid hsl(var(--border)); }
+  .pt-foot > button { min-height: 50px; height: auto; border-radius: 14px; font-size: 16px; white-space: normal; }
+
+  /* Correct a punch. */
+  .pt-time { display: grid; gap: 8px; padding: 14px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+  .pt-time input { width: 100%; min-width: 0; min-height: 58px; text-align: center; font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  html[data-look] .pt-time input { font-size: 28px; }
+  .pt-quick { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pt-quick button { min-height: 44px; padding-inline: 14px; border-radius: 22px; border: 1px solid hsl(var(--border)); font-size: 14px; font-weight: 600; }
+  .pt-quick button[aria-pressed="true"] { background: hsl(var(--foreground)); border-color: hsl(var(--foreground)); color: hsl(var(--background)); }
+
+  /* Leave. */
+  .pt-balance { padding: 12px 14px; }
+  .pt-balance-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; font-size: 15px; font-weight: 600; }
+  .pt-balance-line span:last-child { color: hsl(var(--muted-foreground)); font-weight: 500; }
+  .pt-balance-line strong { font-size: 21px; color: hsl(var(--foreground)); font-variant-numeric: tabular-nums; }
+  .pt-bar { height: 6px; margin-block: 7px 5px; overflow: hidden; border-radius: 3px; background: hsl(var(--muted)); }
+  .pt-bar > i { display: block; height: 100%; border-radius: 3px; }
+  .pt-balance p { font-size: 13.5px; color: hsl(var(--muted-foreground)); }
+  .pt-wide { display: flex; width: 100%; min-height: 50px; height: auto; border-radius: 14px; font-size: 16px; white-space: normal; }
+
+  .pt-types { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 8px; }
+  .pt-types button { display: grid; align-content: center; gap: 2px; min-height: 56px; padding: 8px 12px; border: 1px solid hsl(var(--border)); border-radius: 13px; background: hsl(var(--card)); text-align: left; font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; touch-action: manipulation; }
+  .pt-types button small { font-size: 13px; font-weight: 500; color: hsl(var(--muted-foreground)); }
+  .pt-types button[aria-checked="true"] { border-color: hsl(var(--primary)); background: hsl(var(--primary) / 0.1); box-shadow: inset 0 0 0 1px hsl(var(--primary)); }
+  .pt-types button:disabled { opacity: 0.6; }
+  .pt-cal-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-inline: 8px 0; font-weight: 700; }
+  .pt-cal-title button { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; }
+  .pt-cal-title button:disabled { opacity: 0.4; }
+  .pt-cal-title svg { width: 20px; height: 20px; }
+
+  .pt-request { display: grid; gap: 8px; padding: 12px 14px; }
+  .pt-request-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .pt-request-note { padding: 8px 10px; border-radius: 9px; background: hsl(var(--muted)); font-size: 13.5px; overflow-wrap: anywhere; }
+  .pt-sent { display: grid; justify-items: center; gap: 8px; padding-block: 18px; text-align: center; }
+  .pt-sent h2 { font-size: 22px; font-weight: 700; }
+
+  /* Punch in: on the dark ground once it is done. */
+  .pt-punch { display: grid; gap: 14px; }
+  .pt-done { display: grid; justify-items: center; align-content: center; gap: 12px; min-height: 62dvh; text-align: center; color: var(--hero-ink); }
+  .pt-done-mark { display: grid; place-items: center; width: 96px; height: 96px; border-radius: 50%; background: #fff; color: #0d2328; box-shadow: 0 0 0 16px rgb(255 255 255 / 0.14); margin-bottom: 14px; }
+  .pt-done-mark svg { width: 44px; height: 44px; stroke-width: 3; }
+  .pt-done h3 { font-size: 24px; font-weight: 700; }
+  .pt-done p { color: var(--hero-soft); }
+  .pt-done button { width: 100%; min-height: 50px; margin-top: 18px; border-radius: 14px; background: rgb(255 255 255 / 0.14); font-size: 16px; font-weight: 600; }
+  html[data-look] [data-phone-sheet]:has(.pt-done) { background: var(--hero); color: var(--hero-ink); border-bottom-color: transparent; }
+  /* The greeting stays for a screen reader; the confirmation has the screen. */
+  [data-phone-sheet]:has(.pt-done) > :is(div:first-of-type):not(:has(.pt-done)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pt-gate { min-height: 100%; width: 100%; max-width: 30rem; margin-inline: auto; padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom)); background: hsl(var(--card)); }
+  .pt-gate:has(.pt-done) { background: var(--hero); color: var(--hero-ink); }
+  .pt-gate:has(.pt-done) > :not(:has(.pt-done)) { display: none; }
+  .pt-gate .pt-foot { position: static; margin: 0; padding: 0; border: 0; background: none; }
+  .pt-punch .text-5xl { font-size: min(3rem, 11vw); }
+  html[data-look] .pt-gate .pt-gate-link { display: inline-flex; align-items: center; min-height: 44px; }
+}
+@media screen and (max-width: 359.98px) {
+  .pt-cal { margin-inline: -16px; border-inline: 0; border-radius: 0; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .pt-done-mark { animation: pt-arrive 0.3s var(--phone-out, ease-out) both; }
+  @keyframes pt-arrive { from { opacity: 0; transform: scale(0.8); } }
+}

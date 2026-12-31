@@ -1,0 +1,27 @@
+/* The phone's inbox. Only imported by PhoneInbox. */
+.pi-brief { margin-top: 6px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); overflow: hidden; }
+.pi-brief > summary { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 14px; font-weight: 600; font-size: 15px; cursor: pointer; }
+.pi-brief > summary > span { flex: 1; min-width: 0; }
+.pi-brief > summary > svg { flex: none; width: 20px; height: 20px; color: hsl(var(--primary)); }
+.pi-brief .phone-list { border: 0; border-top: 1px solid hsl(var(--border)); border-radius: 0; }
+.pi-brief > p { padding: 0 14px 10px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+.pi-row { display: flex; align-items: center; }
+.pi-row > .phone-item { flex: 1; min-width: 0; padding-right: 6px; }
+.pi-row[data-selected] { background: hsl(var(--muted)); }
+.pi-row[data-done] .phone-item-title { font-weight: 500; }
+.pi-unread { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: hsl(var(--primary)); }
+.pi-body .phone-item-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pi-do { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin-right: 8px; border-radius: 12px; border: 1px solid hsl(var(--border)); }
+.pi-do svg { width: 20px; height: 20px; }
+.pi-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 8px; }
+.pi-acts > * { min-height: 48px; height: auto; white-space: normal; }
+.pi-message { display: grid; gap: 14px; align-content: start; min-width: 0; overflow-wrap: anywhere; }
+.pi-message summary { display: flex; align-items: center; min-height: 44px; }
+@media screen and (min-width: 640px) {
+  .pi-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .pi-split > :last-child { position: sticky; top: 72px; margin-top: 18px; }
+}
+@media screen and (max-width: 639.98px) {
+  html[data-look] .pi-sheet[data-phone-sheet="search"] { display: block; overflow-y: auto; padding: calc(env(safe-area-inset-top) + 20px) 16px calc(env(safe-area-inset-bottom) + 24px); }
+  .pi-sheet h2 { margin-right: 44px; }
+}

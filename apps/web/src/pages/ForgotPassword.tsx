@@ -22,18 +22,45 @@ import { Card, CardContent } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { toast } from "../components/ui/toaster";
+import { PhoneForgot } from "../components/phone/signin/PhoneAccess";
+import { usePhoneSignIn } from "../lib/phone-look";
+import { useFieldKept } from "../lib/use-field-kept";
 import { authApi } from "../services/api";
+
+const failureOf = (err: any): string => err?.response?.data?.message ?? "Try again.";
 
 export function ForgotPassword() {
   const [email, setEmail] = useState("");
+  const phone = usePhoneSignIn();
+  useFieldKept(phone);
   const ssoMethods = useQuery({ queryKey: ["auth", "sso-methods"], queryFn: authApi.ssoMethods });
   // Only an explicit "no" hides the form: while loading, or against an older API, it stays.
   const passwordSignInOff = ssoMethods.data?.passwordEnabled === false;
   const mutation = useMutation({
-    mutationFn: () => authApi.forgotPassword(email),
-    onSuccess: () => toast.success("Check your inbox", { description: "If the account exists, we've sent reset instructions." }),
-    onError: (err: any) => toast.error("Unable to send reset link", { description: err?.response?.data?.message ?? "Try again." })
+    mutationFn: (to: string) => authApi.forgotPassword(to),
+    // The phone page says both itself.
+    onSuccess: () => phone || toast.success("Check your inbox", { description: "If the account exists, we've sent reset instructions." }),
+    onError: (err: any) => phone || toast.error("Unable to send reset link", { description: failureOf(err) })
   });
+
+  if (phone) {
+    return (
+      <PhoneForgot
+        off={passwordSignInOff}
+        email={email}
+        setEmail={setEmail}
+        sentTo={mutation.variables ?? email}
+        send={() => email && mutation.mutate(email)}
+        again={() => {
+          setEmail("");
+          mutation.reset();
+        }}
+        pending={mutation.isPending}
+        sent={mutation.isSuccess}
+        problem={mutation.isError ? `Unable to send reset link. ${failureOf(mutation.error)}` : undefined}
+      />
+    );
+  }
 
   return (
     <div className="relative grid min-h-screen place-items-center px-4">
@@ -67,7 +94,7 @@ export function ForgotPassword() {
                   className="mt-7 grid gap-4"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    if (email) mutation.mutate();
+                    if (email) mutation.mutate(email);
                   }}
                 >
                   <div className="grid gap-1.5">

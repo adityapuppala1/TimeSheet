@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 
 import { authApi, type LoginResponse } from "../services/api";
 import { Button } from "./ui/button";
@@ -13,29 +13,49 @@ import { Label } from "./ui/label";
  * challenge it carries lasts five minutes — after that the server says so and "Start again" is the
  * way back, never a dead end.
  */
-export function MfaCodeStep({
-  mfaToken,
-  onSuccess,
-  onCancel
-}: Readonly<{ mfaToken: string; onSuccess: (data: LoginResponse) => void; onCancel: () => void }>) {
+export function useMfaStep({ mfaToken, onSuccess, onCancel }: Readonly<{ mfaToken: string | null; onSuccess: (data: LoginResponse) => void; onCancel: () => void }>) {
   const [code, setCode] = useState("");
   const [useRecovery, setUseRecovery] = useState(false);
   const verify = useMutation({
-    mutationFn: () => authApi.loginMfa(mfaToken, code.trim()),
+    mutationFn: () => authApi.loginMfa(mfaToken ?? "", code.trim()),
     onSuccess
   });
   const error = (verify.error as { response?: { data?: { message?: string; code?: string } } } | null)?.response?.data;
   const expired = error?.code === "MFA_CHALLENGE_EXPIRED";
   const ready = useRecovery ? code.replace(/[^a-z0-9]/gi, "").length >= 10 : /^\d{6}$/.test(code.replace(/\s/g, ""));
 
+  return {
+    asked: mfaToken !== null,
+    code,
+    setCode,
+    useRecovery,
+    error,
+    expired,
+    ready,
+    pending: verify.isPending,
+    submit: (event: FormEvent) => {
+      event.preventDefault();
+      if (ready && !verify.isPending) verify.mutate();
+    },
+    swap: () => {
+      setUseRecovery((v) => !v);
+      setCode("");
+      verify.reset();
+    },
+    cancel: () => {
+      setUseRecovery(false);
+      setCode("");
+      verify.reset();
+      onCancel();
+    }
+  };
+}
+export type MfaStep = ReturnType<typeof useMfaStep>;
+
+export function MfaCodeStep({ step }: Readonly<{ step: MfaStep }>) {
+  const { code, setCode, useRecovery, error, expired, ready } = step;
   return (
-    <form
-      className="mt-7 grid gap-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (ready && !verify.isPending) verify.mutate();
-      }}
-    >
+    <form className="mt-7 grid gap-4" onSubmit={step.submit}>
       <div className="flex items-start gap-3">
         <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden />
         <p className="text-sm text-muted-foreground">
@@ -64,26 +84,22 @@ export function MfaCodeStep({
         )}
       </div>
       {expired ? (
-        <Button type="button" onClick={onCancel}>
+        <Button type="button" onClick={step.cancel}>
           Start again
         </Button>
       ) : (
-        <Button type="submit" disabled={!ready || verify.isPending}>
-          {verify.isPending ? "Checking…" : "Verify and sign in"}
+        <Button type="submit" disabled={!ready || step.pending}>
+          {step.pending ? "Checking…" : "Verify and sign in"}
         </Button>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <button type="button" onClick={onCancel} className="focus-ring inline-flex items-center gap-1 rounded text-muted-foreground hover:text-foreground">
+        <button type="button" onClick={step.cancel} className="focus-ring inline-flex items-center gap-1 rounded text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Back
         </button>
         <button
           type="button"
           className="focus-ring rounded text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-          onClick={() => {
-            setUseRecovery((v) => !v);
-            setCode("");
-            verify.reset();
-          }}
+          onClick={step.swap}
         >
           {useRecovery ? "Use your authenticator app" : "Use a recovery code"}
         </button>

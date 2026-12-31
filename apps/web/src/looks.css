@@ -1,8 +1,8 @@
 /*
  * The two looks of the phone design (docs/superpowers/plans/2026-12-31-phone-design.md): values only, no layout.
  *
- * They hold on screens below 1024px, never on paper, and only while <html> has data-look, which lib/phone-look.ts sets inside the signed-in app of a workspace that has the design
- * on. So the desktop, the sign-in page and the public pages never see them. Outside of a layer on purpose: that beats index.css.
+ * They hold on screens below 1024px, never on paper, and only while <html> has data-look, which lib/phone-look.ts sets in the signed-in app and on the sign-in pages of a workspace that
+ * has the design on. So the desktop and the public pages never see them. Outside of a layer on purpose: that beats index.css.
  *
  * !important on the main colour: lib/theme.ts writes the person's accent into the style of <html>, and only this wins over that. In Professional a
  * chosen accent stays, so the rule asks for the default one ("teal"). Classic has one main colour.

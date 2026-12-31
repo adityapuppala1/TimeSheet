@@ -30,6 +30,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { toast } from "../components/ui/toaster";
+import { PhoneFindWorkspace } from "../components/phone/signin/PhoneAccess";
+import { usePhoneSignInKept } from "../lib/phone-look";
+import { useFieldKept } from "../lib/use-field-kept";
 import { authApi } from "../services/api";
 import { findWorkspaceStartError, type SignupWorkspaceLink } from "../utils/signup-flow";
 
@@ -37,6 +40,9 @@ const emailSchema = z.object({ email: z.string().email("Enter a valid work email
 const codeSchema = z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code") });
 
 export function FindWorkspace() {
+  // This page belongs to no workspace, so it can only follow what the browser remembers.
+  const phone = usePhoneSignInKept();
+  useFieldKept(phone);
   const [step, setStep] = useState<"email" | "code" | "done">("email");
   const [token, setToken] = useState("");
   const [sentTo, setSentTo] = useState("");
@@ -60,6 +66,10 @@ export function FindWorkspace() {
     }
   };
 
+  // The phone's field is not registered with the form, which therefore cannot move there.
+  const toCode = () => {
+    if (phone) document.getElementById("find-code")?.focus();
+  };
   const verify = async ({ code }: z.infer<typeof codeSchema>) => {
     setBusy(true);
     try {
@@ -71,10 +81,49 @@ export function FindWorkspace() {
       // matched nothing. Shown verbatim rather than reinterpreted, so this screen cannot become
       // the oracle the API refuses to be.
       codeForm.setError("code", { message: err?.response?.data?.message ?? "That code isn't right. Request a new one." });
+      toCode();
     } finally {
       setBusy(false);
     }
   };
+
+  const title = step === "done" ? "Your workspaces" : "Find your workspace";
+  const text = {
+    email: "Enter your work email and we'll send a code to confirm it's you.",
+    code: `We sent a 6-digit code to ${sentTo}. It expires in 10 minutes.`,
+    done: workspaces.length > 0 ? "Pick the one you want to sign in to." : "That address isn't in any workspace on this deployment yet."
+  }[step];
+  const otherEmail = () => {
+    setStep("email");
+    codeForm.reset();
+  };
+  const again = () => {
+    setStep("email");
+    setWorkspaces([]);
+    emailForm.reset();
+    codeForm.reset();
+  };
+
+  if (phone) {
+    return (
+      <PhoneFindWorkspace
+        step={step}
+        title={title}
+        text={text}
+        email={emailForm.register("email")}
+        emailProblem={emailForm.formState.errors.email?.message}
+        code={codeForm.watch("code")}
+        setCode={(code) => codeForm.setValue("code", code, { shouldValidate: codeForm.formState.isSubmitted })}
+        codeProblem={codeForm.formState.errors.code?.message}
+        send={emailForm.handleSubmit(requestCode)}
+        verify={codeForm.handleSubmit(verify, toCode)}
+        otherEmail={otherEmail}
+        again={again}
+        busy={busy}
+        workspaces={workspaces}
+      />
+    );
+  }
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-muted/30 px-4 py-10">
@@ -89,15 +138,8 @@ export function FindWorkspace() {
             <div className="mb-1 grid h-10 w-10 place-items-center rounded-lg bg-primary/10 text-primary">
               {step === "done" ? <Building2 className="h-5 w-5" /> : <Search className="h-5 w-5" />}
             </div>
-            <CardTitle>{step === "done" ? "Your workspaces" : "Find your workspace"}</CardTitle>
-            <CardDescription>
-              {step === "email" && "Enter your work email and we'll send a code to confirm it's you."}
-              {step === "code" && `We sent a 6-digit code to ${sentTo}. It expires in 10 minutes.`}
-              {step === "done" &&
-                (workspaces.length > 0
-                  ? "Pick the one you want to sign in to."
-                  : "That address isn't in any workspace on this deployment yet.")}
-            </CardDescription>
+            <CardTitle>{title}</CardTitle>
+            <CardDescription>{text}</CardDescription>
           </CardHeader>
 
           <CardContent className="grid gap-4">
@@ -140,10 +182,7 @@ export function FindWorkspace() {
                 <button
                   type="button"
                   className="focus-ring rounded text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                  onClick={() => {
-                    setStep("email");
-                    codeForm.reset();
-                  }}
+                  onClick={otherEmail}
                 >
                   Use a different email address
                 </button>
@@ -161,7 +200,7 @@ export function FindWorkspace() {
                   </p>
                 )}
 
-                <Button variant="outline" className="mt-2" onClick={() => { setStep("email"); setWorkspaces([]); emailForm.reset(); codeForm.reset(); }}>
+                <Button variant="outline" className="mt-2" onClick={again}>
                   Look up another address
                 </Button>
               </div>

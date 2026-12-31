@@ -11,6 +11,7 @@ import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { fileUrl } from "../../services/api";
 import { cn } from "../../lib/utils";
+import { usePhoneFrame } from "../../lib/phone-look";
 
 export function CardError({ message, onRetry }: Readonly<{ message: string; onRetry: () => void }>) {
   return (
@@ -35,14 +36,16 @@ export function SectionCard({
   className,
   headingId
 }: Readonly<{ title: string; description?: string; action?: ReactNode; children: ReactNode; className?: string; headingId?: string }>) {
+  // On a phone the cards stand right under the page's h1.
+  const Heading = usePhoneFrame() ? "h2" : "h3";
   return (
     <Card className={cn("min-w-0", className)}>
       <section aria-labelledby={headingId} className="grid min-w-0 gap-3 p-4">
         <header className="flex min-w-0 flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
-            <h3 id={headingId} className="text-sm font-semibold text-foreground">
+            <Heading id={headingId} className="text-sm font-semibold text-foreground">
               {title}
-            </h3>
+            </Heading>
             {description && <p className="text-xs text-muted-foreground">{description}</p>}
           </div>
           {action}

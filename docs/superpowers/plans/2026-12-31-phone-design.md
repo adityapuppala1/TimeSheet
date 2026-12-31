@@ -2,7 +2,7 @@
 
 > **Audience:** the owner, who approves it, and whoever builds it · **Type:** plan
 
-**State.** Approved on 2026-12-31. Steps 1 (foundation) and 2 (frame) are built and are off in every workspace; step 3 is next. It follows the approved choice of 2026-12-31: the design of mock-up version 3, and a
+**State.** Approved on 2026-12-31. Steps 1 (foundation), 2 (frame) and 3 (every day) are built and are off in every workspace. The owner tries step 3 on a real phone; step 4 is next. It follows the approved choice of 2026-12-31: the design of mock-up version 3, and a
 switch that gives it the look of version 1. The mock-ups are kept outside git, in `.superpowers/tracker/mobile-app-v3-kept/` and `mobile-app-v1-kept/`.
 
 ## Goal
@@ -75,6 +75,17 @@ Left by step 2 for the steps after it:
 - Some small controls that belong to one page (the tools of the text editor, the "This week" chips, the buttons of the team heat map) are
   still smaller than 44 px. Each is solved with its page, in steps 3 to 6.
 - Firefox is checked in step 7, and a real iPhone when there is one: the Safari engine was only tried on Windows.
+
+Left by step 3, because the app has no such feature or no such data today. Each would be a new feature with its own yes:
+
+- Time: sending a whole week at once or taking it back, describing a day by voice, a time line that is dragged.
+- Punch and attendance: a map, the office network or working from home on the punch screen; the time of the door log; the name of the person who
+  decides a correction.
+- Leave: who in the team is away on the calendar, and naming somebody who covers.
+- Home: a status picker, the day's agenda, breaks, and the state of the servers.
+- Inbox: the chips "Mentions" and "Approvals", and its own settings.
+- Before sign-in: welcome, permission and language screens, an invitation by scan, and signing in with a face. The app has no passkeys.
+- In the old dashboard, which Home opens as "figures", the squares of the heat map are 32 px wide and 44 px high.
 
 ## What the mock-ups show and this plan does not build
 

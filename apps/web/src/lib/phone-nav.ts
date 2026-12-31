@@ -92,7 +92,7 @@ export interface CreateItem {
 const CREATE: (CreateItem & { page: string })[] = [
   { label: "Punch in or out", icon: Fingerprint, to: "/app/attendance", page: "/app/attendance" },
   { label: "Log time", icon: Timer, to: "/app/timesheet", page: "/app/timesheet" },
-  { label: "Request leave", icon: CalendarPlus, to: "/app/attendance/leave", page: "/app/attendance/leave" },
+  { label: "Request leave", icon: CalendarPlus, to: "/app/attendance/leave?new=1", page: "/app/attendance/leave" },
   { label: "New ticket", icon: TicketPlus, to: "/app/tickets?new=1", page: "/app/tickets" },
   { label: "Claim an expense", icon: Receipt, to: "/app/expenses", page: "/app/expenses" },
   { label: "Write a message", icon: MessageSquareText, to: "/app/chat", page: "/app/chat" },

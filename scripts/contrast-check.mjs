@@ -24,6 +24,7 @@ import { dirname, resolve } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const indexCss = readFileSync(resolve(here, "../apps/web/src/index.css"), "utf8");
 const looksCss = readFileSync(resolve(here, "../apps/web/src/looks.css"), "utf8");
+const kitCss = readFileSync(resolve(here, "../apps/web/src/phone-kit.css"), "utf8");
 const identitySource = readFileSync(resolve(here, "../apps/web/src/lib/identity-colors.ts"), "utf8");
 const accentSource = readFileSync(resolve(here, "../packages/shared/src/appearance.ts"), "utf8");
 
@@ -113,6 +114,23 @@ function look(name, theme) {
   const accent = name === "professional" ? '[data-accent="teal"]' : "";
   const rules = theme === "light" ? [`${root} {`, name === "classic" ? `${root}[data-accent] {` : `${root}${accent} {`] : [`${root}.dark {`, name === "classic" ? `${root}.dark[data-accent] {` : `${root}${accent}.dark {`];
   return Object.assign({}, theme === "light" ? light : dark, ...rules.map((rule) => tokens(rule, looksCss)));
+}
+
+/** The dark head of a page (phone-kit.css), as rgb arrays: its ground, which may run from one colour to another, and what is written on it. */
+function hero(name, theme) {
+  const root = `html[data-look="${name}"]`;
+  const body = (rule) => new RegExp(`${rule.replace(/[[\].]/g, "\\$&")} \\{([^}]*)\\}`).exec(kitCss)?.[1] ?? "";
+  const vars = {};
+  for (const rule of theme === "light" ? [root] : [root, `${root}.dark`]) for (const m of body(rule).matchAll(/--(hero[a-z-]*):\s*([^;]+);/g)) vars[m[1]] = m[2];
+  const rgb = (hex) => (hex.length === 4 ? [...hex.slice(1)].map((d) => d + d) : hex.slice(1).match(/../g)).map((d) => parseInt(d, 16) / 255);
+  const colours = (value) => [...(value ?? "").matchAll(/#[0-9a-f]{3,6}/gi)].map((m) => rgb(m[0]));
+  const grounds = colours(vars.hero);
+  if (grounds.length === 0) throw new Error(`no head colours parsed for ${name}`);
+  return { grounds, ink: colours(vars["hero-ink"])[0], soft: colours(vars["hero-soft"])[0], work: colours(vars["hero-work"])[0], now: colours(vars["hero-now"])[0] };
+}
+function contrastRgb(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
 }
 
 const identity = [...identitySource.matchAll(/\{\s*id:\s*"(\w+)",\s*light:\s*"([^"]+)",\s*dark:\s*"([^"]+)"\s*\}/g)].map((m) => ({
@@ -223,6 +241,23 @@ for (const [theme, t, ink, name] of [
         check(theme, `accent ${a.id}: text on card`, contrast(own.primary, t.card), TEXT);
         check(theme, `accent ${a.id}: text on background`, contrast(own.primary, t.background), TEXT);
         check(theme, `accent ${a.id}: text on its own tint`, contrastRgbVsTriplet(blend(own.primary, 0.1, t.card), own.primary), TEXT);
+      }
+    }
+    // The dark head: its gradient is measured at both ends, and what lies between them is between these.
+    const head = hero(name, theme);
+    for (const ground of head.grounds) {
+      check(theme, "head: title", contrastRgb(head.ink, ground), TEXT);
+      check(theme, "head: text", contrastRgb(head.soft, ground), TEXT);
+      check(theme, "head: hours worked", contrastRgb(head.work, ground), UI);
+      check(theme, "head: now", contrastRgb(head.now, ground), UI);
+    }
+    // Pills and notes of the phone's kit: a tint of 10%, on a card or straight on the page.
+    for (const surface of ["card", "background"]) {
+      for (const tone of ["success-ink", "warning-ink", "destructive-ink", "info-ink", "muted-foreground", "primary"]) {
+        const tint = blend(t[tone], 0.1, t[surface]);
+        check(theme, `pill ${tone} on ${surface}`, contrastRgbVsTriplet(tint, t[tone]), TEXT);
+        check(theme, `note ${tone} on ${surface}: text`, contrastRgbVsTriplet(tint, t.foreground), TEXT);
+        check(theme, `note ${tone} on ${surface}: action`, contrastRgbVsTriplet(tint, t.primary), TEXT);
       }
     }
     check(theme, "accent-foreground on accent", contrast(t["accent-foreground"], t.accent), TEXT);

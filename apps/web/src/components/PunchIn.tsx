@@ -48,6 +48,8 @@ import { PunchScan, type ScanMode } from "./PunchScan";
 import { AutoClosedBadge } from "./attendance/AutoClosedBadge";
 import { accuracyText, LOCATION_ISSUE_COPY, locationIssueOf, type LocationIssue } from "../lib/punch-location";
 import { useModuleAllowed } from "../lib/module-access";
+import { usePhoneFrame } from "../lib/phone-look";
+import { PunchDonePhone, PunchPlace } from "./phone/time/Punch";
 
 /** Long enough for a phone to get a GPS fix indoors, short enough that nobody waits on a spinner. */
 const GEO_TIMEOUT_MS = 10_000;
@@ -179,6 +181,8 @@ function PunchInDone({ punchedAt, lateMinutes, siteLabel, onDone }: Readonly<{ p
     const id = window.setTimeout(onDone, SUCCESS_AUTOCLOSE_MS);
     return () => window.clearTimeout(id);
   }, [onDone]);
+  const phone = usePhoneFrame();
+  if (phone) return <PunchDonePhone time={time} siteLabel={siteLabel} lateText={lateMinutes > 0 ? `${durationText(lateMinutes)} after the expected start. No action needed.` : "Have a good day."} onDone={onDone} />;
   return (
     <div className="grid justify-items-center gap-3 py-6 text-center" role="status" aria-live="polite">
       <PunchScan mode="done" />
@@ -202,18 +206,13 @@ function PunchInDone({ punchedAt, lateMinutes, siteLabel, onDone }: Readonly<{ p
 }
 
 /**
- * Already punched in: "In since 09:02 · 7h 39m" and a secondary Punch out. Used by the Today card on
- * My attendance and wherever a punched-in state is shown. Duration updates once a minute.
+ * The person's own punch-out: the messages, the half-day suggestion for a short day and the refreshes.
+ * Shared by the panel below and by the phone screens, so there is one punch-out in the app.
  */
-export function PunchedInPanel({ record, onChanged, className }: Readonly<{ record: NonNullable<MyToday["record"]>; onChanged?: () => void; className?: string }>) {
+export function usePunchOut(onChanged?: () => void) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 60_000);
-    return () => window.clearInterval(id);
-  }, []);
-  const out = useMutation({
+  return useMutation({
     mutationFn: attendanceApi.punchOut,
     onSuccess: (result) => {
       toast.success(result.updated ? "Punched out" : "You were already punched out");
@@ -235,6 +234,19 @@ export function PunchedInPanel({ record, onChanged, className }: Readonly<{ reco
     },
     onError: (err: unknown) => toast.error("Could not punch out", { description: (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? "Try again." })
   });
+}
+
+/**
+ * Already punched in: "In since 09:02 · 7h 39m" and a secondary Punch out. Used by the Today card on
+ * My attendance and wherever a punched-in state is shown. Duration updates once a minute.
+ */
+export function PunchedInPanel({ record, onChanged, className }: Readonly<{ record: NonNullable<MyToday["record"]>; onChanged?: () => void; className?: string }>) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const out = usePunchOut(onChanged);
   const since = new Date(record.punchInAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const until = record.punchOutAt ? new Date(record.punchOutAt) : now;
   const minutes = Math.max(0, Math.floor((until.getTime() - new Date(record.punchInAt).getTime()) / 60_000));
@@ -393,6 +405,17 @@ function FaceFailedNotice({ allowFlagged }: Readonly<{ allowFlagged: boolean }>)
  * Steps — shared by the dialog, the sheet and the mandatory overlay.
  * ------------------------------------------------------------------ */
 
+/** Inside the shift's grace a punch is on time, so the confirmation says nothing about being late. */
+function lateMinutesOf(today: MyToday, punchedAt: string | null): number {
+  const by = today.latenessEnabled && punchedAt ? minutesLate(punchedAt, today.expectedStartMinute) : 0;
+  return by > (today.latenessGraceMinutes ?? 0) ? by : 0;
+}
+
+/** A day on leave asks first, unless the person said "anyway" or has just cancelled that leave here. */
+function leaveStops(leave: NonNullable<MyToday["leaveToday"]>, now: { leaveAck: boolean; cancelledLeaveId: string | null; phase: Phase }): boolean {
+  return leave.kind === "BLOCKING" && !now.leaveAck && now.cancelledLeaveId !== leave.requestId && now.phase === "ready";
+}
+
 export function PunchInSteps({
   today,
   onDone,
@@ -400,6 +423,7 @@ export function PunchInSteps({
   onSkip
 }: Readonly<{ today: MyToday; onDone?: () => void; onPhaseChange?: (phase: Phase) => void; onSkip?: () => void }>) {
   const queryClient = useQueryClient();
+  const phone = usePhoneFrame();
   const [phase, setPhaseState] = useState<Phase>("ready");
   const [error, setError] = useState<string | null>(null);
   const [locationNote, setLocationNote] = useState<string | null>(null);
@@ -486,12 +510,9 @@ export function PunchInSteps({
     ...(wantsFace ? [{ key: "FACE", icon: ScanFace, label: "Confirm it's you", state: states.face }] : [])
   ];
   const allowFlagged = today.faceFailureRule === "ALLOW_FLAGGED";
-  // Inside the shift's grace a punch is on time, so the confirmation says nothing about being late.
-  const lateBy = today.latenessEnabled && punchedAt ? minutesLate(punchedAt, today.expectedStartMinute) : 0;
-  const lateMinutes = lateBy > (today.latenessGraceMinutes ?? 0) ? lateBy : 0;
-  if (phase === "done") return <PunchInDone punchedAt={punchedAt} lateMinutes={lateMinutes} siteLabel={siteLabel} onDone={onDone} />;
+  if (phase === "done") return <PunchInDone punchedAt={punchedAt} lateMinutes={lateMinutesOf(today, punchedAt)} siteLabel={siteLabel} onDone={onDone} />;
   const leaveToday = today.leaveToday;
-  if (leaveToday?.kind === "BLOCKING" && !leaveAck && cancelledLeaveId !== leaveToday.requestId && phase === "ready") {
+  if (leaveToday && leaveStops(leaveToday, { leaveAck, cancelledLeaveId, phase })) {
     return (
       <LeaveDayPrompt prompt={leaveToday} onPunchAnyway={() => setLeaveAck(true)} onCancelled={() => setCancelledLeaveId(leaveToday.requestId)} onSkip={onSkip} />
     );
@@ -499,11 +520,8 @@ export function PunchInSteps({
   const busy = phase === "locating" || phase === "submitting" || phase === "face";
   const scanMode: ScanMode = scanModeOf(phase, Boolean(error));
 
-  return (
-    <div className="grid gap-4">
-      <PunchScan mode={scanMode} accuracyLabel={phase === "locating" || phase === "face" || phase === "submitting" ? accuracyText(accuracy) : null} />
-      <LiveClock />
-
+  const softLeave = (
+    <>
       {leaveToday?.kind === "SOFT" && (
         <p className="flex items-start gap-2 rounded-md bg-muted/60 px-3 py-2 text-xs text-muted-foreground" role="status" data-testid="punch-leave-soft">
           <Plane className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -516,7 +534,10 @@ export function PunchInSteps({
           </span>
         </p>
       )}
-
+    </>
+  );
+  const mainButton = (
+    <>
       <Button
         autoFocus
         className="h-[56px] w-full text-base"
@@ -533,16 +554,20 @@ export function PunchInSteps({
         {busy ? <Loader2 className="mr-2 h-5 w-5 motion-safe:animate-spin" aria-hidden="true" /> : <Clock className="mr-2 h-5 w-5" aria-hidden="true" />}
         {primaryLabel(phase, Boolean(today.consentNeeded) && wantsLocation)}
       </Button>
-
-      <StepChecklist items={stepItems} />
-
+    </>
+  );
+  const consent = (
+    <>
       {wantsLocation && today.consentNeeded && phase === "ready" && (
         <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
           <p className="mb-1 font-semibold text-foreground">About your location</p>
           <p className="whitespace-pre-line">{today.consentText}</p>
         </div>
       )}
-
+    </>
+  );
+  const notices = (
+    <>
       {phase === "location-blocked" && (
         <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm" role="alert">
           <p className="font-semibold">Your workspace needs your location to punch in.</p>
@@ -559,7 +584,10 @@ export function PunchInSteps({
           {error}
         </p>
       )}
-
+    </>
+  );
+  const otherActions = (
+    <>
       {phase === "face-failed" && allowFlagged && (
         <Button variant="outline" className="min-h-[44px] w-full" onClick={() => punch.mutate(null)}>
           Punch in anyway
@@ -570,7 +598,10 @@ export function PunchInSteps({
           Not now
         </button>
       )}
-
+    </>
+  );
+  const faceDialog = (
+    <>
       {wantsFace && (
         <FaceVerificationDialog
           open={faceOpen}
@@ -586,6 +617,42 @@ export function PunchInSteps({
           }}
         />
       )}
+    </>
+  );
+
+  if (phone) {
+    return (
+      <div className="pt-punch">
+        <PunchScan mode={scanMode} accuracyLabel={phase === "locating" || phase === "face" || phase === "submitting" ? accuracyText(accuracy) : null} />
+        <LiveClock />
+        <PunchPlace shift={today.shift} location={wantsLocation && !today.consentNeeded} />
+        {softLeave}
+        <StepChecklist items={stepItems} />
+        {consent}
+        {notices}
+        <div className="pt-foot">
+          {mainButton}
+          {otherActions}
+        </div>
+        {faceDialog}
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid gap-4">
+      <PunchScan mode={scanMode} accuracyLabel={phase === "locating" || phase === "face" || phase === "submitting" ? accuracyText(accuracy) : null} />
+      <LiveClock />
+
+      {softLeave}
+      {mainButton}
+
+      <StepChecklist items={stepItems} />
+
+      {consent}
+      {notices}
+      {otherActions}
+      {faceDialog}
     </div>
   );
 }
@@ -609,6 +676,8 @@ export function PunchInController() {
   // A failed onboarding read must not hold everything forever; only "still loading" holds.
   const onboardingLoading = onboarding.isPending && !onboarding.isError;
   const isPhone = !useMediaQuery("(min-width: 640px)");
+  // The phone design: a sheet on every size of its frame, so turning the screen does not start the steps again.
+  const framed = usePhoneFrame();
   const { dismissal, setDismissal, setHoldsOthers, reopenRequested, requestReopen } = usePunchInGate();
   const [activePhase, setActivePhase] = useState<Phase>("ready");
   const noticeShown = useRef(false);
@@ -667,6 +736,20 @@ export function PunchInController() {
 
   if (surface === "gate") return <PunchInGateOverlay title={title} body={body} />;
 
+  if (framed) {
+    return (
+      <Sheet open onOpenChange={(open) => !open && dismiss()}>
+        <SheetContent side="bottom" className="overflow-y-auto">
+          <SheetHeader className="text-left">
+            <SheetTitle>Punch in</SheetTitle>
+            <SheetDescription>{`${title}. ${description}`}</SheetDescription>
+          </SheetHeader>
+          <div className="mt-4">{body}</div>
+        </SheetContent>
+      </Sheet>
+    );
+  }
+
   if (isPhone) {
     return (
       <Sheet open onOpenChange={(open) => !open && dismiss()}>
@@ -706,6 +789,7 @@ function PunchInGateOverlay({ title, body }: Readonly<{ title: string; body: Rea
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const logoutStore = useAuthStore((s) => s.logout);
+  const framed = usePhoneFrame();
 
   const handleSignOut = async () => {
     const outcome = await signOut({
@@ -725,9 +809,9 @@ function PunchInGateOverlay({ title, body }: Readonly<{ title: string; body: Rea
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="punch-in-gate-title"
-      className="fixed inset-0 z-45 grid place-items-end bg-background/85 backdrop-blur-xs sm:place-items-center sm:p-4"
+      className={framed ? "fixed inset-0 z-45 overflow-y-auto bg-card" : "fixed inset-0 z-45 grid place-items-end bg-background/85 backdrop-blur-xs sm:place-items-center sm:p-4"}
     >
-      <div className="w-full max-w-md rounded-t-2xl border border-border bg-card p-6 shadow-lg sm:rounded-xl">
+      <div className={framed ? "pt-gate" : "w-full max-w-md rounded-t-2xl border border-border bg-card p-6 shadow-lg sm:rounded-xl"}>
         <h2 id="punch-in-gate-title" className="text-lg font-black tracking-tight">
           {title}
         </h2>
@@ -738,10 +822,10 @@ function PunchInGateOverlay({ title, body }: Readonly<{ title: string; body: Rea
           try another device, or ask your administrator — you can sign out below meanwhile.
         </p>
         <div className="mt-4 flex items-center justify-between gap-2 border-t border-border pt-3 text-xs">
-          <Link to={PUNCH_IN_ESCAPE_HATCH} className="text-primary underline-offset-2 hover:underline">
+          <Link to={PUNCH_IN_ESCAPE_HATCH} className={cn("text-primary underline-offset-2 hover:underline", framed && "pt-gate-link")}>
             Go to my profile
           </Link>
-          <button type="button" onClick={() => runInBackground(handleSignOut())} className="focus-ring inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">
+          <button type="button" onClick={() => runInBackground(handleSignOut())} className={cn("focus-ring inline-flex items-center gap-1 text-muted-foreground hover:text-foreground", framed && "pt-gate-link")}>
             <LogOut className="h-3.5 w-3.5" /> Sign out
           </button>
         </div>

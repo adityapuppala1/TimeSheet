@@ -1,0 +1,116 @@
+/*
+ * The parts of components/phone/kit.tsx. Loaded with the first page that uses them. Like phone-frame.css: nothing here acts without
+ * data-look on <html> or on a screen of 1024px and more, because the parts are only drawn there.
+ */
+@media screen {
+  html[data-look="professional"] { --hero: #06323a; --hero-ink: #fff; --hero-soft: #a8c9ce; --hero-work: #3fb8c5; --hero-now: #ffb224; }
+  html[data-look="professional"].dark { --hero: #0b2a30; }
+  html[data-look="classic"] { --hero: linear-gradient(180deg, #1f5fa8, #14203a); --hero-top: #1f5fa8; --hero-ink: #fff; --hero-soft: #d6e4f7; --hero-work: #8cc4ff; --hero-now: #ffc233; }
+  html[data-look="classic"].dark { --hero: linear-gradient(180deg, #1a3866, #0c1322); --hero-top: #1a3866; }
+
+  /* The dark head goes on behind the top bar for as long as the page is at its top. */
+  html:has(.phone-hero) .phone-top:not([data-scrolled]) { background: var(--hero-top, var(--hero)); color: var(--hero-ink); }
+  html:has(.phone-hero) .phone-top:not([data-scrolled]) :is(button, a, p, span):not([class*="bg-"]) { color: inherit; }
+  .phone-hero { margin: -8px -16px 0; padding: 6px 16px 18px; background: var(--hero); color: var(--hero-ink); }
+  .phone-hero h1 { font-size: 26px; font-weight: 700; line-height: 1.2; }
+  .phone-hero-text { margin-top: 3px; color: var(--hero-soft); font-size: 15px; }
+  .phone-hero .phone-hero-button { width: 100%; min-height: 50px; margin-top: 14px; border-radius: 14px; font-size: 16px; font-weight: 600; background: #fff; color: #0d2328; }
+  .phone-hero .phone-hero-button:disabled { opacity: 0.7; }
+
+  .phone-head { display: flex; align-items: center; gap: 12px; padding: 4px 0 6px; }
+  .phone-head h1 { font-size: 26px; font-weight: 700; line-height: 1.2; }
+  .phone-head p { margin-top: 3px; color: hsl(var(--muted-foreground)); font-size: 15px; }
+
+  .phone-section { margin-top: 18px; min-width: 0; }
+  .phone-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; margin-bottom: 6px; }
+  .phone-section-head h2 { font-size: 17px; font-weight: 700; }
+  .phone-more { display: inline-flex; flex: none; align-items: center; justify-content: flex-end; min-width: 44px; min-height: 44px; margin-block: -6px; padding-inline: 4px; border-radius: 8px; font-size: 14.5px; font-weight: 600; color: hsl(var(--primary)); }
+
+  .phone-list, .phone-card { border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); }
+  .phone-list { overflow: hidden; }
+  .phone-card { padding: 16px; }
+  .phone-list > li + li { border-top: 1px solid hsl(var(--border)); }
+  .phone-item { display: flex; width: 100%; align-items: center; gap: 12px; min-height: 60px; padding: 10px 14px; text-align: left; touch-action: manipulation; }
+  .phone-item:is(a, button):active { background: hsl(var(--muted)); }
+  .phone-item:focus-visible { outline-offset: -2px; }
+  .phone-item-title { display: block; font-size: 15px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+  .phone-item-text { display: block; margin-top: 1px; font-size: 13.5px; line-height: 1.35; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+  .phone-item-end { flex: none; max-width: 45%; text-align: right; font-size: 14.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .phone-tile { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: hsl(var(--tone) / 0.12); color: hsl(var(--tone)); }
+  .phone-tile svg { width: 20px; height: 20px; }
+  .phone-tile, .phone-pill, .phone-note { --tone: var(--primary); }
+  :is(.phone-tile, .phone-pill, .phone-note)[data-tone="good"] { --tone: var(--success-ink); }
+  :is(.phone-tile, .phone-pill, .phone-note)[data-tone="warn"] { --tone: var(--warning-ink); }
+  :is(.phone-tile, .phone-pill, .phone-note)[data-tone="bad"] { --tone: var(--destructive-ink); }
+  :is(.phone-tile, .phone-pill, .phone-note)[data-tone="info"] { --tone: var(--info-ink); }
+  :is(.phone-tile, .phone-pill, .phone-note)[data-tone="plain"] { --tone: var(--muted-foreground); }
+
+  .phone-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 7px; font-size: 13px; font-weight: 600; line-height: 1.35; background: hsl(var(--tone) / 0.1); color: hsl(var(--tone)); }
+  .phone-pill svg { flex: none; width: 14px; height: 14px; }
+  .phone-note { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 13px; font-size: 14.5px; line-height: 1.4; background: hsl(var(--tone) / 0.1); color: hsl(var(--foreground)); }
+  .phone-note > svg { flex: none; width: 20px; height: 20px; color: hsl(var(--tone)); }
+  .phone-note > :is(a, button) { flex: none; display: inline-flex; align-items: center; min-height: 44px; margin-block: -6px; padding-inline: 8px; border-radius: 8px; font-weight: 700; color: hsl(var(--primary)); }
+
+  .phone-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 88px), 1fr)); overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--border)); gap: 1px; }
+  .phone-figures > div { position: relative; display: flex; flex-direction: column-reverse; justify-content: flex-end; min-width: 0; padding: 12px 8px 12px 14px; background: hsl(var(--card)); }
+  .phone-figures dd { font-family: var(--look-heading), sans-serif; font-size: 23px; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .phone-figures dt { margin-top: 3px; font-size: 13.5px; line-height: 1.25; color: hsl(var(--muted-foreground)); }
+  .phone-figures dt a::after { content: ""; position: absolute; inset: 0; }
+
+  /* The old dashboard in the frame (/app?view=figures): its small controls become as large as a finger. */
+  html[data-look] .phone-figures-page :is(button[aria-label^="Dismiss"], button[aria-label^="dismiss"], button[aria-label^="Expand"]) { flex: none; width: 44px; height: 44px; }
+  html[data-look] .phone-figures-page :is(button, a.flex, a.inline-flex) { min-height: 44px; }
+
+  .phone-chips { display: flex; gap: 8px; margin-inline: -16px; padding: 4px 16px; overflow-x: auto; scrollbar-width: none; }
+  .phone-chips::-webkit-scrollbar { display: none; }
+  .phone-chips > button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding-inline: 15px; border-radius: 22px; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); font-size: 14.5px; font-weight: 600; touch-action: manipulation; }
+  .phone-chips > button[aria-pressed="true"] { background: hsl(var(--foreground)); border-color: hsl(var(--foreground)); color: hsl(var(--background)); }
+
+  .phone-steps > li { position: relative; padding: 0 0 18px 28px; }
+  .phone-steps > li:last-child { padding-bottom: 0; }
+  .phone-steps > li::before { content: ""; position: absolute; left: 2px; top: 4px; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 3px hsl(var(--muted-foreground) / 0.6); }
+  .phone-steps > li[data-state="done"]::before { background: hsl(var(--success-ink)); box-shadow: none; }
+  .phone-steps > li[data-state="now"]::before { box-shadow: inset 0 0 0 3px hsl(var(--warning-ink)); }
+  .phone-steps > li:not(:last-child)::after { content: ""; position: absolute; left: 7px; top: 20px; bottom: 0; width: 2px; background: hsl(var(--border)); }
+
+  .phone-foot { position: sticky; z-index: 20; bottom: var(--phone-nav); display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin: 20px -16px 0; padding: 10px 16px; background: hsl(var(--card)); border-top: 1px solid hsl(var(--border)); }
+  .phone-foot > :is(button, a) { min-height: 50px; height: auto; border-radius: 14px; font-size: 16px; white-space: normal; }
+  html:has([data-phone-page] .phone-foot) .phone-create.fixed { display: none; }
+  /* Messages stand above it. */
+  html:has([data-phone-page] .phone-foot) { --phone-over: 78px; }
+  /* On a short page as well the bar stands at the bottom of the screen: all that holds it is a column that fills the page. */
+  [data-phone-page]:has(.phone-foot) { min-height: calc(100dvh - 56px - env(safe-area-inset-top)); padding-bottom: var(--phone-nav); }
+  [data-phone-page]:has(.phone-foot), [data-phone-page] :has(.phone-foot) { display: flex; flex-direction: column; }
+  [data-phone-page] :has(.phone-foot) { flex: 1 0 auto; min-width: 0; }
+  [data-phone-page] :has(> .phone-foot) > * { flex: none; }
+  [data-phone-page] .phone-foot { margin-top: auto; }
+  html[data-os="apple"] .phone-foot { background: linear-gradient(transparent, hsl(var(--background)) 14px); border: 0; }
+
+  .phone-day { position: relative; height: 60px; margin-top: 14px; }
+  .phone-day-band { position: absolute; inset: 12px 0 auto; height: 26px; overflow: hidden; border-radius: 7px; background: repeating-linear-gradient(90deg, rgb(255 255 255 / 0.18) 0 1px, transparent 1px calc(100% / var(--hours))), rgb(255 255 255 / 0.07); }
+  .phone-day-band > i { position: absolute; top: 0; bottom: 0; }
+  .phone-day-shift { border-radius: 7px; box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.42); }
+  .phone-day-work { background: var(--hero-work); }
+  .phone-day-break { background: repeating-linear-gradient(115deg, transparent 0 4px, var(--hero-work) 4px 6px); }
+  .phone-day-now { position: absolute; top: 4px; width: 2.5px; height: 40px; margin-left: -1px; border-radius: 2px; background: var(--hero-now); }
+  .phone-day-now::before { content: ""; position: absolute; top: -4px; left: -4px; width: 10px; height: 10px; border-radius: 50%; background: inherit; }
+  .phone-day > span { position: absolute; top: 43px; font-size: 12.5px; color: var(--hero-soft); font-variant-numeric: tabular-nums; }
+}
+
+/* The sun's path in Classic: its "now" is the sun. */
+@media screen {
+  html[data-look="classic"] .phone-day-band { border-radius: 13px; }
+  html[data-look="classic"] .phone-day-now::before { width: 16px; height: 16px; top: -6px; left: -7px; box-shadow: 0 0 0 4px rgb(255 194 51 / 0.25); }
+}
+
+@media screen and (min-width: 640px) {
+  .phone-hero { margin: -12px -20px 0; padding-inline: 20px; }
+  .phone-foot { margin-inline: -20px; padding-inline: 20px; }
+  .phone-cols { columns: 2; column-gap: 18px; }
+  .phone-cols > * { break-inside: avoid; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .phone-day-now, .phone-day-work { transition: left 0.3s, width 0.3s; }
+  .phone-item, .phone-chips > button { transition: background-color 0.16s, color 0.16s; }
+}

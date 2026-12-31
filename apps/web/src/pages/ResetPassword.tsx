@@ -18,6 +18,9 @@ import { Card, CardContent } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { toast } from "../components/ui/toaster";
+import { PhoneReset } from "../components/phone/signin/PhoneAccess";
+import { usePhoneSignIn } from "../lib/phone-look";
+import { useFieldKept } from "../lib/use-field-kept";
 import { authApi } from "../services/api";
 
 /** The same page, two jobs: a reset, or the first password of someone a join request just admitted. */
@@ -38,7 +41,11 @@ const COPY = {
   }
 } as const;
 
+const failureOf = (err: any): string => err?.response?.data?.message ?? "This link may be invalid or expired.";
+
 export function ResetPassword() {
+  const phone = usePhoneSignIn();
+  useFieldKept(phone);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const token = searchParams.get("token") ?? "";
@@ -49,16 +56,33 @@ export function ResetPassword() {
   const mutation = useMutation({
     mutationFn: () => authApi.resetPassword(token, password),
     onSuccess: () => {
+      // Also on the phone, whose page says it too: this one is still there on the sign-in page.
       toast.success(copy.done, { description: copy.doneHint });
       setTimeout(() => navigate("/login"), 1500);
     },
-    onError: (err: any) =>
-      toast.error("Unable to reset password", {
-        description: err?.response?.data?.message ?? "This link may be invalid or expired."
-      })
+    // The phone page says this one itself.
+    onError: (err: any) => phone || toast.error("Unable to reset password", { description: failureOf(err) })
   });
 
   const passwordsMatch = password.length >= 8 && password === confirmPassword;
+
+  if (phone) {
+    return (
+      <PhoneReset
+        copy={copy}
+        token={Boolean(token)}
+        password={password}
+        setPassword={setPassword}
+        confirm={confirmPassword}
+        setConfirm={setConfirmPassword}
+        ready={passwordsMatch}
+        save={() => passwordsMatch && mutation.mutate()}
+        pending={mutation.isPending}
+        saved={mutation.isSuccess}
+        problem={mutation.isError ? `Unable to reset password. ${failureOf(mutation.error)}` : undefined}
+      />
+    );
+  }
 
   return (
     <div className="relative grid min-h-screen place-items-center px-4">

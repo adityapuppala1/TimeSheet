@@ -49,7 +49,7 @@ export function GuardsCard({ leaveOn, focusDate }: Readonly<{ leaveOn: boolean; 
         {extraFocus && (
           <li className="grid min-w-0 gap-2 rounded-lg border border-border p-3 text-sm">
             <p>Correct your punch for {guardDay(extraFocus)}:</p>
-            <RegularizationDayAction date={extraFocus} punchInAt={null} punchOutAt={null} />
+            <RegularizationDayAction place="guard" date={extraFocus} punchInAt={null} punchOutAt={null} />
           </li>
         )}
         {unexplained.slice(0, SHOWN).map((date) => (
@@ -72,7 +72,7 @@ export function GuardsCard({ leaveOn, focusDate }: Readonly<{ leaveOn: boolean; 
                   </Link>
                 </Button>
               )}
-              <RegularizationDayAction date={date} punchInAt={null} punchOutAt={null} />
+              <RegularizationDayAction place="guard" date={date} punchInAt={null} punchOutAt={null} />
             </div>
           </li>
         ))}

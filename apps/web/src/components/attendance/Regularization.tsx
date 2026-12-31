@@ -9,7 +9,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Inbox, PencilLine } from "lucide-react";
-import { useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { runInBackground } from "../../lib/run-in-background";
 import { decidesAsLine } from "../../lib/decides-as";
 import { addDayKeys } from "../../lib/attendance-calendar";
@@ -25,6 +25,8 @@ import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
 import { CardError, SectionCard, todayKey } from "./attendance-ui";
 import { useModuleAllowed } from "../../lib/module-access";
+import { usePhoneFrame } from "../../lib/phone-look";
+import { CorrectPunch } from "../phone/time/CorrectPunch";
 
 const serverMessage = (err: unknown, fallback: string) => (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
 
@@ -84,11 +86,36 @@ function useInvalidate() {
   };
 }
 
-function RequestForm({ date, punchInAt, punchOutAt, onDone }: Readonly<{ date: string; punchInAt: string | null; punchOutAt: string | null; onDone: () => void }>) {
+type Draft = { inTime: string; outTime: string; reason: string };
+
+/**
+ * Half-typed corrections, held by the page above its wide and its phone layout, so that turning the screen keeps them.
+ * A draft that exists is a form that is open. `place` says which button opened it: the day sheet or the guards card.
+ */
+export function useCorrectionDrafts() {
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const set = useCallback((key: string, draft: Draft | null) => {
+    setDrafts((all) => {
+      const next = { ...all };
+      if (draft) next[key] = draft;
+      else delete next[key];
+      return next;
+    });
+  }, []);
+  const clear = useCallback((place: string) => {
+    setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([key]) => !key.startsWith(`${place}:`))));
+  }, []);
+  return useMemo(() => ({ drafts, set, clear }), [drafts, set, clear]);
+}
+
+export const CorrectionDrafts = createContext<ReturnType<typeof useCorrectionDrafts> | null>(null);
+
+function RequestForm({ date, draft, onChange, onDone }: Readonly<{ date: string; draft: Draft; onChange: (draft: Draft) => void; onDone: () => void }>) {
   const invalidate = useInvalidate();
-  const [inTime, setIn] = useState(timeOf(punchInAt) || "09:00");
-  const [outTime, setOut] = useState(timeOf(punchOutAt));
-  const [reason, setReason] = useState("");
+  const { inTime, outTime, reason } = draft;
+  const setIn = (value: string) => onChange({ ...draft, inTime: value });
+  const setOut = (value: string) => onChange({ ...draft, outTime: value });
+  const setReason = (value: string) => onChange({ ...draft, reason: value });
   const send = useMutation({
     mutationFn: () => regularizationApi.request({ workDate: date, ...punchInstants(date, inTime, outTime), reason: reason.trim() }),
     onSuccess: () => {
@@ -98,6 +125,27 @@ function RequestForm({ date, punchInAt, punchOutAt, onDone }: Readonly<{ date: s
     },
     onError: (err) => toast.error("Could not request the correction", { description: serverMessage(err, "Try again.") })
   });
+  const phone = usePhoneFrame();
+  const today = useMyToday();
+  const ready = Boolean(inTime) && reason.trim().length >= 3 && !send.isPending;
+  if (phone) {
+    return (
+      <CorrectPunch
+        date={date}
+        shift={today.data?.shift}
+        inTime={inTime}
+        outTime={outTime}
+        reason={reason}
+        setIn={setIn}
+        setOut={setOut}
+        setReason={setReason}
+        ready={ready}
+        sending={send.isPending}
+        onSend={() => send.mutate()}
+        onClose={onDone}
+      />
+    );
+  }
   return (
     <div className="grid gap-3 rounded-lg border border-border p-3">
       <div className="grid grid-cols-2 gap-3">
@@ -116,7 +164,7 @@ function RequestForm({ date, punchInAt, punchOutAt, onDone }: Readonly<{ date: s
         <p className="text-xs text-muted-foreground">Only you and the person who decides see this.</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button className="min-h-[44px]" disabled={!inTime || reason.trim().length < 3 || send.isPending} onClick={() => send.mutate()}>
+        <Button className="min-h-[44px]" disabled={!ready} onClick={() => send.mutate()}>
           Send request
         </Button>
         <Button variant="ghost" className="min-h-[44px]" onClick={onDone}>
@@ -127,10 +175,21 @@ function RequestForm({ date, punchInAt, punchOutAt, onDone }: Readonly<{ date: s
   );
 }
 
-export function RegularizationDayAction({ date, punchInAt, punchOutAt }: Readonly<{ date: string; punchInAt: string | null; punchOutAt: string | null }>) {
+export function RegularizationDayAction({
+  date,
+  punchInAt,
+  punchOutAt,
+  label = "Request correction",
+  place = "day"
+}: Readonly<{ date: string; punchInAt: string | null; punchOutAt: string | null; label?: string; place?: "day" | "guard" }>) {
+  const phone = usePhoneFrame();
   const reg = useRegularization();
   const invalidate = useInvalidate();
-  const [open, setOpen] = useState(false);
+  const held = useContext(CorrectionDrafts);
+  const [own, setOwn] = useState<Draft | null>(null);
+  const key = `${place}:${date}`;
+  const draft = held ? (held.drafts[key] ?? null) : own;
+  const setDraft = (next: Draft | null) => (held ? held.set(key, next) : setOwn(next));
   const mine = useQuery({ queryKey: [...REGULARIZATION_KEY, "mine"], queryFn: regularizationApi.mine, enabled: Boolean(reg) });
   const cancel = useMutation({
     mutationFn: (id: string) => regularizationApi.cancel(id),
@@ -154,14 +213,23 @@ export function RegularizationDayAction({ date, punchInAt, punchOutAt }: Readonl
       </div>
     );
   }
-  return open ? (
-    <RequestForm date={date} punchInAt={punchInAt} punchOutAt={punchOutAt} onDone={() => setOpen(false)} />
-  ) : (
-    <Button variant="outline" className="min-h-[44px]" onClick={() => setOpen(true)}>
+  const ask = (
+    <Button variant="outline" className="min-h-[44px]" onClick={() => setDraft({ inTime: timeOf(punchInAt) || "09:00", outTime: timeOf(punchOutAt), reason: "" })}>
       <PencilLine className="mr-2 h-4 w-4" aria-hidden="true" />
-      Request correction
+      {label}
     </Button>
   );
+  const form = draft ? <RequestForm date={date} draft={draft} onChange={setDraft} onDone={() => setDraft(null)} /> : null;
+  // On a phone the form is a sheet, so the button it was opened from stays.
+  if (phone) {
+    return (
+      <>
+        {ask}
+        {form}
+      </>
+    );
+  }
+  return form ?? ask;
 }
 
 /** For the nav badge: corrections waiting on me (0 while off). */

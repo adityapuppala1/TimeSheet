@@ -1,0 +1,114 @@
+/*
+ * The pages before sign-in, and the two screens that hold a session, in the phone design. Drawn only where usePhoneSignIn() or usePhoneFrame()
+ * said so, so nothing here reaches the desktop. --hero and its colours are phone-kit.css's.
+ */
+@media screen {
+  .signin-page, .signin { min-height: 100dvh; background: hsl(var(--background)); color: hsl(var(--foreground)); }
+  .signin-page { --phone-nav: 0px; }
+
+  .signin-bar { display: flex; align-items: center; gap: 4px; min-height: calc(56px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) calc(12px + env(safe-area-inset-right)) 0 calc(6px + env(safe-area-inset-left)); font-family: var(--look-heading), sans-serif; font-size: 17px; font-weight: 700; }
+  .signin-bar:not(:empty) { background: hsl(var(--card)); border-bottom: 1px solid hsl(var(--border)); }
+  .signin-bar > :is(a, button) { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; touch-action: manipulation; }
+  .signin-bar svg { width: 24px; height: 24px; }
+
+  .signin-body { width: 100%; max-width: 480px; margin-inline: auto; padding: 22px calc(20px + env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left)); }
+  .signin-bar:empty { min-height: calc(28px + env(safe-area-inset-top)); }
+  .signin-bar:empty + .signin-body { padding-top: 0; }
+  .signin-body h1 { font-size: 27px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; text-wrap: balance; }
+  .signin-body h1:focus { outline: none; }
+  .signin-text { margin-top: 5px; font-size: 15px; line-height: 1.45; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+  .signin-text strong { font-weight: 600; color: hsl(var(--foreground)); }
+  .signin-mark { --tone: var(--primary); display: grid; place-items: center; width: 64px; height: 64px; margin-bottom: 16px; border-radius: 50%; background: hsl(var(--tone) / 0.12); color: hsl(var(--tone)); }
+  .signin-mark[data-tone="good"] { --tone: var(--success-ink); }
+  .signin-mark[data-tone="warn"] { --tone: var(--warning-ink); }
+  .signin-mark svg { width: 28px; height: 28px; }
+  .signin-body[data-answer] { text-align: center; }
+  .signin-body[data-answer] .signin-mark { margin-inline: auto; }
+
+  .signin-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 22px; }
+  .signin-stack .signin-stack { margin-top: 0; }
+  .signin-label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .signin-label > label { font-size: 14.5px; font-weight: 600; line-height: 1.3; }
+  .signin-hint { font-size: 13.5px; line-height: 1.4; color: hsl(var(--muted-foreground)); }
+  .signin-wrong { font-size: 14px; font-weight: 600; line-height: 1.35; color: hsl(var(--destructive-ink)); }
+
+  .signin-field { position: relative; display: block; }
+  .signin-field > svg { position: absolute; left: 14px; top: 50%; width: 19px; height: 19px; margin-top: -9.5px; color: hsl(var(--muted-foreground)); pointer-events: none; }
+  .signin-field > input, .signin-plain { display: block; width: 100%; height: 50px; padding: 0 14px; border: 1px solid hsl(var(--muted-foreground) / 0.55); border-radius: 14px; background: hsl(var(--card)); }
+  .signin-field > input { padding-left: 43px; }
+  .signin-field > input[data-end] { padding-right: 52px; }
+  :is(.signin-field > input, .signin-plain)::placeholder { color: hsl(var(--muted-foreground)); }
+  :is(.signin-field > input, .signin-plain)[aria-invalid="true"] { border-color: hsl(var(--destructive-ink)); }
+  .signin-field > button { position: absolute; right: 3px; top: 3px; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; color: hsl(var(--muted-foreground)); touch-action: manipulation; }
+  .signin-field > button svg { width: 20px; height: 20px; }
+  .signin-caps { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: hsl(var(--warning-ink)); }
+  .signin-caps svg { flex: none; width: 16px; height: 16px; }
+
+  .signin-code { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; max-width: 360px; }
+  .signin-code > input { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; padding: 0 0 0 12px; border: 0; outline: none; background: none; color: transparent; caret-color: transparent; font-size: 24px; letter-spacing: 1.2em; }
+  .signin-code > input::selection { background: transparent; color: transparent; }
+  .signin-code > input:-webkit-autofill { -webkit-text-fill-color: transparent; transition: background-color 9999s; }
+  .signin-code > span { display: grid; place-items: center; height: 54px; border: 1px solid hsl(var(--muted-foreground) / 0.55); border-radius: 13px; background: hsl(var(--card)); font-family: var(--look-heading), sans-serif; font-size: 23px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .signin-code > input[aria-invalid="true"] ~ span { border-color: hsl(var(--destructive-ink)); }
+  .signin-code > input:focus ~ span[data-next] { border-color: hsl(var(--ring)); box-shadow: 0 0 0 1.5px hsl(var(--ring)); }
+
+  .signin :is(a, button).signin-go, .signin-page :is(a, button).signin-go { width: 100%; height: auto; min-height: 50px; padding-block: 8px; border-radius: 14px; font-size: 16px; white-space: normal; touch-action: manipulation; }
+  .signin-go.border { background: hsl(var(--card)); border-color: hsl(var(--border)); }
+  .signin-link { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding-inline: 6px; border-radius: 8px; font-size: 15px; font-weight: 600; color: hsl(var(--primary)); touch-action: manipulation; }
+  .signin-link:is(.justify-self-start, .signin-end > *) { margin-left: -6px; }
+  .signin-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+  .signin-end > .signin-go { flex: 1 1 150px; width: auto; }
+  .signin-check { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-block: -6px; font-size: 15px; }
+  .signin-check > button { position: relative; width: 24px; height: 24px; border-radius: 7px; border-color: hsl(var(--muted-foreground) / 0.7); background-color: hsl(var(--card)); }
+  .signin-check > button[data-state="checked"] { background-color: hsl(var(--primary)); }
+  .signin-check > button::after { content: ""; position: absolute; inset: -11px; }
+  .signin-check > label { flex: 1; padding-block: 11px; font-size: 15px; }
+  .signin-or { display: flex; align-items: center; gap: 12px; font-size: 14px; color: hsl(var(--muted-foreground)); }
+  .signin-or::before, .signin-or::after { content: ""; flex: 1; height: 1px; background: hsl(var(--border)); }
+  .signin-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 14px; background: hsl(var(--muted)); }
+  .signin-pick > button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; min-height: 44px; border-radius: 11px; font-size: 15px; font-weight: 600; color: hsl(var(--muted-foreground)); touch-action: manipulation; }
+  .signin-pick > button[aria-checked="true"] { background: hsl(var(--card)); color: hsl(var(--foreground)); }
+  .signin-pick svg { flex: none; width: 18px; height: 18px; }
+  .signin-others { display: grid; justify-items: center; margin-top: 18px; font-size: 15px; color: hsl(var(--muted-foreground)); text-align: center; }
+
+  /* The dark head with the globe. */
+  .signin-hero { position: relative; overflow: hidden; height: calc(190px + env(safe-area-inset-top)); padding: calc(10px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right)) 0 calc(20px + env(safe-area-inset-left)); background: var(--hero); color: var(--hero-ink); }
+  .signin-home { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 10px; min-height: 44px; max-width: 64%; border-radius: 10px; font-family: var(--look-heading), sans-serif; font-size: 19px; font-weight: 700; line-height: 1.2; }
+  .signin-home > span { min-width: 0; overflow-wrap: anywhere; }
+  .signin-home > img { flex: none; width: 38px; height: 38px; padding: 3px; border-radius: 10px; object-fit: contain; background: #fff; }
+  .signin-home > svg { flex: none; width: 32px; height: 32px; }
+  .signin-globe { position: absolute; right: -54px; top: calc(16px + env(safe-area-inset-top)); width: 270px; height: 270px; }
+  .signin-sea { fill: var(--hero-work); opacity: 0.18; }
+  .signin-lit { fill: var(--hero-work); opacity: 0.5; }
+  .signin-line { fill: none; stroke: var(--hero-ink); stroke-width: 0.7; opacity: 0.38; }
+  .signin-here { fill: none; stroke: var(--hero-now); stroke-width: 2.2; }
+
+  /* The parts of the two-factor panel, which Profile shares, as large as a finger needs them. */
+  .signin-held .signin-body { padding-top: calc(28px + env(safe-area-inset-top)); }
+  .signin-held .signin-text { margin-bottom: 22px; }
+  .signin-held :is(button, input) { min-height: 50px; border-radius: 14px; }
+  .signin-held input { background: hsl(var(--card)); border-color: hsl(var(--muted-foreground) / 0.55); }
+  .signin-held button { flex: 1 1 140px; height: auto; font-size: 16px; white-space: normal; }
+  /* The key stands under the picture, and a code on one line, where there is no room for more. */
+  .signin-held form .flex-1 { flex: 1 1 170px; }
+  .signin-held ol { grid-template-columns: repeat(auto-fit, minmax(7.4em, 1fr)); column-gap: 12px; font-size: 15px; }
+  .signin-held button.border { background: hsl(var(--card)); }
+}
+
+/* On its side, or a small tablet: the head stands at the left. */
+@media screen and (min-width: 640px) {
+  .signin { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .signin-hero { position: sticky; top: 0; height: 100dvh; }
+  .signin-home { max-width: 100%; }
+  .signin-globe { right: auto; left: 50%; top: auto; bottom: -40px; width: min(112%, 90dvh); height: auto; aspect-ratio: 1; translate: -50% 0; }
+  .signin > .signin-body { align-self: center; }
+}
+/* Colours chosen by the person's system: the letters of the field cannot be hidden, so the boxes are. */
+@media screen and (forced-colors: active) {
+  .signin-code > input { position: static; grid-column: 1 / -1; height: 54px; border: 1px solid; }
+  .signin-code > span { display: none; }
+}
+@media screen {
+  .signin-found { text-align: left; }
+  .signin-found > a { min-height: 60px; border-radius: 14px; }
+}

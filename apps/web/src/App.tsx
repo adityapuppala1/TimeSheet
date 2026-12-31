@@ -16,6 +16,7 @@ import { AppLoader } from "./components/ui/app-loader";
 import { createBrowserRouter, Navigate, RouterProvider, useLocation, useSearchParams } from "react-router";
 import { permissions, type Permission, type PlatformRole } from "@timesheet/shared";
 import { AppLayout } from "./layouts/AppLayout";
+import { Home } from "./pages/Home";
 import { BuddyInvestigationReadRoute, BuddyRoute, BuddySafetyRoute } from "./components/buddy/BuddyShell";
 import { authApi } from "./services/api";
 import { HR_STATUS_KEY, hrApi } from "./services/hr-api";
@@ -50,7 +51,6 @@ const KioskPunchPage = lazy(() => import("./components/attendance/Kiosk").then((
 const SharedAttestation = lazy(() => import("./pages/SharedAttestation").then((m) => ({ default: m.SharedAttestation })));
 const MaintenancePage = lazy(() => import("./pages/Maintenance").then((m) => ({ default: m.MaintenancePage })));
 const PlanLapsedPage = lazy(() => import("./pages/PlanLapsed").then((m) => ({ default: m.PlanLapsedPage })));
-const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
 const Timesheet = lazy(() => import("./pages/Timesheet").then((m) => ({ default: m.Timesheet })));
 const Tickets = lazy(() => import("./pages/Tickets").then((m) => ({ default: m.Tickets })));
 const Profile = lazy(() => import("./pages/Profile").then((m) => ({ default: m.Profile })));
@@ -316,7 +316,7 @@ const router = createBrowserRouter([
     path: "/app",
     element: <AppLayout />,
     children: [
-      { index: true, element: <PageShell><Dashboard /></PageShell> },
+      { index: true, element: <PageShell><Home /></PageShell> },
       { path: "timesheet", element: <PageShell><Timesheet /></PageShell> },
       { path: "tickets", element: <RequirePermission permission={permissions.TICKETS_VIEW}><PageShell><Tickets /></PageShell></RequirePermission> },
       { path: "history", element: <PageShell><History /></PageShell> },

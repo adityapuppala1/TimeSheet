@@ -24,7 +24,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "../components/PageHeader";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Clock, Eye, FileText, Filter, Layers, Paperclip, PencilLine, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
   AlertDialog,
@@ -45,7 +45,7 @@ import { DataTable } from "../components/ui/data-table";
 import { Label } from "../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { StatCard } from "../components/ui/stat-card";
-import { computeTrend, type Trend } from "../lib/trend";
+import { computeTrend, trendText, type Trend } from "../lib/trend";
 import { projectApi, timesheetApi } from "../services/api";
 import { safeHtml } from "../lib/safe-html";
 import { toast } from "../components/ui/toaster";
@@ -53,6 +53,10 @@ import { DateRangePicker } from "../components/ui/date-range-picker";
 import { TimesheetEntryDialog } from "../components/TimesheetEntryDialog";
 import { useAuthStore } from "../store/auth";
 import { runInBackground } from "../lib/run-in-background";
+import { Skeleton } from "../components/ui/skeleton";
+import { usePhoneFrame } from "../lib/phone-look";
+
+const PhoneHistory = lazy(() => import("../components/phone/timesheet/PhoneHistory"));
 
 function startOfWeek(date: Date) {
   const d = new Date(date);
@@ -113,6 +117,9 @@ export function History() {
     placeholderData: (previous) => previous
   });
   const projects = useQuery({ queryKey: ["projects"], queryFn: () => projectApi.list() });
+  // The phone design: its search words live here so that turning the screen keeps them.
+  const phone = usePhoneFrame();
+  const [query, setQuery] = useState("");
   /** The entry awaiting confirmation. Deleting is irreversible from the user's side, so it never
    *  happens on a single click. */
   const [pendingDelete, setPendingDelete] = useState<any | null>(null);
@@ -159,6 +166,7 @@ export function History() {
     onSuccess: () => {
       toast.success("Entry deleted");
       setPendingDelete(null);
+      if (openEntryId) closeEntry();
       // Both lists move: History is this page, and the dashboard's day timeline and weekly
       // rollups read the same rows.
       runInBackground(queryClient.invalidateQueries({ queryKey: ["timesheets"] }));
@@ -489,46 +497,7 @@ export function History() {
     [removeEntry.isPending, spansMultiplePeople, canManageOthers]
   );
 
-  return (
-    <div className="grid gap-5">
-      {/* The list route returns everybody's entries to a `reports:view` holder and only your own
-            to everyone else, so a fixed "every entry you've logged" was simply wrong for an admin
-            — who was also the person most likely to wonder whose rows these were. */}
-      <PageHeader title="Timesheet history" description={<>{spansMultiplePeople
-            ? "Filter and review logged entries across the team. Open any row for the full entry, its attachments and who last changed it."
-            : "Filter and review every entry you've logged. Open any row to read it in full, or to correct it before it's approved."}{" "}
-          Hours roll up live as you adjust filters.</>} />
-
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-4">
-        <StatCard label="Entries" value={summary.count} trend={weekTrends.count} trendLabel="this week vs last week" />
-        <StatCard
-          label="Logged hours"
-          value={summary.hours.toFixed(2)}
-          trend={weekTrends.hours}
-          trendLabel="this week vs last week"
-          hint={
-            summary.rejected > 0
-              ? `Excludes ${summary.rejected.toFixed(2)}h of rejected work, which is meant to be re-logged rather than counted twice.`
-              : undefined
-          }
-        />
-        <StatCard label="Approved hours" value={summary.approved.toFixed(2)} tone="success" trend={weekTrends.approved} trendLabel="this week vs last week" />
-        <StatCard label="Pending hours" value={summary.pending.toFixed(2)} tone="warning" trend={weekTrends.pending} trendLabel="this week vs last week" />
-      </div>
-
-      <Card>
-        <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Filter className="h-4 w-4" /> Filters
-          </CardTitle>
-          <Button variant="ghost" size="sm" disabled={!filtersActive} onClick={resetFilters}>
-            <RotateCcw className="h-3.5 w-3.5" />Reset
-          </Button>
-        </CardHeader>
-        <CardContent>
-          {/* Five filters at the widest, two on a tablet, one on a phone — the People column
-              disappears entirely when the page shows one person's work, so the grid has to reflow
-              rather than leave a hole. */}
+  const filterFields = (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
             <div className="grid gap-1.5">
               <Label htmlFor="history-status">Status</Label>
@@ -608,6 +577,117 @@ export function History() {
 
             </div>
           </div>
+  );
+
+  const cap = hasRange ? HISTORY_RANGE_CAP : HISTORY_PAGE_CAP;
+  const phonePage = phone && (
+    <Suspense fallback={<Skeleton className="h-64" />}>
+      <PhoneHistory
+        userId={currentUser?.id ?? ""}
+        rows={rows}
+        filtered={filtered}
+        status={status}
+        onStatus={setStatus}
+        query={query}
+        onQuery={setQuery}
+        filterFields={filterFields}
+        filtersSet={[projectId !== "all", activity !== "all", userId !== "all", hasRange].filter(Boolean).length}
+        filtersActive={filtersActive}
+        onReset={resetFilters}
+        summary={summary}
+        trends={Object.entries({ Entries: weekTrends.count, "Logged hours": weekTrends.hours, "Approved hours": weekTrends.approved, "Waiting hours": weekTrends.pending })
+          .flatMap(([label, trend]) => (trend ? [`${label}: ${trendText(trend)}`] : []))}
+        capNotice={rows.length >= cap ? capNotice(rows.length, hasRange) : null}
+        loading={timesheets.isLoading}
+        failed={timesheets.isError}
+        onRetry={() => runInBackground(timesheets.refetch())}
+        team={spansMultiplePeople}
+        entryId={openEntryId}
+        entrySeed={entrySeed}
+        onOpen={openEntry}
+        onClose={closeEntry}
+        canDelete={canDelete}
+        onDelete={setPendingDelete}
+      />
+    </Suspense>
+  );
+
+  const deleteDialog = (
+    <AlertDialog open={Boolean(pendingDelete)} onOpenChange={(open) => !open && setPendingDelete(null)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete this entry?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {pendingDelete && (
+              <>
+                {Number(pendingDelete.totalHours).toFixed(2)}h on {String(pendingDelete.workDate).slice(0, 10)} for{" "}
+                {pendingDelete.project?.name}. This can't be undone, and the time slot becomes free to log again.
+              </>
+            )}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep it</AlertDialogCancel>
+          <AlertDialogAction
+            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            disabled={removeEntry.isPending}
+            onClick={(e) => {
+              // Radix closes the dialog on action-click by default; deferring lets the mutation's
+              // own error path keep it open with the reason visible instead of vanishing.
+              e.preventDefault();
+              removeEntry.mutate(pendingDelete.id);
+            }}
+          >
+            Delete entry
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+
+  return (
+    <>
+    {phonePage || (
+    <div className="grid gap-5">
+      {/* The list route returns everybody's entries to a `reports:view` holder and only your own
+            to everyone else, so a fixed "every entry you've logged" was simply wrong for an admin
+            — who was also the person most likely to wonder whose rows these were. */}
+      <PageHeader title="Timesheet history" description={<>{spansMultiplePeople
+            ? "Filter and review logged entries across the team. Open any row for the full entry, its attachments and who last changed it."
+            : "Filter and review every entry you've logged. Open any row to read it in full, or to correct it before it's approved."}{" "}
+          Hours roll up live as you adjust filters.</>} />
+
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-4">
+        <StatCard label="Entries" value={summary.count} trend={weekTrends.count} trendLabel="this week vs last week" />
+        <StatCard
+          label="Logged hours"
+          value={summary.hours.toFixed(2)}
+          trend={weekTrends.hours}
+          trendLabel="this week vs last week"
+          hint={
+            summary.rejected > 0
+              ? `Excludes ${summary.rejected.toFixed(2)}h of rejected work, which is meant to be re-logged rather than counted twice.`
+              : undefined
+          }
+        />
+        <StatCard label="Approved hours" value={summary.approved.toFixed(2)} tone="success" trend={weekTrends.approved} trendLabel="this week vs last week" />
+        <StatCard label="Pending hours" value={summary.pending.toFixed(2)} tone="warning" trend={weekTrends.pending} trendLabel="this week vs last week" />
+      </div>
+
+      <Card>
+        <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Filter className="h-4 w-4" /> Filters
+          </CardTitle>
+          <Button variant="ghost" size="sm" disabled={!filtersActive} onClick={resetFilters}>
+            <RotateCcw className="h-3.5 w-3.5" />Reset
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {/* Five filters at the widest, two on a tablet, one on a phone — the People column
+              disappears entirely when the page shows one person's work, so the grid has to reflow
+              rather than leave a hole. */}
+          {filterFields}
         </CardContent>
       </Card>
 
@@ -640,37 +720,9 @@ export function History() {
       {/* The full entry — who logged it, the whole task text, the notes, and the attachments as
           downloadable links. Editing shows up inside it for whoever the API would allow. */}
       <TimesheetEntryDialog entryId={openEntryId} initialEntry={entrySeed} onClose={closeEntry} />
-
-      <AlertDialog open={Boolean(pendingDelete)} onOpenChange={(open) => !open && setPendingDelete(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this entry?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {pendingDelete && (
-                <>
-                  {Number(pendingDelete.totalHours).toFixed(2)}h on {String(pendingDelete.workDate).slice(0, 10)} for{" "}
-                  {pendingDelete.project?.name}. This can't be undone, and the time slot becomes free to log again.
-                </>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              disabled={removeEntry.isPending}
-              onClick={(e) => {
-                // Radix closes the dialog on action-click by default; deferring lets the mutation's
-                // own error path keep it open with the reason visible instead of vanishing.
-                e.preventDefault();
-                removeEntry.mutate(pendingDelete.id);
-              }}
-            >
-              Delete entry
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
+    )}
+    {deleteDialog}
+    </>
   );
 }

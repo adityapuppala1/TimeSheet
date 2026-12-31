@@ -5,7 +5,8 @@
  * WHY THE READ IS UNAUTHENTICATED, stated plainly because it is the one interesting decision here:
  * a company's logo on their own sign-in screen is public by construction — it is the first thing
  * shown to anyone who can reach the host at all. Everything else about the workspace stays behind
- * auth; this route exposes an image and a display name, nothing more, and it is scoped to the
+ * auth; this route exposes an image, a display name and which design the phone screens have (the
+ * sign-in page is drawn in it), nothing more, and it is scoped to the
  * tenant the request's host resolved to exactly like `/api/auth/sso-methods` above it.
  *
  * WHY NOT `/uploads`: every path under that prefix now requires a signed, expiring, org-bound
@@ -17,6 +18,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { PHONE_DESIGN_OFF } from "@timesheet/shared";
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../config/prisma.js";
@@ -43,14 +45,20 @@ async function readBranding() {
 
 /** Public: what to render at the top of the login page and in the sidebar. */
 brandingRouter.get("/", async (_req, res) => {
-  const [row, workspaceName] = await Promise.all([readBranding(), readWorkspaceName()]);
+  const [row, workspaceName, { enabled, look, fixed }] = await Promise.all([
+    readBranding(),
+    readWorkspaceName(),
+    // A workspace whose tables are not up to date yet keeps its logo and name, in the old design.
+    readPhoneDesign().catch(() => PHONE_DESIGN_OFF)
+  ]);
   res.json({
     displayName: row?.displayName ?? null,
     workspaceName,
     // A cache-busting stamp rather than the filename: the client never needs to know what the
     // file is called, only that it changed.
     logoVersion: row?.logoFile ? row.updatedAt.getTime() : null,
-    hasLogo: Boolean(row?.logoFile)
+    hasLogo: Boolean(row?.logoFile),
+    phoneDesign: { enabled, look, fixed }
   });
 });
 

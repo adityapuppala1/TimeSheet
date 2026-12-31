@@ -194,6 +194,7 @@ The workspace's own logo and display name — what makes the product read as the
   Returns `{ displayName, hasLogo, logoVersion }`. `logoVersion` is a stamp that changes on every
   upload; the client appends it to the image URL so a new logo is a new URL rather than a stale
   cache.
+  Also `phoneDesign` `{ enabled, look, fixed }`: which design the sign-in page has on a phone; not who set it.
 - `GET /branding/logo` — **public**. Streams the image, or 404s when none is set (the client then
   renders the product mark). Cached for a day, which is safe precisely because the URL carries
   `?v=<logoVersion>`.

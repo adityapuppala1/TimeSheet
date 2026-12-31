@@ -13,7 +13,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { calculateHours } from "@timesheet/shared";
 import { useEarliestLoggableDate } from "../hooks/use-timesheet-backdate";
 import { AlertTriangle, CalendarClock, Check, ChevronsUpDown, Eraser, Save, Send, Sparkles, Ticket } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { useBlocker } from "react-router";
 import { z } from "zod";
@@ -52,8 +52,13 @@ import { dayTotalFor } from "../lib/day-total";
 import { useAuthStore } from "../store/auth";
 import { attendanceApi } from "../services/attendance-api";
 import { dayOffPrompt } from "../lib/day-grid";
+import { TimesheetEntryDialog } from "../components/TimesheetEntryDialog";
+import { Skeleton } from "../components/ui/skeleton";
+import { usePhoneFrame } from "../lib/phone-look";
 import { MissedDayReasonFields } from "../components/MissedDayReasonFields";
 import { missedReasonProblem, readMissedDayRefusal, type MissedReasonOption } from "../lib/missed-day-reason";
+
+const PhoneTimesheet = lazy(() => import("../components/phone/timesheet/PhoneTimesheet"));
 
 const MAX_DAILY_HOURS = 12;
 const OPEN_TICKET_STATUSES = "OPEN,IN_PROGRESS,IN_REVIEW,REOPENED";
@@ -84,19 +89,22 @@ function TicketPicker({
   value,
   onChange,
   disabled,
-  placeholder
+  placeholder,
+  modal
 }: {
   tickets: Array<{ id: string; key: string; title: string }>;
   value: string;
   onChange: (ticketId: string) => void;
   disabled: boolean;
   placeholder: string;
+  /** Inside a sheet the list needs its own scroll lock, or a finger cannot scroll it. */
+  modal?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const selected = tickets.find((ticket) => ticket.id === value);
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={setOpen} modal={modal}>
       <PopoverTrigger asChild>
         <FormControl>
           <Button
@@ -278,6 +286,15 @@ export function Timesheet() {
 
   const formRef = useRef<HTMLFormElement>(null);
 
+  // The phone design. Its state lives here, above the branch, so that turning the screen loses nothing.
+  const phone = usePhoneFrame();
+  const [entryOpen, setEntryOpen] = useState(false);
+  const [phoneDay, setPhoneDay] = useState<string | null>(null);
+  const [phoneView, setPhoneView] = useState<"day" | "week">("day");
+  const [viewId, setViewId] = useState<string | null>(null);
+  /** The question "discard?" came from closing the sheet, not from its Clear button. */
+  const closingSheet = useRef(false);
+
   /**
    * The default is the string "Development", which is only a safe default while that activity
    * exists and is enabled. A workspace that renames or disables it would otherwise open this form
@@ -457,6 +474,8 @@ export function Timesheet() {
     onSuccess: (_data, variables) => {
       runInBackground(queryClient.invalidateQueries({ queryKey: ["timesheets"] }));
       setFiles([]);
+      setEntryOpen(false);
+      setPhoneDay(variables.values.workDate);
       setMissedRefusal(null);
       setMissedCode("");
       setMissedNote("");
@@ -511,6 +530,7 @@ export function Timesheet() {
 
   const cancelDiscard = () => {
     setConfirmClear(false);
+    closingSheet.current = false;
     if (blocker.state === "blocked") blocker.reset();
   };
 
@@ -518,6 +538,8 @@ export function Timesheet() {
     if (blocker.state === "blocked") blocker.proceed();
     else clearForm();
     setConfirmClear(false);
+    if (closingSheet.current) setEntryOpen(false);
+    closingSheet.current = false;
   };
 
   // Whether THIS user must pass a face check before submitting. Read from the server rather
@@ -539,20 +561,8 @@ export function Timesheet() {
     saveOnce({ values, draft: false });
   };
 
-  return (
-    <div className="grid gap-5">
-      <PageHeader title="Timesheet entry" description="Capture daily work with hierarchy-aware selects, automatic hour calculation, and rich task notes." />
-
-      <WeekDraftPanel />
-
-      <Card data-tour="timesheet-form">
-        <CardContent className="pt-6">
-          <Form {...form}>
-            <form
-              ref={formRef}
-              className="grid gap-6"
-              onSubmit={form.handleSubmit((values) => requestSubmit(values), focusFirstInvalid)}
-            >
+  const pickerFields = (
+    <>
               <section className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
                 <FormField
                   control={form.control}
@@ -627,6 +637,7 @@ export function Timesheet() {
                       <FormLabel>Ticket <span className="text-muted-foreground">(optional)</span></FormLabel>
                       <TicketPicker
                         tickets={openTickets.data ?? []}
+                        modal={phone}
                         value={field.value || ""}
                         onChange={field.onChange}
                         disabled={!selectedProject}
@@ -709,7 +720,10 @@ export function Timesheet() {
                   )}
                 />
               </section>
-
+    </>
+  );
+  const missedFields = (
+    <>
               {missedRequired && (
                 <div ref={missedRef}>
                   <MissedDayReasonFields
@@ -729,9 +743,10 @@ export function Timesheet() {
                   />
                 </div>
               )}
-
-              <Separator />
-
+    </>
+  );
+  const writingFields = (
+    <>
               <FormField
                 control={form.control}
                 name="taskDescription"
@@ -784,10 +799,22 @@ export function Timesheet() {
                 <FormLabel>Attachments</FormLabel>
                 <FileDropzone files={files} onChange={setFiles} maxFiles={8} maxSizeMb={25} />
               </FormItem>
-
-              <Separator />
-
-              <div className="grid gap-4 rounded-lg border border-border bg-muted/40 p-4 md:grid-cols-[1fr_auto] md:items-center">
+    </>
+  );
+  const capAlert = (
+    <>
+              {overCap && (
+                <Alert variant="destructive">
+                  <AlertTriangle />
+                  <AlertTitle>Daily cap exceeded</AlertTitle>
+                  <AlertDescription>
+                    You've crossed the {MAX_DAILY_HOURS}-hour daily limit. Split the entry, reduce hours, or pick another date.
+                  </AlertDescription>
+                </Alert>
+              )}
+    </>
+  );
+  const dayMeter = (
                 <div className="grid gap-2 text-sm">
                   <div className="flex items-center gap-2 font-semibold">
                     <Sparkles className="h-4 w-4 text-primary" />
@@ -808,51 +835,10 @@ export function Timesheet() {
                   </p>
                   <Progress value={capPercent} className={overCap ? "[&>div]:bg-destructive" : ""} />
                 </div>
-                <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap md:justify-end">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={mutation.isPending}
-                    onClick={() => (hasUnsavedChanges ? setConfirmClear(true) : clearForm())}
-                  >
-                    <Eraser className="h-4 w-4" />Clear
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={mutation.isPending}
-                    onClick={form.handleSubmit((values) => saveOnce({ values, draft: true }), focusFirstInvalid)}
-                  >
-                    <Save className="h-4 w-4" />Save draft
-                  </Button>
-                  <Button className="col-span-2 min-h-[44px] sm:col-span-1 sm:min-h-0" disabled={mutation.isPending || overCap || total <= 0}>
-                    <Send className="h-4 w-4" />Submit for approval
-                  </Button>
-                </div>
-              </div>
+  );
 
-              {overCap && (
-                <Alert variant="destructive">
-                  <AlertTriangle />
-                  <AlertTitle>Daily cap exceeded</AlertTitle>
-                  <AlertDescription>
-                    You've crossed the {MAX_DAILY_HOURS}-hour daily limit. Split the entry, reduce hours, or pick another date.
-                  </AlertDescription>
-                </Alert>
-              )}
-
-              <Alert variant="info" className="hidden md:flex">
-                <CalendarClock />
-                <AlertTitle>Tip</AlertTitle>
-                <AlertDescription>
-                  Use <kbd className="rounded border border-border bg-background px-1 text-[10px]">⌘ K</kbd> anywhere to jump back to this page — or to history, approvals, or reports.
-                </AlertDescription>
-              </Alert>
-            </form>
-          </Form>
-        </CardContent>
-      </Card>
-
+  const dialogs = (
+    <>
       <FaceVerificationDialog
         open={faceDialogOpen}
         onOpenChange={(open) => {
@@ -881,6 +867,127 @@ export function Timesheet() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {viewId && <TimesheetEntryDialog entryId={viewId} onClose={() => setViewId(null)} />}
+    </>
+  );
+
+  const openAdd = (day: string) => {
+    // A fresh form starts on the day picked; one with something typed in it stays as it is.
+    if (!hasUnsavedChanges) form.reset({ ...form.getValues(), workDate: day });
+    setEntryOpen(true);
+  };
+
+  const phonePage = phone && (
+    <Suspense fallback={<Skeleton className="h-64" />}>
+      <PhoneTimesheet
+        userId={currentUser?.id ?? ""}
+        today={todayKey()}
+        earliest={earliestDate}
+        day={phoneDay ?? todayKey()}
+        view={phoneView}
+        onDay={setPhoneDay}
+        onView={setPhoneView}
+        onAdd={openAdd}
+        onOpenEntry={setViewId}
+        unsaved={!entryOpen && hasUnsavedChanges}
+        onContinue={() => setEntryOpen(true)}
+        sheet={{
+          open: entryOpen,
+          onClose: () => {
+            if (!hasUnsavedChanges) return setEntryOpen(false);
+            closingSheet.current = true;
+            setConfirmClear(true);
+          },
+          actions: {
+            onClear: () => (hasUnsavedChanges ? setConfirmClear(true) : clearForm()),
+            onDraft: form.handleSubmit((values) => saveOnce({ values, draft: true }), focusFirstInvalid),
+            busy: mutation.isPending,
+            blocked: overCap || total <= 0
+          },
+          form: (
+            <Form {...form}>
+              <form id="phone-entry-form" ref={formRef} className="grid min-w-0 gap-5" onSubmit={form.handleSubmit((values) => requestSubmit(values), focusFirstInvalid)}>
+                {pickerFields}
+                {missedFields}
+                {writingFields}
+                <div className="rounded-lg border border-border bg-muted/40 p-3">{dayMeter}</div>
+                {capAlert}
+              </form>
+            </Form>
+          )
+        }}
+      />
+    </Suspense>
+  );
+
+  return (
+    <>
+    {phonePage || (
+    <div className="grid gap-5">
+      <PageHeader title="Timesheet entry" description="Capture daily work with hierarchy-aware selects, automatic hour calculation, and rich task notes." />
+
+      <WeekDraftPanel />
+
+      <Card data-tour="timesheet-form">
+        <CardContent className="pt-6">
+          <Form {...form}>
+            <form
+              ref={formRef}
+              className="grid gap-6"
+              onSubmit={form.handleSubmit((values) => requestSubmit(values), focusFirstInvalid)}
+            >
+              {pickerFields}
+
+              {missedFields}
+
+              <Separator />
+
+              {writingFields}
+
+              <Separator />
+
+              <div className="grid gap-4 rounded-lg border border-border bg-muted/40 p-4 md:grid-cols-[1fr_auto] md:items-center">
+                {dayMeter}
+                <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap md:justify-end">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={mutation.isPending}
+                    onClick={() => (hasUnsavedChanges ? setConfirmClear(true) : clearForm())}
+                  >
+                    <Eraser className="h-4 w-4" />Clear
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={mutation.isPending}
+                    onClick={form.handleSubmit((values) => saveOnce({ values, draft: true }), focusFirstInvalid)}
+                  >
+                    <Save className="h-4 w-4" />Save draft
+                  </Button>
+                  <Button className="col-span-2 min-h-[44px] sm:col-span-1 sm:min-h-0" disabled={mutation.isPending || overCap || total <= 0}>
+                    <Send className="h-4 w-4" />Submit for approval
+                  </Button>
+                </div>
+              </div>
+
+              {capAlert}
+
+              <Alert variant="info" className="hidden md:flex">
+                <CalendarClock />
+                <AlertTitle>Tip</AlertTitle>
+                <AlertDescription>
+                  Use <kbd className="rounded border border-border bg-background px-1 text-[10px]">⌘ K</kbd> anywhere to jump back to this page — or to history, approvals, or reports.
+                </AlertDescription>
+              </Alert>
+            </form>
+          </Form>
+        </CardContent>
+      </Card>
     </div>
+    )}
+    {dialogs}
+    </>
   );
 }

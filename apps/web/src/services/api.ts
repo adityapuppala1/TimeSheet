@@ -626,6 +626,8 @@ export interface WorkspaceBranding {
   hasLogo: boolean;
   /** Changes on every upload; used as a cache-busting query param on the image URL. */
   logoVersion: number | null;
+  /** Only in the public answer, for the pages before sign-in. */
+  phoneDesign?: PhoneDesign;
 }
 
 /** Absolute URL for the logo image, or null when none is set. Not a `/uploads` path: branding is

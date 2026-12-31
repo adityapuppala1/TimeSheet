@@ -61,6 +61,10 @@ import { MyLapseForecastLine } from "./LeaveLiability";
 import { optionalSummary, optionalTaken } from "../../lib/holiday-opt-in";
 import { pageAllowed } from "../../lib/module-access";
 import { useAuthStore } from "../../store/auth";
+import { usePhoneFrame } from "../../lib/phone-look";
+import { LeaveForm, LeaveSent } from "../phone/time/LeaveForm";
+import { LeaveRequests } from "../phone/time/LeaveRequests";
+import { daysAfterPick } from "../phone/time/model";
 
 const serverMessage = (err: unknown, fallback: string) => (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
 
@@ -358,7 +362,93 @@ function halfSwitchFor({ allowHalfDay, punched, single, start, end, setStartHalf
   return null;
 }
 
-export function ApplyLeave() {
+/** The purposes of a leave type, the one that is chosen, and how it goes along with a request. */
+function purposeChoice(type: LeaveTypeRow | undefined, chosen: string) {
+  const purposes = type?.purposes ?? [];
+  const value = purposes.some((x) => x.label === chosen) ? chosen : "";
+  return { purposes, value, part: value ? { purpose: value } : {} };
+}
+
+/** The days and halves of a request, and the ways to change them. */
+function useLeaveDays(prefill: ReturnType<typeof applyPrefill>) {
+  const [start, setStart] = useState(prefill?.start ?? "");
+  const [end, setEnd] = useState(prefill?.end ?? "");
+  const [startHalf, setStartHalf] = useState<LeaveHalf>(prefill?.half ?? "FULL");
+  const [endHalf, setEndHalf] = useState<LeaveHalf>(prefill?.half ?? "FULL");
+  const fullDays = () => {
+    setStartHalf("FULL");
+    setEndHalf("FULL");
+  };
+  // From the desktop's two date fields. A half that the pickers no longer show must not stay: over several days they offer "From afternoon"
+  // and "Until lunch" only, and back on one day a new choice begins.
+  const setDays = (from: string, to: string) => {
+    setStart(from);
+    setEnd(to);
+    if (!from || !to || (from === start && to === end)) return;
+    if (from !== to) {
+      setStartHalf((h) => (h === "FIRST_HALF" ? "FULL" : h));
+      setEndHalf((h) => (h === "SECOND_HALF" ? "FULL" : h));
+    } else if (start !== end) {
+      fullDays();
+    }
+  };
+  const setStartDate = (v: string) => setDays(v, !end || end < v ? v : end);
+  const setEndDate = (v: string) => setDays(start, v);
+
+  // Both days at once, from the phone's calendar.
+  const pickDays = (from: string, to: string) => {
+    const next = daysAfterPick({ start, end, startHalf, endHalf }, from, to);
+    setStart(next.start);
+    setEnd(next.end);
+    setStartHalf(next.startHalf);
+    setEndHalf(next.endHalf);
+  };
+  const clear = () => {
+    setStart("");
+    setEnd("");
+    fullDays();
+  };
+  return { start, end, startHalf, endHalf, setStartHalf, setEndHalf, setStartDate, setEndDate, pickDays, fullDays, clear };
+}
+
+/** On a phone, sending ends on a screen of its own that says what comes next. `view` is that screen while it stands. */
+function useSentScreen(phone: boolean, onClose: (() => void) | undefined) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [sent, setSent] = useState<{ id: string; autoApproved: boolean; what: string; approver: string | null } | null>(null);
+
+  // The sent screen belongs to the phone: a wide screen has its form, and coming back starts no old screen again.
+  useEffect(() => {
+    if (!phone) setSent(null);
+  }, [phone]);
+  const close = () => {
+    if (onClose) onClose();
+    else runInBackground(Promise.resolve(navigate("/app/attendance/leave")));
+  };
+  const withdraw = useMutation({
+    mutationFn: (id: string) => leaveApi.cancel(id),
+    onSuccess: () => {
+      toast.success("Request cancelled");
+      runInBackground(queryClient.invalidateQueries({ queryKey: ["leave"] }));
+      close();
+    },
+    onError: (err) => toast.error("Could not cancel", { description: serverMessage(err, "Try again.") })
+  });
+  const view =
+    sent && phone ? (
+      <LeaveSent
+        autoApproved={sent.autoApproved}
+        what={sent.what}
+        approver={sent.approver}
+        onDone={close}
+        onWithdraw={sent.autoApproved ? null : () => withdraw.mutate(sent.id)}
+        withdrawing={withdraw.isPending}
+      />
+    ) : null;
+  return { view, setSent };
+}
+
+export function ApplyLeave({ onClose }: Readonly<{ /** Phone: "Done" or "Withdraw" was pressed on the sent screen. */ onClose?: () => void }> = {}) {
   const navigate = useNavigate();
   const { search } = useLocation();
   // Pre-filled from a guard ("Apply for leave" on an unexplained day, "Apply half-day leave?").
@@ -370,14 +460,13 @@ export function ApplyLeave() {
   const balanceMap = useMemo(() => new Map((balances.data?.balances ?? []).map((b) => [b.leaveType.id, b.available])), [balances.data]);
 
   const [typeId, setTypeId] = useState("");
-  const [start, setStart] = useState(prefill?.start ?? "");
-  const [end, setEnd] = useState(prefill?.end ?? "");
-  const [startHalf, setStartHalf] = useState<LeaveHalf>(prefill?.half ?? "FULL");
-  const [endHalf, setEndHalf] = useState<LeaveHalf>(prefill?.half ?? "FULL");
+  const { start, end, startHalf, endHalf, setStartHalf, setEndHalf, setStartDate, setEndDate, pickDays, fullDays, clear } = useLeaveDays(prefill);
   const [doc, setDoc] = useState<File | null>(null);
   const [reason, setReason] = useState("");
   const [purpose, setPurpose] = useState("");
   const [expanded, setExpanded] = useState(false);
+  const phone = usePhoneFrame();
+  const { view: sentScreen, setSent } = useSentScreen(phone, onClose);
 
   const typeList = useMemo(() => types.data ?? [], [types.data]);
   useDefaultLeaveType(typeList, balanceMap, typeId, setTypeId);
@@ -386,12 +475,11 @@ export function ApplyLeave() {
   const single = Boolean(start) && start === end;
   const ready = Boolean(typeId && start && end && end >= start);
   // 7.6: a type with purposes needs one picked; the notice rule skips the unplanned ones.
-  const purposes = type?.purposes ?? [];
+  const { purposes, value: purposeValue, part: purposePart } = purposeChoice(type, purpose);
   const purposeNeeded = purposes.length > 0;
-  const purposeValue = purposes.some((x) => x.label === purpose) ? purpose : "";
   const preview = useQuery({
     queryKey: ["leave", "preview", typeId, start, end, startHalf, endHalf, purposeValue],
-    queryFn: () => leaveApi.preview({ typeId, start, end, startHalf, endHalf, ...(purposeValue ? { purpose: purposeValue } : {}) }),
+    queryFn: () => leaveApi.preview({ typeId, start, end, startHalf, endHalf, ...purposePart }),
     enabled: ready,
     placeholderData: keepPreviousData,
     retry: false
@@ -410,40 +498,128 @@ export function ApplyLeave() {
   const halfSwitch = halfSwitchFor({ allowHalfDay: Boolean(type?.allowHalfDay), punched, single, start, end, setStartHalf, setEndHalf });
 
   const submit = useMutation({
-    mutationFn: () => leaveApi.apply(applyPayload({ leaveTypeId: typeId, startDate: start, endDate: end, startHalf, endHalf, ...(purposeValue ? { purpose: purposeValue } : {}), document: doc }, reason)),
+    mutationFn: () => leaveApi.apply(applyPayload({ leaveTypeId: typeId, startDate: start, endDate: end, startHalf, endHalf, ...purposePart, document: doc }, reason)),
     onSuccess: (r) => {
       toast.success(r.autoApproved ? "Leave approved" : "Request sent", { description: r.autoApproved ? "It is on your calendar." : "Your approver has been notified." });
       runInBackground(queryClient.invalidateQueries({ queryKey: ["leave"] }));
+      if (phone) {
+        setSent({ id: r.request.id, autoApproved: r.autoApproved, what: `${r.request.leaveType.name}, ${requestRangeText(r.request)}`, approver: p?.approver?.name ?? null });
+        window.scrollTo(0, 0);
+        // The request has gone: what was typed for it does not wait in the form.
+        clear();
+        setDoc(null);
+        setReason("");
+        setPurpose("");
+        return;
+      }
       runInBackground(Promise.resolve(navigate("/app/attendance/leave/requests")));
     },
     onError: (err) => toast.error("Could not send the request", { description: serverMessage(err, "Try again.") })
   });
-
   const needsDoc = Boolean(p?.documentRequired);
   const canSubmit = Boolean(p?.ok) && (!needsDoc || Boolean(doc)) && (!purposeNeeded || Boolean(purposeValue)) && !submit.isPending;
-
-  const setStartDate = (v: string) => {
-    setStart(v);
-    if (!end || end < v) setEnd(v);
-    if (v && end && v !== end) setStartHalf((h) => (h === "FIRST_HALF" ? "FULL" : h));
+  const send = () => {
+    if (canSubmit) submit.mutate();
   };
 
+  const pickType = (id: string) => {
+    if (id === typeId) return;
+    setTypeId(id);
+    setPurpose("");
+    fullDays();
+  };
+  if (sentScreen) return sentScreen;
   if (types.isLoading) return <Skeleton className="h-96 w-full" aria-busy="true" />;
   if (types.isError) return <CardError message="Leave types could not be loaded." onRetry={() => runInBackground(types.refetch())} />;
   if (typeList.length === 0) return <EmptyState icon={Plane} title="No leave types are available" description="Your admin has not enabled a leave type yet." />;
+
+  const daysExtra = (
+    <>
+      {type?.allowHalfDay && start && end && (
+        <HalfPickers single={single} startHalf={startHalf} endHalf={endHalf} setStartHalf={setStartHalf} setEndHalf={setEndHalf} />
+      )}
+      <PunchOverlapNote punched={punched} halfSwitch={halfSwitch} />
+      {p?.overlap && (
+        <p className="flex items-start gap-2 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning-ink">
+          <CalendarClock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          You already have leave from {p.overlap.startDate} to {p.overlap.endDate}. Pick other dates, or cancel that request first.
+        </p>
+      )}
+      {/* Counts only: the applicant never sees who else is off. Never blocks the request. */}
+      {ready && !p?.overlap && <CoverageNote coverage={p?.coverage} />}
+      {type && <NoticeHint type={type} />}
+    </>
+  );
+  const restCards = (
+    <>
+    {purposeNeeded && <PurposeCard purposes={purposes} value={purposeValue} onChange={setPurpose} />}
+
+    <SectionCard title="Reason" description="Optional." headingId="apply-reason">
+      <div className="grid gap-1.5">
+        <Label htmlFor="leave-reason" className="sr-only">
+          Reason
+        </Label>
+        <Textarea id="leave-reason" rows={3} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} aria-describedby="leave-reason-hint" />
+        <p id="leave-reason-hint" className="text-xs text-muted-foreground">
+          Visible only to your approver
+        </p>
+      </div>
+    </SectionCard>
+
+    {needsDoc && (
+      <SectionCard title="Supporting document" description={documentNeededText(type)} headingId="apply-doc">
+        <FileDropzone files={doc ? [doc] : []} onChange={(f) => setDoc(f[0] ?? null)} maxFiles={1} maxSizeMb={10} hint="PDF or an image, up to 10 MB." />
+      </SectionCard>
+    )}
+    </>
+  );
+
+  if (phone) {
+    return (
+      <LeaveForm
+        types={typeList}
+        balances={balanceMap}
+        typeId={typeId}
+        onType={pickType}
+        today={today}
+        min={addDayKeys(today, -60)}
+        start={start}
+        end={end}
+        onPick={pickDays}
+        preview={p}
+        daysExtra={
+          <>
+            {balances.isError && <CardError message="Balances could not be loaded, so remaining days are not shown." onRetry={() => runInBackground(balances.refetch())} />}
+            <MyLapseForecastLine />
+            {daysExtra}
+          </>
+        }
+        summary={
+          <>
+            <SummaryBody preview={p} typeName={type?.name ?? "leave"} loading={preview.isFetching} />
+            {needsDoc && !doc && <p className="mt-2 text-sm text-muted-foreground">Add the document to send this request.</p>}
+          </>
+        }
+        rest={restCards}
+        canSubmit={canSubmit}
+        submitText={submitLabel(submit.isPending, type?.requiresApproval === false)}
+        onSubmit={send}
+      />
+    );
+  }
 
   return (
     <form
       className="grid min-w-0 gap-4 pb-24 lg:grid-cols-[minmax(0,1fr)_340px] lg:pb-0"
       onSubmit={(e) => {
         e.preventDefault();
-        if (canSubmit) submit.mutate();
+        send();
       }}
     >
       <div className="grid min-w-0 content-start gap-4">
         <SectionCard title="Type" headingId="apply-type">
           {balances.isError && <CardError message="Balances could not be loaded, so remaining days are not shown." onRetry={() => runInBackground(balances.refetch())} />}
-          <TypePicker types={typeList} balances={balanceMap} value={typeId} onChange={(id) => { setTypeId(id); setPurpose(""); setStartHalf("FULL"); setEndHalf("FULL"); }} />
+          <TypePicker types={typeList} balances={balanceMap} value={typeId} onChange={pickType} />
           {/* 7.x: what carries forward and what lapses at the year end. Nothing while the feature is off. */}
           <MyLapseForecastLine className="mt-3" />
         </SectionCard>
@@ -456,43 +632,13 @@ export function ApplyLeave() {
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="leave-end">To</Label>
-              <DatePicker id="leave-end" value={end} onChange={(v) => setEnd(v)} minValue={start || addDayKeys(today, -60)} className="w-full" placeholder="Last day" />
+              <DatePicker id="leave-end" value={end} onChange={setEndDate} minValue={start || addDayKeys(today, -60)} className="w-full" placeholder="Last day" />
             </div>
           </div>
-          {type?.allowHalfDay && start && end && (
-            <HalfPickers single={single} startHalf={startHalf} endHalf={endHalf} setStartHalf={setStartHalf} setEndHalf={setEndHalf} />
-          )}
-          <PunchOverlapNote punched={punched} halfSwitch={halfSwitch} />
-          {p?.overlap && (
-            <p className="flex items-start gap-2 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning-ink">
-              <CalendarClock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              You already have leave from {p.overlap.startDate} to {p.overlap.endDate}. Pick other dates, or cancel that request first.
-            </p>
-          )}
-          {/* Counts only: the applicant never sees who else is off. Never blocks the request. */}
-          {ready && !p?.overlap && <CoverageNote coverage={p?.coverage} />}
-          {type && <NoticeHint type={type} />}
+          {daysExtra}
         </SectionCard>
 
-        {purposeNeeded && <PurposeCard purposes={purposes} value={purposeValue} onChange={setPurpose} />}
-
-        <SectionCard title="Reason" description="Optional." headingId="apply-reason">
-          <div className="grid gap-1.5">
-            <Label htmlFor="leave-reason" className="sr-only">
-              Reason
-            </Label>
-            <Textarea id="leave-reason" rows={3} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} aria-describedby="leave-reason-hint" />
-            <p id="leave-reason-hint" className="text-xs text-muted-foreground">
-              Visible only to your approver
-            </p>
-          </div>
-        </SectionCard>
-
-        {needsDoc && (
-          <SectionCard title="Supporting document" description={documentNeededText(type)} headingId="apply-doc">
-            <FileDropzone files={doc ? [doc] : []} onChange={(f) => setDoc(f[0] ?? null)} maxFiles={1} maxSizeMb={10} hint="PDF or an image, up to 10 MB." />
-          </SectionCard>
-        )}
+        {restCards}
       </div>
 
       {/* Desktop: the sticky summary card. */}
@@ -561,6 +707,44 @@ export function MyLeaveRequests() {
     onError: (err) => toast.error("Could not cancel", { description: serverMessage(err, "Try again.") })
   });
 
+  const phone = usePhoneFrame();
+  const confirm = (
+      <AlertDialog open={Boolean(cancelling)} onOpenChange={(o) => !o && setCancelling(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cancel this request?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {cancelling ? `${cancelling.leaveType.name}, ${requestRangeText(cancelling)}.` : ""}{" "}
+              {cancelling?.status === "APPROVED" ? "The days go back to your balance." : "Your approver will no longer see it."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction disabled={cancel.isPending} onClick={() => cancelling && cancel.mutate(cancelling.id)}>
+              Cancel request
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+  );
+  if (phone) {
+    return (
+      <>
+        <LeaveRequests
+          items={items}
+          loading={q.isLoading}
+          error={q.isError}
+          onRetry={() => runInBackground(q.refetch())}
+          today={today}
+          cancellable={(r) => canCancel(r, today)}
+          cancelledBy={cancelledByLine}
+          onCancel={setCancelling}
+        />
+        {confirm}
+      </>
+    );
+  }
+
   return (
     <SectionCard
       title="My requests"
@@ -626,23 +810,7 @@ export function MyLeaveRequests() {
           })}
         </ul>
       )}
-      <AlertDialog open={Boolean(cancelling)} onOpenChange={(o) => !o && setCancelling(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Cancel this request?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {cancelling ? `${cancelling.leaveType.name}, ${requestRangeText(cancelling)}.` : ""}{" "}
-              {cancelling?.status === "APPROVED" ? "The days go back to your balance." : "Your approver will no longer see it."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction disabled={cancel.isPending} onClick={() => cancelling && cancel.mutate(cancelling.id)}>
-              Cancel request
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {confirm}
     </SectionCard>
   );
 }
@@ -658,6 +826,8 @@ export function HolidayCalendarView() {
   const to = `${year}-12-31`;
   const q = useMyHolidays(from, to);
   const wide = useMediaQuery("(min-width: 1024px)");
+  // On a phone the card's title is an h2, so what stands in it is one level down from that.
+  const Sub = usePhoneFrame() ? "h3" : "h4";
   const [view, setView] = useState<HolidayView | null>(null);
   const mode: HolidayView = view ?? (wide ? "calendar" : "list");
   const [month, setMonth] = useState(monthOf(today));
@@ -702,7 +872,7 @@ export function HolidayCalendarView() {
         {q.data && holidays.length === 0 && <EmptyState compact icon={Star} title="No holidays on your calendar" description="Your admin has not added any for this year." />}
         {upcoming.length > 0 && (
           <div>
-            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Coming up</h4>
+            <Sub className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Coming up</Sub>
             <ul className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
               {upcoming.map((h) => (
                 <li key={h.id} className="w-44 shrink-0 rounded-lg border border-border bg-card p-3">
@@ -746,11 +916,12 @@ function HolidayBadges({ h }: Readonly<{ h: { date: string; isOptional: boolean;
 type HolidayItem = { id: string; date: string; name: string; isOptional: boolean; optedIn?: boolean };
 
 function HolidayList({ holidays, action }: Readonly<{ holidays: HolidayItem[]; action?: (h: HolidayItem) => ReactNode }>) {
+  const Sub = usePhoneFrame() ? "h3" : "h4";
   return (
     <div className="grid gap-4">
       {groupByMonth(holidays).map((g) => (
         <section key={g.month} aria-label={monthLabel(g.month)}>
-          <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{monthLabel(g.month)}</h4>
+          <Sub className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{monthLabel(g.month)}</Sub>
           <ul className="grid gap-1.5">
             {g.items.map((h) => (
               <li key={h.id} className="flex min-w-0 flex-wrap items-center gap-3 rounded-md border border-border px-3 py-2">

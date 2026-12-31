@@ -14,13 +14,13 @@ import { runInBackground } from "../../lib/run-in-background";
 import { useQuery } from "@tanstack/react-query";
 import { MyShiftLine } from "./Shifts";
 import { CalendarCheck, CalendarDays, ChevronLeft, ChevronRight, Clock, Plane, Star } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { dayParam, punchOutLine } from "../../lib/auto-punch-out";
 import { AutoClosedBadge } from "./AutoClosedBadge";
 import { Link, useLocation } from "react-router";
 import { buildMonthGrid, addDayKeys, monthBounds, monthLabel, monthOf, shiftMonth, weekDays, WEEKDAY_HEADERS } from "../../lib/attendance-calendar";
 import { humanCode } from "../../lib/attendance-analytics";
-import { clockText, dayAriaLabel, minutesLate, punchLine, durationText, legendFor, shortDay, statusMetaFor, type StatusMeta } from "../../lib/attendance-status";
+import { clockText, dayAriaLabel, minutesLate, punchLine, durationText, legendFor, shortDay, statusMetaFor } from "../../lib/attendance-status";
 import { workDayText } from "../../lib/work-hours";
 import { WorkWeekSummary } from "./WorkHours";
 import { halfNote, relativeDay } from "../../lib/leave-ui";
@@ -44,6 +44,11 @@ import { MyAbsenceCard } from "./AbsenceInsights";
 import { MyLapseForecastLine } from "./LeaveLiability";
 import { CardError, SectionCard, todayKey } from "./attendance-ui";
 import { leaveColour, useLeaveBalances, useLeaveEnabled, useMyHolidays } from "./use-leave";
+import { usePhoneFrame } from "../../lib/phone-look";
+import { PhoneHead } from "../phone/kit";
+import { DayDetail } from "../phone/time/DayDetail";
+import { MyMonth, type CellData } from "../phone/time/MyMonth";
+import { canRequestCorrection, CorrectionDrafts, useCorrectionDrafts, useRegularization } from "./Regularization";
 
 /* --------------------------------- Today --------------------------------- */
 
@@ -131,12 +136,6 @@ function Legend({ leaveOn, latenessOn }: Readonly<{ leaveOn: boolean; latenessOn
       ))}
     </ul>
   );
-}
-
-interface CellData {
-  day: MyHistoryDay;
-  meta: StatusMeta;
-  future: boolean;
 }
 
 function MonthCalendar({
@@ -254,6 +253,35 @@ function CalendarCell({ cell, onOpen }: Readonly<{ cell: { date: string; day: nu
 
 /* ---------------------------------- Day sheet ---------------------------------- */
 
+/** The facts of a day that stand under its punches. */
+function moreFacts(day: MyHistoryDay): { label: string; value: string }[] {
+  return [
+    ...(workDayText(day.work) ? [{ label: "Worked hours", value: workDayText(day.work)! }] : []),
+    ...(day.siteLabel ? [{ label: "Work site", value: day.siteLabel }] : []),
+    ...(day.face && day.face !== "NONE" ? [{ label: "Face check", value: day.face === "PASSED" ? "Verified" : "Flagged for review" }] : []),
+    { label: "Timesheet", value: day.hours == null ? "No time logged" : `${round1(day.hours)}h logged` },
+    ...(day.holidayName ? [{ label: "Holiday", value: day.holidayName }] : []),
+    ...(day.leave ? [{ label: "Leave", value: day.leave.type + halfNote(day.leave.half) }] : []),
+    ...(day.reasonCode ? [{ label: "Reason you gave", value: humanCode(day.reasonCode) }] : []),
+    ...(day.revoked ? [{ label: "Attendance revoked", value: revokedText(day.revoked) }] : [])
+  ];
+}
+
+/** What can be done about a day. */
+function DayActions({ day, today, correctionLabel }: Readonly<{ day: MyHistoryDay; today: string; correctionLabel?: string }>) {
+  return (
+    <>
+      {day.isWorkingDay && day.date <= today && day.hours == null && (
+        <Button asChild variant="outline" className="min-h-[44px]">
+          <Link to="/app/timesheet">Log time</Link>
+        </Button>
+      )}
+      <CompOffDayAction date={day.date} isWorkingDay={day.isWorkingDay} />
+      <RegularizationDayAction date={day.date} punchInAt={day.punchInAt ?? null} punchOutAt={day.punchOutAt ?? null} label={correctionLabel} />
+    </>
+  );
+}
+
 function DaySheet({ data, onClose, today }: Readonly<{ data: CellData | null; onClose: () => void; today: string }>) {
   const phone = !useMediaQuery("(min-width: 640px)");
   const day = data?.day;
@@ -277,22 +305,11 @@ function DaySheet({ data, onClose, today }: Readonly<{ data: CellData | null; on
                     <p>You did not punch out, so the punch-out was set to your shift end. Request a correction below if the time is wrong.</p>
                   </div>
                 )}
-                {workDayText(day.work) && <Row label="Worked hours" value={workDayText(day.work)!} />}
-                {day.siteLabel && <Row label="Work site" value={day.siteLabel} />}
-                {day.face && day.face !== "NONE" && <Row label="Face check" value={day.face === "PASSED" ? "Verified" : "Flagged for review"} />}
-                <Row label="Timesheet" value={day.hours == null ? "No time logged" : `${round1(day.hours)}h logged`} />
-                {day.holidayName && <Row label="Holiday" value={day.holidayName} />}
-                {day.leave && <Row label="Leave" value={day.leave.type + halfNote(day.leave.half)} />}
-                {day.reasonCode && <Row label="Reason you gave" value={humanCode(day.reasonCode)} />}
-                {day.revoked && <Row label="Attendance revoked" value={revokedText(day.revoked)} />}
+                {moreFacts(day).map((f) => (
+                  <Row key={f.label} label={f.label} value={f.value} />
+                ))}
               </dl>
-              {day.isWorkingDay && day.date <= today && day.hours == null && (
-                <Button asChild variant="outline" className="min-h-[44px]">
-                  <Link to="/app/timesheet">Log time</Link>
-                </Button>
-              )}
-              <CompOffDayAction date={day.date} isWorkingDay={day.isWorkingDay} />
-              <RegularizationDayAction date={day.date} punchInAt={day.punchInAt ?? null} punchOutAt={day.punchOutAt ?? null} />
+              <DayActions day={day} today={today} />
             </div>
           </>
         )}
@@ -362,7 +379,7 @@ function Ring({ balance }: Readonly<{ balance: LeaveBalance }>) {
   );
 }
 
-function BalanceHistory() {
+export function BalanceHistory() {
   const [open, setOpen] = useState(false);
   const q = useQuery({ queryKey: ["leave", "ledger"], queryFn: () => leaveApi.ledger(), enabled: open, staleTime: 30_000 });
   return (
@@ -457,7 +474,9 @@ export function revokedText(r: { at: string; byName: string; reason: string }): 
   return "By " + r.byName + " on " + when + ": " + r.reason;
 }
 
-export function MyAttendanceView() {
+export function MyAttendanceView({ phoneTabs }: Readonly<{ phoneTabs?: ReactNode }> = {}) {
+  const phone = usePhoneFrame();
+  const regularization = useRegularization();
   const today = todayKey();
   // ?correct=YYYY-MM-DD (from the missed-day prompt) puts that day first in the guards card.
   const search = useLocation().search;
@@ -468,6 +487,11 @@ export function MyAttendanceView() {
   const todayQ = useMyToday();
   const [month, setMonth] = useState(monthOf(openDay ?? today));
   const [open, setOpen] = useState<CellData | null>(null);
+  const drafts = useCorrectionDrafts();
+  const closeDay = () => {
+    setOpen(null);
+    drafts.clear("day");
+  };
   const bounds = monthBounds(month);
   // A week either side, so the week bar and the needs-attention list work from the same read.
   const from = addDayKeys(bounds.from, -7);
@@ -478,6 +502,11 @@ export function MyAttendanceView() {
   const expectedQ = useQuery({ queryKey: ["leave", "expected-hours", week[0], week[6]], queryFn: () => leaveApi.expectedHours(week[0], week[6]), enabled: leaveOn });
   const days = useMemo(() => new Map((history.data?.days ?? []).map((d) => [d.date, d])), [history.data]);
   const lateness = weekQ.data?.lateness ?? null;
+  const cellOf = (date: string): CellData | null => {
+    const day = days.get(date);
+    if (!day) return null;
+    return { day, future: day.date > today, meta: statusMetaFor({ status: day.status, punchInAt: day.punchInAt, latenessEnabled: lateness?.enabled, expectedStartMinute: lateness?.expectedStartMinute, late: day.late }) };
+  };
   const opened = useRef<string | null>(null);
   useEffect(() => {
     const day = openDay ? days.get(openDay) : undefined;
@@ -488,74 +517,142 @@ export function MyAttendanceView() {
 
   if (todayQ.isLoading) return <MySkeleton />;
   if (todayQ.data && !todayQ.data.enabled) {
-    return <EmptyState icon={CalendarDays} title="Attendance is not switched on" description="Your workspace has not turned attendance on. Ask an admin if you expected to see it." />;
+    const off = <EmptyState icon={CalendarDays} title="Attendance is not switched on" description="Your workspace has not turned attendance on. Ask an admin if you expected to see it." />;
+    return phone ? (
+      <div className="pt-page">
+        <PhoneHead title="Attendance" />
+        {phoneTabs}
+        {off}
+      </div>
+    ) : (
+      off
+    );
   }
 
   const expected = expectedQ.data?.expectedHours ?? weekQ.data?.summary.hours.expected ?? 0;
   const logged = weekQ.data?.summary.hours.logged ?? 0;
 
-  return (
-    <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
-      {/* Each column stacks on its own from lg up (shared grid rows stretched to the taller rail and
-          opened gaps between these cards). Below lg both wrappers dissolve and `order-*` interleaves. */}
-      <div data-testid="attendance-main" className="contents lg:grid lg:min-w-0 lg:content-start lg:gap-4">
-      <div className="order-1 min-w-0">
-        {todayQ.isError || !todayQ.data ? <CardError message="Today could not be loaded." onRetry={() => runInBackground(todayQ.refetch())} /> : <TodayCard today={todayQ.data} lateness={lateness} />}
-      </div>
-      <div className="order-2 min-w-0 empty:hidden">
-        <GuardsCard leaveOn={leaveOn} focusDate={focusDate} />
-      </div>
-      <div className="order-2 min-w-0">
-        {weekQ.isError && <CardError message="Your week could not be loaded." onRetry={() => runInBackground(weekQ.refetch())} />}
-        {!weekQ.isError && weekQ.isLoading && <Skeleton className="h-28 w-full" />}
-        {!weekQ.isError && !weekQ.isLoading && <WeekBar logged={logged} expected={expected} />}
-      </div>
-      <div className="order-4 min-w-0">
-        <MonthCalendar
+  const todayCard = todayQ.isError || !todayQ.data ? <CardError message="Today could not be loaded." onRetry={() => runInBackground(todayQ.refetch())} /> : <TodayCard today={todayQ.data} lateness={lateness} />;
+  const weekCard = (
+    <>
+      {weekQ.isError && <CardError message="Your week could not be loaded." onRetry={() => runInBackground(weekQ.refetch())} />}
+      {!weekQ.isError && weekQ.isLoading && <Skeleton className="h-28 w-full" />}
+      {!weekQ.isError && !weekQ.isLoading && <WeekBar logged={logged} expected={expected} />}
+    </>
+  );
+  // Whole weeks touching the month: the history read runs a week either side, so none is cut short.
+  const workWeeks = history.data?.workHours?.weeks.filter((w) => addDayKeys(w.weekStart, 6) >= bounds.from && w.weekStart <= bounds.to);
+
+  // The day still being worked: an open punch, also one that began before midnight.
+  const running = todayQ.data?.record && !todayQ.data.record.punchOutAt ? todayQ.data.record.workDate : null;
+
+  if (phone) {
+    return (
+      <CorrectionDrafts.Provider value={drafts}>
+        <MyMonth
           today={today}
-          lateness={lateness}
-          leaveOn={leaveOn}
+          running={running}
           month={month}
           setMonth={setMonth}
+          canNext={shiftMonth(month, 1) <= monthOf(addDayKeys(today, 62))}
           days={days}
           loading={history.isLoading}
           error={history.isError}
           onRetry={() => runInBackground(history.refetch())}
+          cellOf={cellOf}
           onOpen={setOpen}
+          latenessOn={Boolean(lateness?.enabled)}
+          leaveOn={leaveOn}
+          canCorrect={(date) => Boolean(regularization && canRequestCorrection(date, today, regularization.maxDaysBack))}
+          tabs={phoneTabs}
+          todayCard={todayCard}
+          guards={
+            <div className="pt-cards">
+              <GuardsCard leaveOn={leaveOn} focusDate={focusDate} />
+            </div>
+          }
+          cards={
+            <>
+              <div>{weekCard}</div>
+              <WorkWeekSummary weeks={workWeeks} />
+              {leaveOn && <MyCompOffCard />}
+              {leaveOn && <MyOvertimeCard />}
+              <MyLateMarksCard />
+              <MyAbsenceCard />
+            </>
+          }
+          holidays={<NextHolidays today={today} />}
         />
-      </div>
-      <div className="order-4 min-w-0 empty:hidden">
-        {/* Whole weeks touching the month: the history read runs a week either side, so none is cut short. */}
-        <WorkWeekSummary weeks={history.data?.workHours?.weeks.filter((w) => addDayKeys(w.weekStart, 6) >= bounds.from && w.weekStart <= bounds.to)} />
-      </div>
-      <div className="order-5 min-w-0">
-        {history.isError ? <CardError message="Your days could not be loaded." onRetry={() => runInBackground(history.refetch())} /> : <NeedsAttention days={history.data?.days ?? []} today={today} />}
-      </div>
-      </div>
-      <div data-testid="attendance-rail" className="contents lg:grid lg:min-w-0 lg:content-start lg:gap-4">
-        {leaveOn && (
-          <div className="order-3 min-w-0">
-            <BalancesCard />
+        <DayDetail
+          data={open}
+          today={today}
+          running={running}
+          onClose={closeDay}
+          shift={todayQ.data?.shift ?? null}
+          facts={open ? moreFacts(open.day) : []}
+          actions={open ? <DayActions day={open.day} today={today} correctionLabel="Ask to change this day" /> : null}
+        />
+      </CorrectionDrafts.Provider>
+    );
+  }
+
+  return (
+    <CorrectionDrafts.Provider value={drafts}>
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+        {/* Each column stacks on its own from lg up (shared grid rows stretched to the taller rail and
+            opened gaps between these cards). Below lg both wrappers dissolve and `order-*` interleaves. */}
+        <div data-testid="attendance-main" className="contents lg:grid lg:min-w-0 lg:content-start lg:gap-4">
+        <div className="order-1 min-w-0">{todayCard}</div>
+        <div className="order-2 min-w-0 empty:hidden">
+          <GuardsCard leaveOn={leaveOn} focusDate={focusDate} />
+        </div>
+        <div className="order-2 min-w-0">{weekCard}</div>
+        <div className="order-4 min-w-0">
+          <MonthCalendar
+            today={today}
+            lateness={lateness}
+            leaveOn={leaveOn}
+            month={month}
+            setMonth={setMonth}
+            days={days}
+            loading={history.isLoading}
+            error={history.isError}
+            onRetry={() => runInBackground(history.refetch())}
+            onOpen={setOpen}
+          />
+        </div>
+        <div className="order-4 min-w-0 empty:hidden">
+          <WorkWeekSummary weeks={workWeeks} />
+        </div>
+        <div className="order-5 min-w-0">
+          {history.isError ? <CardError message="Your days could not be loaded." onRetry={() => runInBackground(history.refetch())} /> : <NeedsAttention days={history.data?.days ?? []} today={today} />}
+        </div>
+        </div>
+        <div data-testid="attendance-rail" className="contents lg:grid lg:min-w-0 lg:content-start lg:gap-4">
+          {leaveOn && (
+            <div className="order-3 min-w-0">
+              <BalancesCard />
+            </div>
+          )}
+          {leaveOn && (
+            <div className="order-3 min-w-0">
+              <MyCompOffCard />
+              <MyOvertimeCard />
+            </div>
+          )}
+          <div className="order-3 min-w-0 empty:hidden">
+            <MyLateMarksCard />
           </div>
-        )}
-        {leaveOn && (
-          <div className="order-3 min-w-0">
-            <MyCompOffCard />
-            <MyOvertimeCard />
+          <div className="order-3 min-w-0 empty:hidden">
+            <MyAbsenceCard />
           </div>
-        )}
-        <div className="order-3 min-w-0 empty:hidden">
-          <MyLateMarksCard />
+          <div className="order-6 min-w-0">
+            <NextHolidays today={today} />
+          </div>
         </div>
-        <div className="order-3 min-w-0 empty:hidden">
-          <MyAbsenceCard />
-        </div>
-        <div className="order-6 min-w-0">
-          <NextHolidays today={today} />
-        </div>
+        <DaySheet data={open} onClose={closeDay} today={today} />
       </div>
-      <DaySheet data={open} onClose={() => setOpen(null)} today={today} />
-    </div>
+    </CorrectionDrafts.Provider>
   );
 }
 

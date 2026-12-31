@@ -19,8 +19,11 @@ import { useNavigate } from "react-router";
 import { authApi } from "../services/api";
 import { useAuthStore } from "../store/auth";
 import { newPasswordProblem } from "../lib/password-change-gate";
+import { usePhoneFrame, usePhoneLook } from "../lib/phone-look";
 import { SIGN_OUT_UNCONFIRMED, signOut } from "../lib/sign-out";
+import { useFieldKept } from "../lib/use-field-kept";
 import { useSendOnce } from "../lib/use-send-once";
+import { PhoneForcedPassword } from "./phone/signin/PhoneAccess";
 import { Button } from "./ui/button";
 import { Card, CardContent } from "./ui/card";
 import { Input } from "./ui/input";
@@ -52,6 +55,10 @@ export function ForcedPasswordChange() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
+  // Its own look too: the lapsed-plan page shows this screen outside the app's layout.
+  usePhoneLook(user);
+  const phone = usePhoneFrame();
+  useFieldKept(phone);
   const setUser = useAuthStore((s) => s.setUser);
   const logoutStore = useAuthStore((s) => s.logout);
   const [current, setCurrent] = useState("");
@@ -91,6 +98,31 @@ export function ForcedPasswordChange() {
     void navigate("/login");
   }
 
+  const leave = (
+    <Button type="button" variant="ghost" className={phone ? "signin-go gap-2 text-muted-foreground" : "mt-3 w-full gap-2 text-muted-foreground"} onClick={() => void handleSignOut()}>
+      <LogOut className="h-4 w-4" aria-hidden />
+      Sign out instead
+    </Button>
+  );
+
+  if (phone) {
+    return (
+      <PhoneForcedPassword
+        name={user?.name?.split(" ")[0]}
+        current={current}
+        setCurrent={setCurrent}
+        next={next}
+        setNext={setNext}
+        confirm={confirm}
+        setConfirm={setConfirm}
+        wrong={problem}
+        save={() => !problem && send()}
+        pending={change.isPending}
+        signOut={leave}
+      />
+    );
+  }
+
   return (
     <main className="grid min-h-screen place-items-center bg-background px-4 py-10">
       <Card className="w-full max-w-md shadow-lg">
@@ -124,10 +156,7 @@ export function ForcedPasswordChange() {
             </Button>
           </form>
 
-          <Button type="button" variant="ghost" className="mt-3 w-full gap-2 text-muted-foreground" onClick={() => void handleSignOut()}>
-            <LogOut className="h-4 w-4" aria-hidden />
-            Sign out instead
-          </Button>
+          {leave}
         </CardContent>
       </Card>
     </main>

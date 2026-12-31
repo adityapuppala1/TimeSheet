@@ -1,0 +1,59 @@
+/* The phone's timesheet pages. Only imported by their phone components. */
+.pt-switch { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.pt-switch > p { flex: 1; min-width: 0; text-align: center; font-weight: 600; font-size: 14.5px; }
+.pt-icon { flex: none; display: inline-grid; place-items: center; position: relative; width: 44px; height: 44px; border-radius: 12px; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
+.pt-icon:disabled { opacity: 0.4; }
+.pt-icon svg { width: 20px; height: 20px; }
+.pt-icon > span { position: absolute; top: -4px; right: -4px; min-width: 18px; border-radius: 9px; padding-inline: 4px; font-size: 11px; font-weight: 700; background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+.pt-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 6px; margin-top: 10px; }
+.pt-days > button { display: grid; justify-items: center; gap: 1px; min-width: 0; min-height: 62px; padding: 7px 0; border-radius: 12px; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); font-size: 12.5px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.pt-days > button > b { font-size: 17px; line-height: 1.2; }
+.pt-days > button[aria-pressed="true"] { background: hsl(var(--foreground)); border-color: hsl(var(--foreground)); color: hsl(var(--background)); }
+.pt-days > button:disabled { opacity: 0.45; }
+.pt-days > button[data-short] > i { font-style: normal; font-weight: 700; color: hsl(var(--warning-ink)); }
+.pt-days > button[aria-pressed="true"] > i { color: inherit; }
+.pt-days > button > i { font-style: normal; }
+.pt-meter { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin: 14px 0 6px; font-size: 14.5px; }
+.pt-meter > b { font-weight: 700; }
+.pt-meter > span { color: hsl(var(--muted-foreground)); }
+.ts-bar { display: flex; gap: 2px; height: 8px; overflow: hidden; border-radius: 4px; background: hsl(var(--muted)); }
+.ts-bar > i { display: block; height: 100%; min-width: 3px; }
+.ts-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 13.5px; }
+.ts-legend > li { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.ts-legend i { flex: none; width: 9px; height: 9px; border-radius: 3px; }
+.pt-project { padding: 12px 12px 12px 14px; }
+.pt-project + .pt-project { border-top: 1px solid hsl(var(--border)); }
+.pt-project > p { display: flex; justify-content: space-between; gap: 10px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.pt-cells { display: grid; grid-template-columns: repeat(auto-fit, minmax(2.5rem, 1fr)); gap: 4px; margin-top: 8px; text-align: center; font-variant-numeric: tabular-nums; }
+.pt-cells > div { border-radius: 8px; padding: 3px 0; background: hsl(var(--muted)); }
+.pt-cells dt { font-size: 0.75rem; color: hsl(var(--muted-foreground)); }
+.pt-cells dd { font-size: 0.86rem; font-weight: 600; }
+.pt-end { display: grid; justify-items: end; gap: 3px; }
+.pt-send { display: flex; align-items: center; gap: 4px; }
+.pt-send > :first-child { flex: 1; min-width: 0; }
+.pt-send > button:last-child { flex: none; margin-right: 10px; min-height: 44px; }
+.pt-search { width: 100%; min-height: 46px; margin-top: 10px; padding: 0 14px; border-radius: 12px; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
+.pt-sk { display: grid; gap: 10px; margin-top: 12px; }
+
+/* The entry form in its sheet: one field under the other, whatever the screen's width. */
+.pt-sheet form section { grid-template-columns: minmax(0, 1fr); }
+.pt-sheet form > * { min-width: 0; }
+.pt-actions { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 8px; width: 100%; }
+.pt-actions > button { min-height: 48px; height: auto; white-space: normal; margin: 0 !important; }
+.pt-actions > button[type="submit"] { grid-column: 1 / -1; }
+
+/* The text editor's tools, and every button in a dialog opened from these pages, take a finger. */
+html[data-look] body:has(.pt-page) [role="dialog"] button:not([data-sheet-close]):not([role="checkbox"]):not([role="gridcell"] *) { min-height: 44px; }
+html[data-look] body:has(.pt-page) [role="dialog"] div:has(> div > button[aria-label="Bold"]) button { min-width: 44px; min-height: 44px; }
+html[data-look] body:has(.pt-page) [role="dialog"] div:has(> div > button[aria-label="Bold"]) svg { width: 18px; height: 18px; }
+html[data-look] body:has(.pt-page) [role="dialog"] a[download] { min-width: 44px; min-height: 44px; }
+html[data-look] body:has(.pt-page) [role="dialog"] :is(input:not([type="file"]):not([type="checkbox"]), [role="combobox"]) { min-height: 44px; }
+html[data-look] body:has(.pt-page) :is([role="option"], [cmdk-item]) { min-height: 44px; }
+html[data-look] .pt-page [data-testid="week-draft"] button:not([role="checkbox"]) { min-height: 44px; }
+
+.pt-page .pt-four .phone-figures { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); }
+/* On its side the sheet is low: the three buttons stand in one row. */
+@media (max-height: 500px) {
+  .pt-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pt-actions > button[type="submit"] { grid-column: auto; }
+}

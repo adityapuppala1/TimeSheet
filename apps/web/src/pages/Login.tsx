@@ -30,10 +30,11 @@
  * whole point.) The panel is also `hidden` below `lg`, and its canvas checks the same breakpoint in
  * JS — CSS alone would still mount and run the animation on a phone.
  *
+ * ON A PHONE of a workspace that has the phone design on, components/phone/signin/PhoneSignIn.tsx is the page. Both draw the same state,
+ * lib/use-sign-in.ts, so there is one set of rules, and what was typed stays when a tablet is turned.
+ *
  * WHO renders this: `App.tsx`'s `/login` route.
  */
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
   ArrowLeft,
@@ -46,10 +47,8 @@ import {
   ShieldCheck,
   Sparkles
 } from "lucide-react";
-import { useEffect, useState, type KeyboardEvent } from "react";
-import { useForm } from "react-hook-form";
-import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
-import { z } from "zod";
+import { useState, type KeyboardEvent } from "react";
+import { Link, Navigate, useSearchParams } from "react-router";
 import { Button } from "../components/ui/button";
 import { Card, CardContent } from "../components/ui/card";
 import { Checkbox } from "../components/ui/checkbox";
@@ -57,40 +56,17 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Skeleton } from "../components/ui/skeleton";
-import { toast } from "../components/ui/toaster";
 import { MfaCodeStep } from "../components/MfaCodeStep";
-import { apiUrl, authApi, brandingApi, brandingLogoUrl, isMaintenanceLockoutError, type LoginResponse } from "../services/api";
-import { useAuthStore } from "../store/auth";
+import { PhoneSignIn } from "../components/phone/signin/PhoneSignIn";
+import { apiUrl } from "../services/api";
+import { usePhoneSignIn } from "../lib/phone-look";
 import { isStoreApp, STORE_APP_WORKSPACES } from "../lib/pwa/install";
 import { ssoErrorMessage } from "../lib/sso-error";
-import { safeReturnTo } from "../utils/return-to";
+import { useFieldKept } from "../lib/use-field-kept";
+import { LOCAL_METHODS, SSO_PROVIDER_META, useSignIn, type LdapSignIn, type SignIn } from "../lib/use-sign-in";
 import { radioIndexForKey } from "../lib/radio-group-keys";
 import { AuthBrandPanel } from "../components/marketing/AuthBrandPanel";
-import { FingerprintSignIn, type SealState } from "../components/auth/FingerprintSignIn";
-import { GoogleMark, LdapMark, MicrosoftMark, SamlMark } from "../components/ui/provider-marks";
-
-// LDAP has no entry here — it's a direct bind, not a redirect, so it gets its own inline form
-// (see LdapLoginForm below) instead of a "Continue with…" button.
-const SSO_PROVIDER_META = {
-  GOOGLE: { label: "Continue with Google", short: "Google", path: "google", Mark: GoogleMark },
-  MICROSOFT: { label: "Continue with Microsoft", short: "Microsoft", path: "microsoft", Mark: MicrosoftMark },
-  SAML: { label: "Continue with single sign-on", short: "Single sign-on", path: "saml", Mark: SamlMark }
-} as const;
-
-const schema = z.object({
-  email: z.string().email("Enter a valid work email"),
-  password: z.string().min(8, "At least 8 characters"),
-  rememberMe: z.boolean().optional()
-});
-
-type FormData = z.infer<typeof schema>;
-
-const ldapSchema = z.object({
-  email: z.string().email("Enter a valid work email"),
-  password: z.string().min(1, "Password is required")
-});
-
-type LdapFormData = z.infer<typeof ldapSchema>;
+import { FingerprintSignIn } from "../components/auth/FingerprintSignIn";
 
 /** Whatever the API said went wrong, kept on screen until the next attempt — and the ONLY
  *  announcement of it: `role="alert"` is read out the moment it renders. */
@@ -134,53 +110,20 @@ function CapsLockHint() {
   );
 }
 
-/** Turns whatever the API returned into something a person can act on. */
-function messageFor(error: any): string {
-  return error?.response?.data?.message ?? "Unable to sign in. Check your credentials, or ask an admin whether the account is active.";
-}
-
 /** LDAP's own compact form — same shape as the password form above, but posts to
  *  /auth/login/ldap (a direct bind, see auth.controller.ts) instead of /auth/login. Kept
  *  separate rather than reusing the password form's react-hook-form instance since the two
  *  can be shown side by side (a workspace may allow both password and LDAP sign-in). */
-function LdapLoginForm({ onSuccess, onStatus }: { onSuccess: (data: LoginResponse) => void; onStatus?: (state: SealState) => void }) {
+function LdapLoginForm({ ldap }: { ldap: LdapSignIn }) {
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
-  const [failure, setFailure] = useState<string | undefined>(undefined);
-  const form = useForm<LdapFormData>({ resolver: zodResolver(ldapSchema), defaultValues: { email: "", password: "" } });
-
-  const mutation = useMutation({
-    mutationFn: (values: LdapFormData) => authApi.loginLdap(values.email, values.password),
-    onSuccess,
-    onError: (error: any) => {
-      if (isMaintenanceLockoutError(error)) return; // the api interceptor is already navigating to /maintenance
-      // Inline only — SignInError is the one announcement (see the file header).
-      setFailure(messageFor(error));
-    }
-  });
-
-  /* Reported from an effect rather than from the mutation callbacks: `isPending` flips on the
-     render that starts the request, and a parent setState called during this component's render
-     would be a React warning at best and a loop at worst. */
-  /* One derivation, used twice: for this form's own sensor and for the status it reports upward.
-     Computing it in two places is how the two would eventually disagree. */
-  let ldapSeal: SealState = "idle";
-  if (mutation.isPending) ldapSeal = "scanning";
-  else if (mutation.isSuccess) ldapSeal = "success";
-  else if (failure) ldapSeal = "error";
-
-  useEffect(() => {
-    onStatus?.(ldapSeal);
-  }, [ldapSeal, onStatus]);
+  const { form, failure, seal, pending, submit } = ldap;
 
   return (
     <Form {...form}>
       <form
         className="grid gap-4"
-        onSubmit={form.handleSubmit((values) => {
-          setFailure(undefined);
-          mutation.mutate(values);
-        })}
+        onSubmit={submit}
       >
         {failure && <SignInError message={failure} />}
         <FormField
@@ -242,17 +185,11 @@ function LdapLoginForm({ onSuccess, onStatus }: { onSuccess: (data: LoginRespons
         />
         {/* The same sensor as the password form, so switching tabs does not switch metaphors
             halfway through signing in. Its own state, because this form owns its own mutation. */}
-        <FingerprintSignIn state={ldapSeal} disabled={mutation.isPending} label="Sign in with LDAP" />
+        <FingerprintSignIn state={seal} disabled={pending} label="Sign in with LDAP" />
       </form>
     </Form>
   );
 }
-
-/** The two local sign-in methods the radio group switches between, in display order. */
-const LOCAL_METHODS = [
-  { id: "password", label: "Password", Mark: Lock },
-  { id: "ldap", label: "Directory", Mark: LdapMark }
-] as const;
 
 /** Shown under the form on phones, where `AuthBrandPanel` is deliberately absent. */
 const MOBILE_PROOF = [
@@ -261,107 +198,10 @@ const MOBILE_PROOF = [
   { icon: ScanFace, text: "Faces never leave your server" }
 ];
 
-/**
- * Which state the fingerprint sensor should show.
- *
- * A function of its four inputs and nothing else, hoisted out of `Login` because that component sits
- * at the project's cognitive-complexity ceiling (`lint-baseline.json`) and the apex redirect below
- * pushed it one over. Raising the ceiling for an early return would have been the wrong trade; this
- * is the same logic, named, and the component lost three branches rather than gaining one.
- *
- * The order IS the precedence: an in-flight password submit outranks whatever the LDAP form last
- * reported. Only one of the two forms is ever mounted, so they cannot be in flight together.
- */
-function sealStateFor(ldapStatus: SealState, isPending: boolean, isSuccess: boolean, failure: string | undefined): SealState {
-  if (isPending) return "scanning";
-  if (isSuccess) return "success";
-  if (failure) return "error";
-  return ldapStatus;
-}
-
 export function Login() {
-  const navigate = useNavigate();
-  const [params] = useSearchParams();
-  const setSession = useAuthStore((s) => s.setSession);
-  const [showPassword, setShowPassword] = useState(false);
-  const [capsLock, setCapsLock] = useState(false);
-  const [failure, setFailure] = useState<string | undefined>(undefined);
-  const form = useForm<FormData>({
-    resolver: zodResolver(schema),
-    // Unticked by default (security audit #14): unticked now means a browser-session cookie, so
-    // closing the browser signs the person out. Staying signed in is the choice somebody makes, not
-    // the one a shared or borrowed machine makes for them.
-    defaultValues: { email: "", password: "", rememberMe: false }
-  });
-
-  // Defaults to "password enabled, no SSO providers" while loading — the existing,
-  // pre-SSO behavior — so the page never flashes blank or broken for a workspace that hasn't
-  // configured SSO (the overwhelming common case) just because this query hasn't resolved yet.
-  const ssoMethods = useQuery({ queryKey: ["auth", "sso-methods"], queryFn: authApi.ssoMethods });
-  // Public read, like sso-methods beside it — the workspace's own logo belongs on their sign-in
-  // page, and it has to render before anyone is authenticated.
-  const branding = useQuery({ queryKey: ["branding"], queryFn: brandingApi.get, staleTime: Infinity });
-  const workspaceLogo = brandingLogoUrl(branding.data);
-  // Display name first, then the organisation's own name (multi-org, or any non-default workspace),
-  // and only then the product: two workspaces open side by side must never both say "TimeSphere".
-  const workspaceName = branding.data?.displayName?.trim() || branding.data?.workspaceName?.trim() || "TimeSphere";
-  const passwordEnabled = ssoMethods.data?.passwordEnabled ?? true;
-  const allProviders = ssoMethods.data?.providers ?? [];
-  // LDAP is a direct bind, not a redirect, so it's rendered as its own inline form (below)
-  // rather than joining the "Continue with…" button list.
-  const ssoProviders = allProviders.filter((p): p is "GOOGLE" | "MICROSOFT" | "SAML" => p !== "LDAP");
-  const ldapEnabled = allProviders.includes("LDAP");
-
-  /* A workspace can enable BOTH password and LDAP sign-in, and until now both forms rendered one
-     under the other — two "email" fields and two "password" fields on one page. That is ambiguous
-     to anyone reading the page and genuinely ambiguous to a screen reader (the LDAP labels were
-     already prefixed "Directory" to work around it), and it is the kind of thing that makes a
-     sign-in page feel unfinished. A picker shows one at a time. Neither FORM changed — only which
-     of them is on screen — and when just one method is enabled there is no picker at all. */
-  const bothLocalMethods = passwordEnabled && ldapEnabled;
-  const [localMethod, setLocalMethod] = useState<"password" | "ldap">("password");
-  const showPasswordForm = passwordEnabled && (!bothLocalMethods || localMethod === "password");
-  const showLdapForm = ldapEnabled && (!bothLocalMethods || localMethod === "ldap");
-  const [ldapStatus, setLdapStatus] = useState<SealState>("idle");
-  /* Clearing BOTH failure states matters: the seal and the inline error belong to whichever form is
-     on screen, and a person who switches methods after a rejected password would otherwise land on
-     the directory form already showing a red fingerprint for an attempt they have not made here. */
-  const chooseLocalMethod = (method: "password" | "ldap") => {
-    setLocalMethod(method);
-    setLdapStatus("idle");
-    setFailure(undefined);
-  };
-
-  const handleLoginSuccess = (data: LoginResponse) => {
-    setSession(data.user, data.accessToken);
-    toast.success(`Welcome back, ${data.user.name?.split(" ")[0] ?? "there"}!`, {
-      description: "Your secure session is active."
-    });
-    // Back to whatever they were trying to reach, not always the dashboard. `safeReturnTo` is an
-    // open-redirect guard, not a formality: `next` comes off the URL, so an unchecked value would
-    // send a person who has JUST authenticated to an attacker's page — see utils/return-to.ts.
-    void navigate(safeReturnTo(params.get("next")), { replace: true });
-  };
-
-  /** Set when the password was right and the account has two-factor on: the code step shows. */
-  const [mfaToken, setMfaToken] = useState<string | null>(null);
-  const mutation = useMutation({
-    mutationFn: (values: FormData) => authApi.login(values.email, values.password, Boolean(values.rememberMe)),
-    onSuccess: (data) => {
-      if ("mfaRequired" in data) setMfaToken(data.mfaToken);
-      else handleLoginSuccess(data);
-    },
-    onError: (error: any) => {
-      if (isMaintenanceLockoutError(error)) return; // the api interceptor is already navigating to /maintenance
-      // Inline only — SignInError is the one announcement (see the file header).
-      setFailure(messageFor(error));
-    }
-  });
-
-  /* The seal shows whichever local form is actually in play; the password mutation wins because
-     the LDAP form is unmounted whenever the password one is showing, so the two can never be
-     mid-flight at the same time. */
-  const sealState = sealStateFor(ldapStatus, mutation.isPending, mutation.isSuccess, failure);
+  const signIn = useSignIn();
+  const phone = usePhoneSignIn(!signIn.apex);
+  useFieldKept(phone);
 
   /**
    * THE BARE ROOT DOMAIN IS NOT A WORKSPACE, so it must not render a workspace's sign-in page.
@@ -378,7 +218,14 @@ export function Login() {
    * `apex` is false on every single-org and on-prem install — there the bare domain IS the one
    * workspace — so this branch is unreachable for them and nothing changes.
    */
-  if (ssoMethods.data?.apex) return <Navigate to="/find-workspace" replace />;
+  if (signIn.apex) return <Navigate to="/find-workspace" replace />;
+  return phone ? <PhoneSignIn signIn={signIn} /> : <DesktopSignIn signIn={signIn} />;
+}
+
+function DesktopSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
+  const [showPassword, setShowPassword] = useState(false);
+  const [capsLock, setCapsLock] = useState(false);
+  const { form, failure, submit, pending, seal, ldap, mfa, methodsLoading, workspaceLogo, workspaceName, ssoProviders, passwordEnabled, ldapEnabled, bothLocalMethods, localMethod, chooseLocalMethod, showPasswordForm, showLdapForm } = signIn;
 
   return (
     // Two panels at lg and up, one below it. The brand side is second in the DOM but painted first
@@ -433,7 +280,7 @@ export function Login() {
 
               <SsoFailureNotice />
 
-              {ssoMethods.isLoading && <Skeleton className="mt-7 h-10 w-full" />}
+              {methodsLoading && <Skeleton className="mt-7 h-10 w-full" />}
 
               {ssoProviders.length > 0 && (
                 /*
@@ -521,24 +368,12 @@ export function Login() {
                 </div>
               )}
 
-              {mfaToken && (
-                <MfaCodeStep
-                  mfaToken={mfaToken}
-                  onSuccess={handleLoginSuccess}
-                  onCancel={() => {
-                    setMfaToken(null);
-                    mutation.reset();
-                  }}
-                />
-              )}
-              {showPasswordForm && !mfaToken && (
+              {mfa.asked && <MfaCodeStep step={mfa} />}
+              {showPasswordForm && !mfa.asked && (
                 <Form {...form}>
                   <form
                     className={ssoProviders.length > 0 || bothLocalMethods ? "mt-4 grid gap-4" : "mt-7 grid gap-4"}
-                    onSubmit={form.handleSubmit((values) => {
-                      setFailure(undefined);
-                      mutation.mutate(values);
-                    })}
+                    onSubmit={submit}
                   >
                     {failure && <SignInError message={failure} />}
 
@@ -625,7 +460,7 @@ export function Login() {
 
                     {/* The scanner is the submit control — see FingerprintSignIn.tsx for why it is
                         a real button rather than the status light it started as. */}
-                    <FingerprintSignIn state={sealState} disabled={mutation.isPending} className="mt-1" />
+                    <FingerprintSignIn state={seal} disabled={pending} className="mt-1" />
 
                     <p className="mt-2 inline-flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
                       <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
@@ -647,11 +482,11 @@ export function Login() {
                       Directory (LDAP) sign-in
                     </p>
                   )}
-                  <LdapLoginForm onSuccess={handleLoginSuccess} onStatus={setLdapStatus} />
+                  <LdapLoginForm ldap={ldap} />
                 </div>
               )}
 
-              {!ssoMethods.isLoading && !passwordEnabled && ssoProviders.length === 0 && !ldapEnabled && (
+              {!methodsLoading && !passwordEnabled && ssoProviders.length === 0 && !ldapEnabled && (
                 <p className="mt-7 rounded-lg bg-muted px-3 py-3 text-sm text-muted-foreground">
                   No sign-in method is currently configured for this workspace. Contact your administrator.
                 </p>

@@ -32,6 +32,7 @@ import { MODULE_REFUSED_EVENT } from "../services/api";
 import { loginUrlFor } from "../utils/return-to";
 import { PhonePage } from "../components/phone/PhonePage";
 import { usePhoneFrame, usePhoneLook } from "../lib/phone-look";
+import { barePath } from "../lib/phone-nav";
 import { BuddyHost } from "../components/buddy/BuddyShell";
 
 /** The chat list and conversations; the Buddies page is an ordinary page. */
@@ -124,8 +125,13 @@ export function AppLayout() {
           <MaintenanceBanner />
           <PasswordChangeBanner />
           <HrPolicyBanner />
-          <PunchInBanner />
-          <MissedPunchNudge />
+          {/* These two pages of the phone design begin with today's punch themselves. */}
+          {!(phone && ["/app", "/app/attendance"].includes(barePath(location.pathname)) && !location.search.includes("view=figures")) && (
+            <>
+              <PunchInBanner />
+              <MissedPunchNudge />
+            </>
+          )}
           {/* pb-32 reserves clearance for MobileNav (fixed, ~56-60px) plus the floating AI button above it (<lg only) —
               without it the last ~56px of every page's content renders underneath the fixed
               bar on phone/tablet (e.g. a page-bottom submit button becomes unreachable). */}
