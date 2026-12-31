@@ -16,6 +16,7 @@ import { useAuthStore } from "../../../store/auth";
 import { CardError, todayKey } from "../../attendance/attendance-ui";
 import { MyCompOffCard } from "../../attendance/CompOff";
 import { MyLapseForecastLine } from "../../attendance/LeaveLiability";
+import { NextYearLeave } from "../../attendance/NextYearLeave";
 import { BalanceHistory } from "../../attendance/MyAttendanceView";
 import { leaveColour, useLeaveBalances, useMyHolidays } from "../../attendance/use-leave";
 import { useWfhEnabled } from "../../attendance/WorkFromHome";
@@ -77,6 +78,7 @@ export function LeaveHome() {
           })}
         </ul>
       )}
+      <NextYearLeave className="pt-gap" />
       <div className="pt-gap">
         <Button asChild className="pt-wide">
           <Link to="/app/attendance/leave?new=1">

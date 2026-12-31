@@ -50,7 +50,9 @@ export function HrExpenseLineSheet({
 }>) {
   const ids = useId();
   const [id] = useState(() => line?.id ?? crypto.randomUUID());
-  const [date, setDate] = useState(initial?.date ?? line?.date ?? "");
+  // A new expense starts with today; a date read from the receipt replaces it unless one was typed.
+  const [date, setDate] = useState(initial?.date ?? line?.date ?? todayKey());
+  const dateTyped = useRef(Boolean(line || initial?.date));
   const [categoryId, setCategoryId] = useState(line?.categoryId ?? "");
   const [amount, setAmount] = useState(initial?.amount ?? line?.amount ?? "");
   const [code, setCode] = useState(initial?.currency ?? line?.currency ?? currency);
@@ -70,7 +72,7 @@ export function HrExpenseLineSheet({
     gcTime: 0,
     onSuccess: (v) => {
       // Only fills what is still empty: what was typed, also while waiting, stays.
-      if (v.date) setDate((now) => now || v.date!);
+      if (v.date && !dateTyped.current) setDate(v.date);
       if (v.amount) setAmount((now) => now || v.amount!);
       if (v.currency && !moneyTyped.current) setCode(v.currency);
       if (v.merchant) setNote((now) => now || v.merchant.slice(0, 300));
@@ -103,7 +105,7 @@ export function HrExpenseLineSheet({
           </select>
         )}
       </HrField>
-      <HrField label="Date" required error={errors.date}>{(p) => <Input {...p} type="date" max={todayKey()} className="min-h-[44px]" value={date} onChange={(e) => setDate(e.target.value)} />}</HrField>
+      <HrField label="Date" required error={errors.date}>{(p) => <Input {...p} type="date" max={todayKey()} className="min-h-[44px]" value={date} onChange={(e) => { dateTyped.current = true; setDate(e.target.value); }} />}</HrField>
           </>
         }
         first={

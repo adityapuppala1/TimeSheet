@@ -16,6 +16,7 @@ import { prisma } from "../config/prisma.js";
 import { requireTenantContext, tenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
 import { isHrLockContention, isOutOfConnections } from "../utils/lock-contention.js";
+import { cameByPassword, DEVICE_KEY_METHOD } from "./session-method.js";
 import { UNKNOWN, type By } from "./sign-in-record.js";
 
 export { gainsPower, NOBODY_KNOWN, noteSignIn, storedPeople, UNKNOWN, type By, type PersonChange, type WorkspaceChange } from "./sign-in-record.js";
@@ -62,11 +63,13 @@ async function methodOf(db: Db, userId: string, sessionId: string | undefined): 
 }
 /** Only a session that says so. One whose way in nobody knows is none, also where no provider is set up. */
 export const isByPassword = async (db: Db, userId: string, sessionId: string | undefined): Promise<boolean> => (await methodOf(db, userId, sessionId)) === "PASSWORD";
+/** With a phone's key (device-keys/). It was added with the password, so whoever could know that one is behind it as well. */
+export const isByDeviceKey = async (db: Db, userId: string, sessionId: string | undefined): Promise<boolean> => (await methodOf(db, userId, sessionId)) === DEVICE_KEY_METHOD;
 
 /** The providers a session could have come through. An unknown way in counts as every one that is or was set up. */
 async function providersOf(db: Db, userId: string, sessionId: string | undefined): Promise<string[]> {
   const method = await methodOf(db, userId, sessionId);
-  if (method === "PASSWORD") return [];
+  if (cameByPassword(method)) return [];
   if (method !== null) return [method];
   const [now, ever] = await Promise.all([
     controlPrisma.orgSsoConfig.findMany({ where: { organizationId: requireTenantContext().orgId }, select: { providerType: true } }),

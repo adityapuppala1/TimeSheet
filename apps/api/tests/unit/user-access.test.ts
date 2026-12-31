@@ -81,7 +81,7 @@ const dayOffset = (n: number) => new Date(new Date(`${TODAY}T00:00:00Z`).getTime
 const EARLIER = new Date("2026-01-02T00:00:00Z");
 
 type Row = Record<string, any>;
-type AccessWorld = HrChangeWorld & { buddyPrivatePerson: Row[]; session: Row[]; calendarFeedToken: Row[]; pushDevice: Row[]; passwordResetToken: Row[]; approvalDelegation: Row[]; mcpCredential: Row[] };
+type AccessWorld = HrChangeWorld & { buddyPrivatePerson: Row[]; session: Row[]; calendarFeedToken: Row[]; pushDevice: Row[]; deviceKey: Row[]; passwordResetToken: Row[]; approvalDelegation: Row[]; mcpCredential: Row[] };
 
 /** The HR world plus the five credential tables (a local extension: the shared world changes only in Task 1). */
 function accessWorld(): AccessWorld {
@@ -91,6 +91,7 @@ function accessWorld(): AccessWorld {
     session: [] as Row[],
     calendarFeedToken: [] as Row[],
     pushDevice: [] as Row[],
+    deviceKey: [] as Row[],
     passwordResetToken: [] as Row[],
     approvalDelegation: [] as Row[],
     mcpCredential: [] as Row[]
@@ -105,6 +106,7 @@ function accessWorld(): AccessWorld {
     { id: "s-ravi-live", userId: "ravi", revokedAt: null }
   );
   world.pushDevice.push({ id: "phone-asha", userId: "asha" }, { id: "phone-ravi", userId: "ravi" });
+  world.deviceKey.push({ id: "key-asha", userId: "asha" }, { id: "key-ravi", userId: "ravi" });
   world.calendarFeedToken.push({ id: "feed-asha", userId: "asha", tokenHash: "h1" }, { id: "feed-ravi", userId: "ravi", tokenHash: "h2" });
   world.passwordResetToken.push(
     { id: "reset-asha-unused", userId: "asha", usedAt: null },
@@ -166,6 +168,7 @@ describe("revokeUserAccess", () => {
     // The feed token is deleted (revoking a feed deletes its row), only hers.
     expect(world.calendarFeedToken.map((r) => r.id)).toEqual(["feed-ravi"]);
     expect(world.pushDevice.map((r) => r.id)).toEqual(["phone-ravi"]);
+    expect(world.deviceKey.map((r) => r.id)).toEqual(["key-ravi"]);
     // Unused reset links are deleted; a used one stays (history); Ravi's stays.
     expect(world.passwordResetToken.map((r) => r.id).sort()).toEqual(["reset-asha-used", "reset-ravi-unused"]);
     // MCP credentials act AS the person: hers are revoked.

@@ -37,7 +37,7 @@ import { requireTenantContext } from "../../../config/tenant-context.js";
 import { AppError } from "../../../middleware/error.js";
 import { BUDDY_KEYS_MESSAGE } from "../../../utils/buddy-crypto.js";
 import type { Choice, Part, People, Tie } from "../../separate-people.js";
-import { isByPassword, signInMarks, workspaceMarks, type SignInMarks } from "../../sign-in-people.js";
+import { isByDeviceKey, isByPassword, signInMarks, workspaceMarks, type SignInMarks } from "../../sign-in-people.js";
 import { PERSON, HOLDS_SUPER_ADMIN } from "../reports/reviewers.js";
 import { readBuddyStored } from "../settings.js";
 import type { KeyHolder } from "../keys.js";
@@ -151,7 +151,10 @@ export function assertNotTied(tie: Tie | null): void {
 export const workspaceChanges = (db: BuddyDb, now: Date): Promise<(userId: string) => Date | null> => workspaceMarks(db, new Date(now.getTime() - WAIT_MS));
 /** Whoever set up a sign-in provider could be anybody who comes through it. An unknown way in counts as one. */
 export async function assertByPassword(db: BuddyDb, userId: string, sessionId: string | undefined): Promise<void> {
-  if (!(await isByPassword(db, userId, sessionId))) throw signInAgain("Single sign-on doesn't count here: whoever set it up could be signed in as you. Sign in with your password to go on.");
+  if (await isByPassword(db, userId, sessionId)) return;
+  // The server can't see that a finger or a face opened the key. For this the password itself is asked for.
+  if (await isByDeviceKey(db, userId, sessionId)) throw signInAgain("Signing in with fingerprint or face is not enough here. Sign in with your password to go on.");
+  throw signInAgain("Single sign-on doesn't count here: whoever set it up could be signed in as you. Sign in with your password to go on.");
 }
 function signInAgain(message: string): AppError {
   return new AppError(403, message, { code: "BUDDY_INVESTIGATION_SIGN_IN" });

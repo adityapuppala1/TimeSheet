@@ -29,8 +29,11 @@ import { AppError } from "./error.js";
 
 const IP_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 
+/** All that says which workspace is meant. */
+type Addressed = { headers: Pick<Request["headers"], "host"> };
+
 /** The hostname a request names, lowercased and without its port. */
-export function requestHostname(req: Request): string {
+export function requestHostname(req: Addressed): string {
   return (req.headers.host ?? "").split(":")[0]?.toLowerCase() ?? "";
 }
 
@@ -59,7 +62,7 @@ export function isRootDomainRequest(req: Request): boolean {
  *  derivable from how many dots it has — the public suffix list exists because of exactly this.
  *  With ROOT_DOMAIN configured the answer is unambiguous; without it, every deployment keeps the
  *  behaviour it has today, which is what every current install runs on. */
-export function resolveOrgSlug(req: Request): string {
+export function resolveOrgSlug(req: Addressed): string {
   const hostname = requestHostname(req);
 
   if (env.ROOT_DOMAIN) {
@@ -248,7 +251,7 @@ export async function resolveActiveOrgBySlug(slug: string, req?: Request) {
  * DEFAULT workspace's flow — another customer's (audit H4). `customDomain` is returned so a caller
  * can send the browser back to the hostname it came from.
  */
-export async function resolveRequestOrgSlug(req: Request): Promise<{ slug: string; customDomain: string | null }> {
+export async function resolveRequestOrgSlug(req: Addressed): Promise<{ slug: string; customDomain: string | null }> {
   const hostname = requestHostname(req);
   const custom =
     env.ROOT_DOMAIN && !hostname.endsWith(`.${env.ROOT_DOMAIN.toLowerCase()}`) ? await resolveCustomDomainSlug(hostname) : null;

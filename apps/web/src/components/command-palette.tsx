@@ -245,6 +245,11 @@ interface Props {
   onOpenShortcuts?: () => void;
 }
 
+/** A key to press is no hint on a screen that is touched. */
+const KEYS = "pointer-coarse:hidden";
+const ROOMY = "min-w-0 line-clamp-2 sm:line-clamp-1";
+const BESIDE = "ml-auto shrink-0 text-xs text-muted-foreground max-sm:hidden";
+
 export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
   const navigate = useNavigate();
   const combo = (id: string) => {
@@ -371,8 +376,8 @@ export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
                 <Ticket className="text-muted-foreground" />
                 {/* nowrap: a key is one token; "E2EARCH90096-635" split over three lines read as three tickets. */}
                 <span className="shrink-0 whitespace-nowrap font-mono text-xs text-muted-foreground">{t.key}</span>
-                <span className="truncate">{t.title}</span>
-                <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t.projectName}</span>
+                <span className={ROOMY}>{t.title}</span>
+                <span className={BESIDE}>{t.projectName}</span>
               </CommandItem>
             ))}
           </CommandGroup>
@@ -405,8 +410,8 @@ export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
               <CommandItem key={c.id} value={`change ${c.key} ${c.title}`} keywords={[debounced]} onSelect={() => jump(`/app/changes/${c.id}`)}>
                 <Workflow className="text-muted-foreground" />
                 <span className="shrink-0 whitespace-nowrap font-mono text-xs text-muted-foreground">{c.key}</span>
-                <span className="truncate">{c.title}</span>
-                <span className="ml-auto shrink-0 text-xs text-muted-foreground">{c.state.replace(/_/g, " ").toLowerCase()}</span>
+                <span className={ROOMY}>{c.title}</span>
+                <span className={BESIDE}>{c.state.replace(/_/g, " ").toLowerCase()}</span>
               </CommandItem>
             ))}
           </CommandGroup>
@@ -416,8 +421,8 @@ export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
             {docHits.map((d) => (
               <CommandItem key={d.id} value={`doc ${d.title}`} keywords={[debounced]} onSelect={() => jump(`/app/requirements/${d.id}`)}>
                 <BookOpen className="text-muted-foreground" />
-                <span className="truncate">{d.title}</span>
-                <span className="ml-auto shrink-0 text-xs text-muted-foreground">{d.status.replace(/_/g, " ").toLowerCase()}</span>
+                <span className={ROOMY}>{d.title}</span>
+                <span className={BESIDE}>{d.status.replace(/_/g, " ").toLowerCase()}</span>
               </CommandItem>
             ))}
           </CommandGroup>
@@ -447,7 +452,7 @@ export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
               <span>{route.label}</span>
               {route.hint && <span className="text-xs text-muted-foreground">{route.hint}</span>}
               {/* The same key the "?" dialog shows, from the same table — never typed here. */}
-              {comboForRoute(route.to) && <CommandShortcut>{formatCombo(comboForRoute(route.to)!)}</CommandShortcut>}
+              {comboForRoute(route.to) && <CommandShortcut className={KEYS}>{formatCombo(comboForRoute(route.to)!)}</CommandShortcut>}
             </CommandItem>
           ))}
         </CommandGroup>
@@ -459,14 +464,14 @@ export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
           <CommandItem value="new timesheet entry log time" onSelect={() => jump("/app/timesheet")}>
             <CalendarPlus2 className="text-muted-foreground" />
             <span>New timesheet entry</span>
-            {combo("new-timesheet") && <CommandShortcut>{combo("new-timesheet")}</CommandShortcut>}
+            {combo("new-timesheet") && <CommandShortcut className={KEYS}>{combo("new-timesheet")}</CommandShortcut>}
           </CommandItem>
           )}
           {pageAllowed(user, "/app/tickets") && (
           <CommandItem value="new ticket bug task create" onSelect={() => jump("/app/tickets?new=1")}>
             <TicketPlus className="text-muted-foreground" />
             <span>New ticket</span>
-            {combo("new-ticket") && <CommandShortcut>{combo("new-ticket")}</CommandShortcut>}
+            {combo("new-ticket") && <CommandShortcut className={KEYS}>{combo("new-ticket")}</CommandShortcut>}
           </CommandItem>
           )}
           {canAskAI && (
@@ -491,7 +496,7 @@ export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
           >
             <Keyboard className="text-muted-foreground" />
             <span>Keyboard shortcuts</span>
-            <CommandShortcut>?</CommandShortcut>
+            <CommandShortcut className={KEYS}>?</CommandShortcut>
           </CommandItem>
           <CommandItem value="toggle theme dark light" onSelect={handleToggleTheme}>
             <Sun className="text-muted-foreground dark:hidden" />

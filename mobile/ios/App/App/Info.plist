@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>To take a picture of a receipt or a document, and for the face check when your workplace uses it.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>To sign in to your workspace with your face, if you switch that on.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>To record where you are when you punch in, if your workplace uses that, and to show the weather where you are, if you ask for it. The weather gets only your rough area.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

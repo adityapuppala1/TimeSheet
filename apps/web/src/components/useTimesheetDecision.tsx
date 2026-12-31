@@ -118,7 +118,7 @@ export function useTimesheetDecision({ onSettled }: UseTimesheetDecisionOptions 
     mutationFn: ({ id, faceVerificationId }: { id: string; faceVerificationId?: string }) =>
       timesheetApi.submitDraft(id, faceVerificationId),
     onSuccess: (_data, { id }) => {
-      toast.success("Sent for approval", { description: "Your approver has been notified." });
+      toast.success("Sent for approval", { id: "timesheet-sent", description: "Your approver has been notified." });
       buzz("done");
       invalidate(id);
       onSettled?.();

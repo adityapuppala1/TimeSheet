@@ -2,7 +2,8 @@
  * Before a device is set up, or everything is started again, the person shows once more that it is them: an open session at an unlocked computer is not enough.
  *
  * WHICH WAY. As this session was signed in to:
- *   with the password      the password, or a code when they have a second step
+ *   with the password,     the password, or a code when they have a second step
+ *   or a phone's key
  *   any other way          a code when they have a second step. If not, they must have signed in within the last 10 minutes. Whether such an account also has a
  *                          password nobody knows: one made by single sign-on gets a random one, so it is not asked for
  * A password the workspace doesn't take for signing in is not taken here either.
@@ -23,6 +24,7 @@ import { verifyPassword } from "../../../utils/security.js";
 import { auditAuthEvent, signedInAt, withSignInLockout } from "../../auth.service.js";
 import { signInStamp, verifyMfaCode } from "../../mfa.service.js";
 import { passwordSignInRefused } from "../../password-sign-in.js";
+import { cameByPassword } from "../../session-method.js";
 import { lockActor } from "../../sign-in-people.js";
 import { countPrivateProof } from "../limits.js";
 import { inLine } from "../line.js";
@@ -64,7 +66,7 @@ export async function signInAgain(me: PrivateMe, given: { password?: string; cod
     prisma.session.findUniqueOrThrow({ where: { id: me.sessionId }, select: { authMethod: true, expiresAt: true, rememberMe: true } })
   ]);
   const stamp = await signInStamp(prisma, user);
-  const byPassword = session.authMethod === "PASSWORD";
+  const byPassword = cameByPassword(session.authMethod);
   const takesPassword = byPassword && !(await passwordSignInRefused(me.orgId));
   const needs = waysOf(takesPassword, user.mfaEnabled && user.mfaSecret !== null);
 

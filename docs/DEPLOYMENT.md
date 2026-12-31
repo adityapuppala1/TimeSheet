@@ -2044,7 +2044,8 @@ A restored database has one-time keys and waiting copies of an earlier day, whic
 **A restore started in the platform console does all of this by itself**, before the workspace opens. If it can't, the approval fails with what to do, and the workspace stays
 Archived with the same words as its reason: run the command below for it, then set it to Grace under Organizations.
 
-**After every other restore, with the API stopped,** run
+**After every other restore, with the API stopped,** empty the table `DeviceKey` of each restored workspace (`DELETE FROM DeviceKey;`), or a phone that was removed
+since can sign in with fingerprint or face again. People add their phones again. Then run
 
 ```bash
 npm run buddy:private-after-restore -w apps/api                 # dry run: counts, writes nothing

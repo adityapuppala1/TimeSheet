@@ -289,7 +289,8 @@ function EditDates({ cycle, onClose, onDone }: Readonly<PanelProps>) {
       description="Only the name and dates can change after opening."
       onClose={onClose}
       saving={action.busy}
-      problem={action.problem ?? Object.values(errors)[0] ?? null}
+      // Each date's own error stands under it, so the foot does not repeat it.
+      problem={action.problem ?? (Object.keys(errors).length > 0 ? "Check the marked dates." : null)}
       onSubmit={() => {
         const parsed = hrPerfCycleDatesSchema.safeParse({ version: cycle.version, name, phases, publishOn });
         setErrors(parsed.success ? {} : fieldErrors(parsed.error.issues));

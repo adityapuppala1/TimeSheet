@@ -224,6 +224,21 @@ export async function noteRestoredSignIn(dsn: string): Promise<void> {
   }
 }
 
+/**
+ * A phone whose key was removed since the snapshot could sign in again: it may be the lost one. So all of them go, and people add their phones again. A snapshot from before
+ * this table has none.
+ */
+export async function endRestoredDeviceKeys(dsn: string): Promise<void> {
+  const db = new PrismaClient({ adapter: mysqlAdapter(dsn) });
+  try {
+    await db.deviceKey.deleteMany({});
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== "P2021") throw error;
+  } finally {
+    await db.$disconnect();
+  }
+}
+
 /** Later than any copy a snapshot can hold, also one that a clock or a time zone running ahead has dated. */
 const ALL_OF_THEM = new Date("9999-01-01T00:00:00Z");
 
@@ -321,15 +336,25 @@ export async function restoreSnapshot(id: string, orgId: string, confirmSlug: st
   });
   await noteRestoredSignIn(dsn.toString());
   let privateChat = { keys: 0, copies: 0 };
-  let stillToDo: string | null = null;
+  const undone: string[] = [];
+  try {
+    await endRestoredDeviceKeys(dsn.toString());
+  } catch (error) {
+    undone.push(
+      `Phones that sign in with fingerprint or face could not be removed (${errorCodeOf(error)}), and a lost one may be among them. In the database ${databaseName} run "DELETE FROM DeviceKey".`
+    );
+  }
   try {
     privateChat = await clearRestoredPrivateChat(org, dsn.toString());
   } catch (error) {
-    stillToDo =
-      `The database of "${org.slug}" was restored from ${id}, but the workspace is still closed: Private chat could not be cleaned up (${errorCodeOf(error)}). ` +
-      `On the API host run "npm run buddy:private-after-restore -w apps/api -- --workspace=${org.slug} --apply" until it reports no failure. Then set the workspace to Grace under Organizations.`;
-    console.error(`[platform-backup] ${stillToDo}`);
+    undone.push(
+      `Private chat could not be cleaned up (${errorCodeOf(error)}). ` +
+        `On the API host run "npm run buddy:private-after-restore -w apps/api -- --workspace=${org.slug} --apply" until it reports no failure.`
+    );
   }
+  const stillToDo =
+    undone.length === 0 ? null : `The database of "${org.slug}" was restored from ${id}, but the workspace is still closed: ${undone.join(" ")} Then set the workspace to Grace under Organizations.`;
+  if (stillToDo) console.error(`[platform-backup] ${stillToDo}`);
   const updated = await controlPrisma.organization.update({
     where: { id: org.id },
     data: {

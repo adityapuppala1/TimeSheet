@@ -41,7 +41,10 @@ import {
   humanizeChange,
   CHANGE_KIND_MEANING,
   CHANGE_TAB_GROUPS,
-  tabForRequirement
+  tabForRequirement,
+  changeWords,
+  RISK_NOT_ASSESSED,
+  riskAssessed
 } from "../lib/change-visuals";
 import { cn } from "../lib/utils";
 import { changeApi, userApi, type ChangeDetail as ChangeDetailRow } from "../services/api";
@@ -66,7 +69,7 @@ import { useChangeDecision } from "../components/change/use-change-decision";
 import { PhoneChange } from "../components/phone/change/PhoneChange";
 import { usePhoneFrame } from "../lib/phone-look";
 import { runInBackground } from "../lib/run-in-background";
-import { canWorkRunbook } from "../utils/change-runbook";
+import { canWorkRunbook, movesOffered } from "../utils/change-runbook";
 
 const serverMessage = (err: any, fallback: string) => err?.response?.data?.message ?? fallback;
 
@@ -302,7 +305,7 @@ function ChangePage({ id }: Readonly<{ id: string }>) {
       invalidate();
     },
     // The 422 names every missing field at once — surfacing it verbatim is the point.
-    onError: (err: any) => toast.error("Cannot move this change yet", { description: serverMessage(err, "Try again.") })
+    onError: (err: any) => toast.error("Cannot move this change yet", { description: changeWords(serverMessage(err, "Try again.")) })
   });
 
   if (detail.isLoading) return <Skeleton className="h-96 w-full" />;
@@ -323,7 +326,11 @@ function ChangePage({ id }: Readonly<{ id: string }>) {
   const roPlan = (field: string) => ro || locked.has(field);
   const isParty = Boolean(user && (change.ticket.reporter?.id === user.id || change.ticket.assignee?.id === user.id));
   const set = (patch: Record<string, unknown>) => save.mutate(patch);
-  const legalMoves = (change.allowedTransitions ?? changeStateTransitions[change.state] ?? []) as ChangeState[];
+  // Only for those the API lets move or write on it: an approver of somebody else's change is offered neither.
+  const canWrite = Boolean(user?.permissions.includes(permissions.CHANGES_WRITE));
+  const mayWork = change.canEdit || isParty;
+  const legalMoves = movesOffered(change, isParty, canWrite, (change.allowedTransitions ?? changeStateTransitions[change.state] ?? []) as ChangeState[]);
+  const outcomeLocked = change.state === "CLOSED" || !mayWork;
   const md = master.data;
   type RichName = "justification" | "implementationPlan" | "testPlan" | "backoutPlan" | "communicationPlan" | "pirNotes";
   const rich = (field: RichName) => ({ value: change[field], draft: drafts.of[field], onDraft: (text: string | undefined) => drafts.write(field, text) });
@@ -670,7 +677,7 @@ function ChangePage({ id }: Readonly<{ id: string }>) {
         <div className="grid gap-4">
           <PickField
             label="Outcome"
-            disabled={change.state === "CLOSED"}
+            disabled={outcomeLocked}
             value={change.outcome}
             options={changeOutcomes.map(band)}
             onSave={(v) => set({ outcome: v })}
@@ -679,7 +686,7 @@ function ChangePage({ id }: Readonly<{ id: string }>) {
           <RichField
             label="Post-implementation review"
             hint={change.outcome !== "SUCCESSFUL" ? "Required to close — this change did not go cleanly, or is major." : "Optional for a clean routine change."}
-            disabled={change.state === "CLOSED"}
+            disabled={outcomeLocked}
             {...rich("pirNotes")}
             onSave={(v) => set({ pirNotes: v })}
           />
@@ -687,19 +694,19 @@ function ChangePage({ id }: Readonly<{ id: string }>) {
               from what was recorded — failed steps, failed tests, the outcome — and writes
               nothing: a review nobody stood behind is worse than no review, because it looks
               like one. */}
-          {!change.pirNotes && change.state !== "CLOSED" && <PirAssistButton changeId={change.id} />}
+          {!change.pirNotes && !outcomeLocked && canWrite && <PirAssistButton changeId={change.id} />}
           <div className="grid gap-4 sm:grid-cols-2">
-            <TextField label="Actual result" multiline disabled={change.state === "CLOSED"} value={change.actualResult} onSave={(v) => set({ actualResult: v })} />
-            <TextField label="Issues encountered" multiline disabled={change.state === "CLOSED"} value={change.issuesEncountered} onSave={(v) => set({ issuesEncountered: v })} />
-            <TextField label="Lessons learned" multiline disabled={change.state === "CLOSED"} value={change.lessonsLearned} onSave={(v) => set({ lessonsLearned: v })} />
-            <TextField label="Recommendations" multiline disabled={change.state === "CLOSED"} value={change.recommendations} onSave={(v) => set({ recommendations: v })} />
-            <TextField label="Follow-up actions" multiline disabled={change.state === "CLOSED"} value={change.followUpActions} onSave={(v) => set({ followUpActions: v })} />
-            <PeoplePicker label="Follow-up owner" disabled={change.state === "CLOSED"} value={change.followUpOwnerId} onSave={(v) => set({ followUpOwnerId: v || null })} />
-            <TextField label="Actual downtime (minutes)" type="number" disabled={change.state === "CLOSED"} value={change.actualDowntimeMinutes} onSave={(v) => set({ actualDowntimeMinutes: v ? Number(v) : null })} />
-            <TextField label="Incident reference" disabled={change.state === "CLOSED"} value={change.incidentReference} onSave={(v) => set({ incidentReference: v })} />
-            <BoolField label="Incident created" disabled={change.state === "CLOSED"} value={change.incidentCreated} onSave={(v) => set({ incidentCreated: v })} />
-            <BoolField label="Documentation updated" disabled={change.state === "CLOSED"} value={change.documentationUpdated} onSave={(v) => set({ documentationUpdated: v })} />
-            <BoolField label="Monitoring completed" disabled={change.state === "CLOSED"} value={change.monitoringCompleted} onSave={(v) => set({ monitoringCompleted: v })} />
+            <TextField label="Actual result" multiline disabled={outcomeLocked} value={change.actualResult} onSave={(v) => set({ actualResult: v })} />
+            <TextField label="Issues encountered" multiline disabled={outcomeLocked} value={change.issuesEncountered} onSave={(v) => set({ issuesEncountered: v })} />
+            <TextField label="Lessons learned" multiline disabled={outcomeLocked} value={change.lessonsLearned} onSave={(v) => set({ lessonsLearned: v })} />
+            <TextField label="Recommendations" multiline disabled={outcomeLocked} value={change.recommendations} onSave={(v) => set({ recommendations: v })} />
+            <TextField label="Follow-up actions" multiline disabled={outcomeLocked} value={change.followUpActions} onSave={(v) => set({ followUpActions: v })} />
+            <PeoplePicker label="Follow-up owner" disabled={outcomeLocked} value={change.followUpOwnerId} onSave={(v) => set({ followUpOwnerId: v || null })} />
+            <TextField label="Actual downtime (minutes)" type="number" disabled={outcomeLocked} value={change.actualDowntimeMinutes} onSave={(v) => set({ actualDowntimeMinutes: v ? Number(v) : null })} />
+            <TextField label="Incident reference" disabled={outcomeLocked} value={change.incidentReference} onSave={(v) => set({ incidentReference: v })} />
+            <BoolField label="Incident created" disabled={outcomeLocked} value={change.incidentCreated} onSave={(v) => set({ incidentCreated: v })} />
+            <BoolField label="Documentation updated" disabled={outcomeLocked} value={change.documentationUpdated} onSave={(v) => set({ documentationUpdated: v })} />
+            <BoolField label="Monitoring completed" disabled={outcomeLocked} value={change.monitoringCompleted} onSave={(v) => set({ monitoringCompleted: v })} />
           </div>
         </div>
       </TabsContent>
@@ -721,7 +728,7 @@ function ChangePage({ id }: Readonly<{ id: string }>) {
           {/* Offered exactly where the gap is named. It drafts only the sections still EMPTY, and
               nothing reaches the change until each row is accepted on the AI suggestions page — the
               backout plan is the most consequential field here, so a person stays in between. */}
-          <DraftAssistButton changeId={change.id} />
+          {change.canEdit && canWrite && <DraftAssistButton changeId={change.id} />}
         </div>
       )}
 
@@ -809,7 +816,7 @@ function ChangePage({ id }: Readonly<{ id: string }>) {
                   key={to}
                   size="sm"
                   variant={to === "CANCELLED" || to === "DRAFT" ? "outline" : "default"}
-                  disabled={move.isPending || !user?.permissions.includes(permissions.CHANGES_WRITE)}
+                  disabled={move.isPending}
                   onClick={() => move.mutate(to)}
                 >
                   {move.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -988,8 +995,8 @@ function ChangeHeader({ change, onBack }: { change: ChangeDetailRow; onBack: () 
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant={CHANGE_STATE_TONE[change.state]}>{humanizeChange(change.state)}</Badge>
           <Badge variant={CHANGE_KIND_TONE[change.changeKind]}>{humanizeChange(change.changeKind)}</Badge>
-          <Badge variant={CHANGE_RISK_TONE[change.riskLevel]}>
-            {humanizeChange(change.riskLevel)} · {change.riskScore}/100
+          <Badge variant={riskAssessed(change) ? CHANGE_RISK_TONE[change.riskLevel] : "muted"}>
+            {riskAssessed(change) ? `${humanizeChange(change.riskLevel)} · ${change.riskScore}/100` : RISK_NOT_ASSESSED}
           </Badge>
           {change.outcome && <Badge variant={CHANGE_OUTCOME_TONE[change.outcome]}>{humanizeChange(change.outcome)}</Badge>}
           <Link to={`/app/tickets?open=${change.ticketId}`} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
@@ -1097,19 +1104,23 @@ function ApprovalCard({ change, decision }: Readonly<{ change: ChangeDetailRow; 
   );
 }
 
+const NO_PEOPLE = "Your role cannot see the list of people, so nobody can be chosen here. A change manager or an admin can set this.";
+
 function PeoplePicker({ value, onSave, ...shell }: FieldProps & { value: string | null; onSave: (v: string) => void }) {
   const users = useQuery({ queryKey: ["users", "pickable"], queryFn: () => userApi.list() });
+  // The list of people is for those who manage users; an empty list must say so, not look like a company of nobody.
+  const hint = users.isError ? NO_PEOPLE : shell.hint;
   return (
-    <FieldShell {...shell}>
+    <FieldShell {...shell} hint={hint}>
       <SearchableSelect
         aria-label={shell.label}
         options={(users.data ?? []).map((u: any) => ({ id: u.id, name: u.name }))}
         value={value ?? ""}
         onChange={onSave}
         disabled={shell.disabled}
-        placeholder="Not set"
+        placeholder={users.isError && value ? "Set, name not shown" : "Not set"}
         searchPlaceholder="Search people…"
-        emptyText="No one matches."
+        emptyText={users.isError ? NO_PEOPLE : "No one matches."}
         clearable
         clearLabel="Not set"
       />
@@ -1155,12 +1166,12 @@ function RiskSection({
         <div>
           <p className="text-xs uppercase tracking-wide text-muted-foreground">Risk score</p>
           <p className="text-2xl font-black tabular-nums">
-            {change.riskScore}
-            <span className="text-base font-normal text-muted-foreground">/100</span>
+            {riskAssessed(change) ? change.riskScore : RISK_NOT_ASSESSED}
+            {riskAssessed(change) && <span className="text-base font-normal text-muted-foreground">/100</span>}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Badge variant={CHANGE_RISK_TONE[change.riskLevel]}>{humanizeChange(change.riskLevel)}</Badge>
+          {riskAssessed(change) && <Badge variant={CHANGE_RISK_TONE[change.riskLevel]}>{humanizeChange(change.riskLevel)}</Badge>}
           {/* Explains the score; never sets it. The number above is computed from the answers below
               and stored — a model inventing it would make the rule that decides whether a backout
               plan is mandatory unreproducible. This is its cover letter. */}
@@ -1475,8 +1486,9 @@ function TaggingSection({ change, disabled, onChanged }: { change: ChangeDetailR
               onChange={(v) => v && addPeople.mutate(v)}
               placeholder="+ Add someone"
               searchPlaceholder="Search people…"
-              emptyText="No one matches."
+              emptyText={users.isError ? NO_PEOPLE : "No one matches."}
             />
+            {users.isError && <p className="mt-1 text-xs text-muted-foreground">{NO_PEOPLE}</p>}
           </div>
         )}
       </div>

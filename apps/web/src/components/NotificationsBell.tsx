@@ -25,6 +25,7 @@ import { Separator } from "./ui/separator";
 import { toast } from "./ui/toaster";
 import { notificationApi, type Notification } from "../services/api";
 import { refreshNotificationQueries } from "../lib/notification-queries";
+import { runInBackground } from "../lib/run-in-background";
 import { cn } from "../lib/utils";
 
 function formatRelative(value: string) {
@@ -43,7 +44,7 @@ function formatRelative(value: string) {
 export function NotificationsBell() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  const { data } = useQuery({
+  const { data, refetch } = useQuery({
     queryKey: ["notifications"],
     queryFn: notificationApi.list,
     refetchInterval: 60_000,
@@ -72,7 +73,14 @@ export function NotificationsBell() {
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        // The list is polled once a minute; somebody who opens it wants what is there now.
+        if (next) runInBackground(refetch());
+      }}
+    >
       <PopoverTrigger asChild>
         {/* The label carries the count: it replaces the button's content for a screen reader, which
             otherwise heard "Notifications" whatever the badge said. */}

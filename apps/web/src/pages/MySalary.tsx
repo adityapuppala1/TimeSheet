@@ -28,7 +28,7 @@ const isClosed = (error: unknown) => [403, 404, 409].includes(errorStatus(error)
 function Page({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <div className="grid min-w-0 gap-4">
-      <HrPageHeader title="My salary" icon={ReceiptText} description="Your approved results, month by month, with how each amount was worked out. This page is not a payslip; your payslips are listed here too." />
+      <HrPageHeader title="My salary" icon={ReceiptText} description="Your approved results, month by month, with how each amount was worked out. This page is not a payslip." />
       {children}
     </div>
   );
@@ -43,7 +43,7 @@ function MySalaryContent() {
   if (isClosed(q.error)) {
     return (
       <Page>
-        <HrEmptyState icon={Lock} title="Salary results are not shown here" description="They show only for employees, and only when the company has opened them to people. Ask HR if you need your figures." action={<Button asChild variant="outline" className="min-h-[44px]"><Link to="/app/hr-help">Ask HR</Link></Button>} />
+        <HrEmptyState icon={Lock} title="No payslips here" description="Your company has not shared any here yet. Payslips and salary results show for employees only. Ask HR if you need your figures." action={<Button asChild variant="outline" className="min-h-[44px]"><Link to="/app/hr-help">Ask HR</Link></Button>} />
       </Page>
     );
   }

@@ -6,7 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "../../store/auth";
 import { attendanceApi } from "../../services/attendance-api";
-import { LEAVE_STATUS_KEY, leaveApi } from "../../services/leave-api";
+import { LEAVE_STATUS_KEY, leaveApi, type LeaveBalance } from "../../services/leave-api";
 import { useModuleAllowed } from "../../lib/module-access";
 
 export function useLeaveEnabled(): boolean {
@@ -23,8 +23,23 @@ export function useCompOffEnabled(): boolean {
   return Boolean(status.data?.enabled && status.data?.compOffEnabled) && allowed;
 }
 
-export function useLeaveBalances(enabled: boolean) {
-  return useQuery({ queryKey: ["leave", "balances"], queryFn: () => leaveApi.balances(), enabled, staleTime: 30_000 });
+/** This leave year's balances, or another year's when `year` is given. */
+export function useLeaveBalances(enabled: boolean, year?: number) {
+  return useQuery({ queryKey: ["leave", "balances", ...(year ? [year] : [])], queryFn: () => leaveApi.balances(year), enabled, staleTime: 30_000 });
+}
+
+/**
+ * The next leave year's balances of the kinds that have leave asked for or approved in it; nothing while there is none.
+ * Such days come off that year, so this year's figures alone would look as if nothing had happened.
+ */
+export function useNextLeaveYear(): { year: number; rows: LeaveBalance[] } | null {
+  const now = useLeaveBalances(true);
+  const requests = useQuery({ queryKey: ["leave", "requests"], queryFn: () => leaveApi.requests(), staleTime: 30_000 });
+  const year = now.data ? now.data.leaveYear + 1 : undefined;
+  const asked = new Set((requests.data ?? []).filter((r) => r.leaveYear === year && (r.status === "PENDING" || r.status === "APPROVED")).map((r) => r.leaveType.id));
+  const next = useLeaveBalances(asked.size > 0, year);
+  const rows = asked.size > 0 ? (next.data?.balances ?? []).filter((b) => asked.has(b.leaveType.id)) : [];
+  return year && rows.length > 0 ? { year, rows } : null;
 }
 
 export function useMyHolidays(from: string, to: string, enabled = true) {

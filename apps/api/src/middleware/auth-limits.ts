@@ -35,6 +35,18 @@ const MAIL_ROUTE_LIMITS: ReadonlyArray<[path: string, limit: number]> = [
   ["/api/auth/workspaces/start", WORKSPACE_FINDER_LIMIT_PER_WINDOW]
 ];
 
+/**
+ * The question of a sign-in with a phone's key. It always answers 200 and writes a row that lives two minutes, so the login limiter never counted one of them. Room for an office
+ * behind one address in the morning. Wrong answers are failures, and count with those of the login page.
+ */
+export const DEVICE_KEY_QUESTIONS_PER_MINUTE = 120;
+export function mountDeviceKeyLimiter(app: Express): void {
+  app.use(
+    "/api/auth/login/device-key/options",
+    rateLimit({ windowMs: 60_000, limit: DEVICE_KEY_QUESTIONS_PER_MINUTE, standardHeaders: true, message: { message: "Too many requests from this network. Wait a minute and try again." } })
+  );
+}
+
 export function mountMailRouteLimiters(app: Express): void {
   for (const [path, limit] of MAIL_ROUTE_LIMITS) {
     app.use(

@@ -26,6 +26,7 @@ import { htmlToPlainText } from "../utils/sanitize.js";
 import { audit } from "./audit.service.js";
 import { emitTicketStatusChanged } from "./domain-events.js";
 import { templates } from "./mail-templates.js";
+import { ticketStatusWord } from "./ticket-status-words.js";
 import { dispatchNotification, dispatchTransactional } from "./notify.service.js";
 import {
   assertCiAllowsResolve,
@@ -218,10 +219,11 @@ async function notifyParticipants(args: {
   if (recipients.size === 0) return;
 
   const changedBy = person?.name ?? "An automatic reopen";
+  const [fromWord, toWord] = [ticketStatusWord(from), ticketStatusWord(to)];
   /**
    * The last thing anybody said on the ticket, carried into the status email as CONTEXT. A status
    * change takes no note of its own, so the template labels this as the latest comment rather than
-   * implying it explains the move — it is here because "moved to RESOLVED" with no idea what was
+   * implying it explains the move — it is here because "moved to Resolved" with no idea what was
    * discussed is the email people open the app to understand.
    */
   const latestComment = await prisma.ticketComment.findFirst({
@@ -235,17 +237,17 @@ async function notifyParticipants(args: {
     await dispatchNotification({
       userId,
       category: "ticket.status_changed",
-      title: actor.via === "auto_reopen" ? `${ticket.key} auto-reopened` : `${ticket.key} moved to ${to}`,
+      title: actor.via === "auto_reopen" ? `${ticket.key} auto-reopened` : `${ticket.key} moved to ${toWord}`,
       body:
         actor.via === "auto_reopen"
           ? `${actor.reason} reopened "${ticket.title}" automatically.`
-          : `${changedBy} moved "${ticket.title}" from ${from} to ${to}.`,
+          : `${changedBy} moved "${ticket.title}" from ${fromWord} to ${toWord}.`,
       link: `/app/tickets?open=${ticket.id}`,
       email: {
         templateKey: "ticket.status_changed",
-        vars: { ticketKey: ticket.key, title: ticket.title, from, to, changedBy, type: ticket.type ?? "", comment: latestCommentText },
+        vars: { ticketKey: ticket.key, title: ticket.title, from: fromWord, to: toWord, changedBy, type: ticket.type ?? "", comment: latestCommentText },
         fallback: {
-          subject: `${ticket.key} moved to ${to}`,
+          subject: `${ticket.key} moved to ${toWord}`,
           html: templates.ticketStatusChanged({
             ticketKey: ticket.key,
             title: ticket.title,

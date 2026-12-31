@@ -29,7 +29,7 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
   reset: ["resetUrl", "appUrl"],
   "timesheet.submitted": ["name", "hours", "date", "project", "managerName", "appUrl"],
   "timesheet.approved": ["name", "hours", "date", "reviewer", "project", "appUrl"],
-  "timesheet.rejected": ["name", "date", "project", "reviewer", "reason", "appUrl"],
+  "timesheet.rejected": ["name", "date", "project", "reviewer", "reason", "entryId", "appUrl"],
   "sla.breach": ["managerName", "employeeName", "date", "project", "deadline", "hoursOverdue", "appUrl"],
   escalation: ["targetName", "employeeName", "managerName", "date", "project", "appUrl"],
   "deadline.reminder": ["name", "daysLeft", "deadlineDay", "appUrl"],

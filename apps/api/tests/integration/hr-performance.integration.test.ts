@@ -267,6 +267,16 @@ describe("opening", () => {
     expect(await tenant.hrPerfReview.count()).toBe(8);
   });
 
+  it("tells everybody in it and their reviewer once, without a name, and not whoever opened it", async () => {
+    const cycle = await openCycle();
+    await vi.waitFor(() => expect(sent.list).toHaveLength(5));
+    expect(sent.list.map((n) => n.userId).sort()).toEqual([who.ana, who.ben, who.cid, who.dee, who.boss].sort());
+    expect(sent.list.every((n) => n.title === `${cycle.name} is open`)).toBe(true);
+    expect(sent.list.find((n) => n.userId === who.boss)?.body).toContain("You review 4 people");
+    expect(sent.list.find((n) => n.userId === who.ana)?.body).toContain("You are part of");
+    expect(texts(sent.list.map((n) => [n.title, n.body]))).not.toMatch(/Perf \w+ Test/);
+  });
+
   it("refuses another number of people than HR saw", async () => {
     const draft = await run(() => cycles.createPerfCycle(as("hr"), cycleInput()));
     expect(await refusal(run(() => cycles.openPerfCycle(as("hr"), draft.id, { version: draft.version, people: 3 })))).toBe("HR_PERF_CHANGED");

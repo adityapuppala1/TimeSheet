@@ -18,6 +18,7 @@ import { toast } from "../components/ui/toaster";
 import { authApi, brandingApi, brandingLogoUrl, isMaintenanceLockoutError, type LoginResponse } from "../services/api";
 import { useAuthStore } from "../store/auth";
 import { safeReturnTo } from "../utils/return-to";
+import { usePhoneKeyOffer, usePhoneKeySignIn } from "./use-phone-key-sign-in";
 
 // LDAP has no entry here — it's a direct bind, not a redirect, so it gets its own inline form
 // (LdapLoginForm in pages/Login.tsx) instead of a "Continue with…" button.
@@ -166,14 +167,21 @@ export function useSignIn() {
   };
 
   const ldap = useLdapSignIn(handleLoginSuccess);
+  const phoneKey = usePhoneKeySignIn({ allowed: passwordEnabled, rememberMe: () => Boolean(form.getValues("rememberMe")), onSuccess: handleLoginSuccess });
+  // In the phone app only: anywhere else it goes on at once.
+  const offer = usePhoneKeyOffer(handleLoginSuccess);
 
   /** Set when the password was right and the account has two-factor on: the code step shows. */
   const [mfaToken, setMfaToken] = useState<string | null>(null);
   const mutation = useMutation({
     mutationFn: (values: FormData) => authApi.login(values.email, values.password, Boolean(values.rememberMe)),
-    onSuccess: (data) => {
-      if ("mfaRequired" in data) setMfaToken(data.mfaToken);
-      else handleLoginSuccess(data);
+    onSuccess: async (data, { password }) => {
+      if ("mfaRequired" in data) {
+        setMfaToken(data.mfaToken);
+        return;
+      }
+      // Waited for, so that the button stays busy and a second tap makes no second session.
+      await offer.ask(password, data);
     },
     onError: (error: any) => {
       if (isMaintenanceLockoutError(error)) return; // the api interceptor is already navigating to /maintenance
@@ -213,7 +221,9 @@ export function useSignIn() {
       mutation.mutate(values);
     }),
     ldap,
-    mfa
+    mfa,
+    phoneKey,
+    offer: offer.view
   };
 }
 export type SignIn = ReturnType<typeof useSignIn>;

@@ -63,7 +63,7 @@ const { todayKeyFor } = await import("../../src/services/attendance-day-status.j
 const { serverTimezone } = await import("../../src/config/env.js");
 
 type Row = Record<string, any>;
-type ExitWorld = HrChangeWorld & { session: Row[]; calendarFeedToken: Row[]; passwordResetToken: Row[]; approvalDelegation: Row[]; mcpCredential: Row[] };
+type ExitWorld = HrChangeWorld & { session: Row[]; calendarFeedToken: Row[]; deviceKey: Row[]; passwordResetToken: Row[]; approvalDelegation: Row[]; mcpCredential: Row[] };
 
 const DAY_MS = 86_400_000;
 const NOW = new Date("2027-01-15T12:00:00Z");
@@ -78,6 +78,7 @@ function exitWorld(): ExitWorld {
   const w = Object.assign(emptyHrWorld(), {
     session: [] as Row[],
     calendarFeedToken: [] as Row[],
+    deviceKey: [] as Row[],
     passwordResetToken: [] as Row[],
     approvalDelegation: [] as Row[],
     mcpCredential: [] as Row[]

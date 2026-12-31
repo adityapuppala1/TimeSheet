@@ -497,7 +497,9 @@ async function announceSubmission(
     ticket?: { key: string; title: string } | null;
   },
   author: { id: string; name: string },
-  reportsTo: { id: string; name: string } | null
+  reportsTo: { id: string; name: string } | null,
+  /** Who pressed Submit: the author, or an approver for them. */
+  submittedById: string
 ): Promise<void> {
   const manager = await reviewerToTell(author.id, reportsTo);
   const dateLabel = entry.workDate.toISOString().slice(0, 10);
@@ -520,8 +522,11 @@ async function announceSubmission(
     ticketRef: entryDetail.ticketRef ?? ""
   };
 
+  // The author's own act needs no bell row: a week sent entry by entry was seven of them, on top of the answers the bell is for.
+  // The emailed receipt stays, because the workspace switches it on or off itself (emailTimesheetSubmitted).
   await dispatchNotification({
     userId: entry.userId,
+    emailOnly: submittedById === entry.userId,
     category: "timesheet.submitted",
     title: "Timesheet submitted",
     body: `${hours.toFixed(2)}h on ${project} for ${dateLabel} sent for approval.`,
@@ -744,7 +749,7 @@ export async function saveTimesheet(req: any, status: "DRAFT" | "SUBMITTED") {
 
   if (status === "SUBMITTED") {
     emitDomainEvent("timesheet.submitted", { timesheet });
-    await announceSubmission(timesheet, { id: req.user.id, name: req.user.name }, timesheet.user.manager ?? null);
+    await announceSubmission(timesheet, { id: req.user.id, name: req.user.name }, timesheet.user.manager ?? null, req.user.id);
   }
 
   return timesheet;
@@ -905,7 +910,7 @@ async function approveCore(id: string, reviewerUser: Reviewer, authority: Approv
     category: "timesheet.approved",
     title: "Timesheet approved",
     body: `Your ${hours.toFixed(2)}h entry for ${dateLabel} on ${item.project.name} was approved.`,
-    link: "/app/history",
+    link: `/app/history?entry=${item.id}`,
     email: {
       templateKey: "timesheet.approved",
       vars: {
@@ -965,7 +970,7 @@ async function rejectCore(id: string, reason: string, reviewerUser: Reviewer, au
     category: "timesheet.rejected",
     title: "Timesheet rejected",
     body: `Your timesheet for ${dateLabel} was rejected: ${cleanReason}`,
-    link: "/app/history",
+    link: `/app/history?entry=${item.id}`,
     email: {
       templateKey: "timesheet.rejected",
       vars: {
@@ -974,6 +979,7 @@ async function rejectCore(id: string, reason: string, reviewerUser: Reviewer, au
         project: plainVar(item.project.name),
         reviewer: plainVar(reviewer),
         reason: plainVar(cleanReason),
+        entryId: item.id,
         module: plainVar(item.module?.name),
         submodule: plainVar(item.submodule?.name),
         activity: item.activityType ?? "",
@@ -987,10 +993,11 @@ async function rejectCore(id: string, reason: string, reviewerUser: Reviewer, au
           project: item.project.name,
           reviewer,
           reason: cleanReason,
+          entryId: item.id,
           module: item.module?.name ?? null,
           submodule: item.submodule?.name ?? null,
           activity: item.activityType ?? null,
-          // What they originally wrote, so fixing it is a correction rather than a retype.
+          // What they originally wrote, so logging the hours again is not work from memory.
           description: entryText(item) || null
         })
       }
@@ -1327,7 +1334,7 @@ timesheetRouter.post("/:id/submit", requirePermission(permissions.TIMESHEETS_WRI
   });
 
   // The same receipt and approver email a fresh submit sends — see announceSubmission.
-  await announceSubmission(updated, { id: existing.userId, name: existing.user.name }, existing.user.manager ?? null);
+  await announceSubmission(updated, { id: existing.userId, name: existing.user.name }, existing.user.manager ?? null, req.user!.id);
 
   await respondWithEntry(res, updated);
 });

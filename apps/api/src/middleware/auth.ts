@@ -24,6 +24,7 @@ import { getOrgStatus } from "../services/org-status.service.js";
 import { workspaceRequiresMfaCached } from "../services/mfa.service.js";
 import { AppError } from "./error.js";
 import { checkModuleAccess } from "../services/module-access.service.js";
+import { cameByPassword } from "../services/session-method.js";
 
 /** Session-id -> last lastSeenAt write, for the liveness throttle below. In-memory is correct
  *  here: losing it on restart merely causes one extra UPDATE per live session, and sharing it
@@ -285,19 +286,19 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
    * reach only the forced change-password screen. It used to be "a prompt, never a gate", while the
    * Help manual promised the change was required at first sign-in.
    *
-   * Only for sessions established BY PASSWORD: an SSO or LDAP sign-in never used the admin's
+   * Only for sessions established BY PASSWORD, or by a phone's key that was added with it (services/session-method.ts): an SSO or LDAP sign-in never used the admin's
    * password, and a session from before sessions recorded their method (NULL) is left alone rather
    * than guessed at — the gate applies from that person's next password sign-in. Checked after the
    * maintenance and billing gates, so their answers still take precedence.
    */
-  holdAtPasswordChange(req, Boolean(user.mustChangePassword) && establishedBy === "PASSWORD");
+  holdAtPasswordChange(req, Boolean(user.mustChangePassword) && cameByPassword(establishedBy));
 
   // THE TWO-FACTOR SETUP GATE — the workspace requires two-factor (OrgAuthMethod.requireMfa) and this
   // person signed in with a password but has not set it up. Same shape as the gate above, after it
   // (a new password first, then the second factor), and only for PASSWORD sessions: an SSO sign-in's
   // second factor is the identity provider's. The policy read is cached (mfa.service.ts).
   const mfaSetupRequired =
-    establishedBy === "PASSWORD" && !user.mfaEnabled && (await workspaceRequiresMfaCached(requireTenantContext().orgId));
+    cameByPassword(establishedBy) && !user.mfaEnabled && (await workspaceRequiresMfaCached(requireTenantContext().orgId));
   req.mfaSetupRequired = mfaSetupRequired;
   if (mfaSetupRequired && !req.passwordChangeRequired && !MFA_SETUP_ALLOWED.has(req.originalUrl.split("?")[0])) {
     throw new AppError(403, "Set up two-factor sign-in before you continue — this workspace requires it.", { code: "MFA_SETUP_REQUIRED" });

@@ -1,10 +1,14 @@
 /** The top of "Me" and the person's own pages in the phone design: who they are, the days off left, and each page in its section. */
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, ReceiptText, type LucideIcon } from "lucide-react";
 import { Link } from "react-router";
 import type { AuthUser } from "@timesheet/shared";
 import { initialsFor } from "../../AccountMenu";
 import { navLabel, type useVisibleNav } from "../../Sidebar";
 import { useLeaveBalances, useLeaveEnabled } from "../../attendance/use-leave";
+import { NextYearLeave } from "../../attendance/NextYearLeave";
+import { useIsEmployee } from "../../attendance/WorkFromHome";
+import { pageAllowed } from "../../../lib/module-access";
+import { useSalaryModule } from "../../../lib/use-hr-salary";
 import { Avatar, AvatarFallback, AvatarImage } from "../../ui/avatar";
 import { fileUrl } from "../../../services/api";
 import { balanceBar } from "../time/model";
@@ -40,7 +44,12 @@ export function MeFigures() {
   const balances = useLeaveBalances(enabled);
   const rows = (balances.data?.balances ?? []).slice(0, 3);
   if (!enabled || rows.length === 0) return null;
-  return <Figures of={rows.map((b) => ({ value: balanceBar(b).left, label: `${b.leaveType.name}, days left`, to: "/app/attendance/leave" }))} />;
+  return (
+    <>
+      <Figures of={rows.map((b) => ({ value: balanceBar(b).left, label: `${b.leaveType.name}, days left`, to: "/app/attendance/leave" }))} />
+      <NextYearLeave className="px-1" />
+    </>
+  );
 }
 
 const SECTIONS: ReadonlyArray<{ title: string; paths: string[] }> = [
@@ -55,14 +64,29 @@ export function sectionsOf<T extends { to: string }>(items: T[]) {
   return [...named, { title: "More of mine", rows: rest }].filter((s) => s.rows.length > 0);
 }
 
+const PAYSLIPS = "/app/my-salary";
+
+/**
+ * "Payslips" under that word, for an employee wherever salary is switched on: the page lists them, or says why there are none.
+ * The menu has the page only once the company shares results, so without this nobody would find the answer.
+ */
+export function withPayslips<T extends { to: string; label: string; icon: LucideIcon }>(items: T[], salaryOn: boolean): Array<T | { to: string; label: string; icon: LucideIcon }> {
+  if (!salaryOn) return items;
+  const payslips = { ...items.find((i) => i.to === PAYSLIPS), to: PAYSLIPS, label: "Payslips", icon: ReceiptText };
+  return items.some((i) => i.to === PAYSLIPS) ? items.map((i) => (i.to === PAYSLIPS ? payslips : i)) : [...items, payslips];
+}
+
 export function MeSections({ items, user }: Readonly<{ items: Item[]; user: AuthUser }>) {
+  const salary = useSalaryModule();
+  const employee = useIsEmployee();
+  const rows = withPayslips(items, salary.entitled && salary.enabled && employee && pageAllowed(user, PAYSLIPS));
   return (
     <>
-      {sectionsOf(items).map((section) => (
+      {sectionsOf(rows).map((section) => (
         <PhoneSection key={section.title} title={section.title}>
           <PhoneList>
             {section.rows.map((item) => (
-              <PhoneItem key={item.to} icon={item.icon} title={navLabel(item, user)} to={item.to} />
+              <PhoneItem key={item.to} icon={item.icon} title={item.to === PAYSLIPS ? item.label : navLabel(item as Item, user)} to={item.to} />
             ))}
           </PhoneList>
         </PhoneSection>

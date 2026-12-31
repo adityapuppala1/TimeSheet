@@ -78,6 +78,7 @@ import { kioskAdminRouter, kioskRouter } from "./controllers/attendance-kiosk.co
 import { buddyRouter } from "./controllers/buddy.controller.js";
 import { pushRouter } from "./controllers/push.controller.js";
 import { weatherRouter } from "./controllers/weather.controller.js";
+import { deviceKeysRouter } from "./controllers/device-keys.controller.js";
 import { leaveRouter } from "./controllers/leave.controller.js";
 import { calendarFeedRouter } from "./controllers/calendar-feed.controller.js";
 import { learningMediaRouter } from "./controllers/hr-learning.controller.js";
@@ -128,7 +129,7 @@ import { resolveTenant } from "./middleware/tenant.js";
 import { signupRouter, signupStatusHandler } from "./controllers/signup.controller.js";
 import { mountSignupRoutes } from "./middleware/signup-limits.js";
 import { HR_CAREERS_REQUESTS_PER_MINUTE } from "./middleware/hr-careers-rate-limit.js";
-import { mountMailRouteLimiters } from "./middleware/auth-limits.js";
+import { mountDeviceKeyLimiter, mountMailRouteLimiters } from "./middleware/auth-limits.js";
 import { clearRefreshCookieUpFront } from "./utils/refresh-cookie.js";
 import { salesLeadRouter } from "./controllers/sales-lead.controller.js";
 
@@ -285,6 +286,9 @@ app.use("/api/auth/reset-password", authLimiter);
 // code is guessable at scale if the only ceiling is the per-token attempt counter: five guesses per
 // token times unlimited tokens is not five guesses, and a wrong guess IS a failure.
 mountMailRouteLimiters(app);
+mountDeviceKeyLimiter(app);
+// Asks for the password of somebody who is signed in.
+app.use("/api/auth/device-keys/options", authLimiter);
 app.use("/api/auth/workspaces/verify", authLimiter);
 // Platform-admin login is the single highest-privilege account type in the system (cross-org
 // CRUD, plan-tier edits) — it must never be less protected than a regular tenant login, but
@@ -613,6 +617,7 @@ app.use("/api", (_req, res, next) => {
 app.use("/api", recordApiRequest);
 
 app.use("/api/auth", authRouter);
+app.use("/api/auth", deviceKeysRouter);
 // Branding's GET half is deliberately unauthenticated (the login page renders the workspace's
 // logo before anyone signs in) while its writes carry requireAuth + requireSuperAdmin on the
 // routes themselves. Mounted here, AFTER resolveTenant, because which logo to serve is a

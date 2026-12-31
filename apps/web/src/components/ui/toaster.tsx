@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { usePhoneFrame } from "../../lib/phone-look";
+import { letGoAfterTouch } from "../../lib/touch-let-go";
 import { Toaster as SonnerToaster, toast } from "sonner";
 
 /** In the phone design a message stands above the bottom menu, dark on light and light on dark, and is swiped away. */
@@ -7,6 +9,8 @@ const PHONE = {
   richColors: false,
   closeButton: false,
   expand: false,
+  // One message at a time: a pile of them covered the buttons under it.
+  visibleToasts: 1,
   duration: 6000,
   offset: { bottom: "calc(var(--phone-nav, 0px) + var(--phone-over, 0px) + 16px)" },
   mobileOffset: { bottom: "calc(var(--phone-nav, 0px) + var(--phone-over, 0px) + 12px)", left: 12, right: 12 }
@@ -19,6 +23,7 @@ const PHONE_CLASSES = {
 
 export function Toaster() {
   const phone = usePhoneFrame();
+  useEffect(() => (phone ? letGoAfterTouch(document) : undefined), [phone]);
   if (phone) return <SonnerToaster {...PHONE} toastOptions={{ classNames: PHONE_CLASSES }} />;
   return (
     <SonnerToaster

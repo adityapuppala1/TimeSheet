@@ -83,7 +83,7 @@ export function PhoneSalary({ data }: Readonly<{ data: HrSalaryMine }>) {
       <Settlements months={months} />
       <PayslipList />
       <PayLinks />
-      <p className="text-sm text-muted-foreground">These are your approved results, not a payslip. Your payslips are listed here too.</p>
+      <p className="text-sm text-muted-foreground">These are your approved results, not a payslip.</p>
     </div>
   );
 }

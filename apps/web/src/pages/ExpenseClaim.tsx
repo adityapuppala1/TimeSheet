@@ -62,7 +62,16 @@ export function ExpenseClaimPage() {
   return <Editor key={`${view?.id ?? "new"}-${loaded}`} view={view} options={options.data} reload={reload} />;
 }
 
-function returnedLine(r: NonNullable<HrExpenseClaimView["returned"]>): string {
+type SentBack = Pick<NonNullable<HrExpenseClaimView["returned"]>, "by" | "note">;
+
+/** Who sent the claim back and why: a payer's note, else the approver's who rejected it. */
+export function sentBackBy(view: Pick<HrExpenseClaimView, "status" | "returned" | "approval">): SentBack | null {
+  if (view.returned) return view.returned;
+  const step = view.status === "REJECTED" ? view.approval?.steps.find((s) => s.status === "REJECTED") : undefined;
+  return step?.note ? { by: step.person, note: step.note } : null;
+}
+
+function returnedLine(r: SentBack): string {
   const who = r.by ? ` by ${r.by.name}` : "";
   return `Sent back${who}: ${r.note}`;
 }
@@ -258,6 +267,7 @@ function Editor({ view, options, reload }: Readonly<{ view: HrExpenseClaimView |
 
   const total = <Total total={view?.total ?? null} currency={currency} receipts={receiptCount(lines)} missing={Boolean(view) && view!.total === null} />;
   const problems = <SupportProblem message={problem} conflict={conflict} onReload={reload} />;
+  const back = view && sentBackBy(view);
   const sending = (
     <>
       <Button type="button" variant="outline" className="min-h-[44px]" disabled={busy} onClick={saveDraft}>Save draft</Button>
@@ -274,8 +284,8 @@ function Editor({ view, options, reload }: Readonly<{ view: HrExpenseClaimView |
     <div className="grid min-w-0 gap-5">
       {receiptViewer}
       <HrPageHeader title={view ? "Expense claim" : "New expense claim"} icon={Receipt} crumbLabel={view?.code} description="Add receipts and send them for approval." />
-      {view?.returned && <p role="status" className="break-words rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">{returnedLine(view.returned)}</p>}
-      {view?.status === "REJECTED" && !view.returned && <p role="status" className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">Sent back. Correct it and send it again.</p>}
+      {back && <p role="status" className="break-words rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">{returnedLine(back)}</p>}
+      {view?.status === "REJECTED" && !back && <p role="status" className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">Sent back. Correct it and send it again.</p>}
       <OnPhone>{total}</OnPhone>
       <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <section aria-label="Claim" {...revealProps(0, "grid min-w-0 content-start gap-4 rounded-xl border border-border bg-card p-3 shadow-xs sm:p-4")}>
@@ -379,8 +389,13 @@ function Editor({ view, options, reload }: Readonly<{ view: HrExpenseClaimView |
         </div>
       </div>
       <OnPhone>
-        {problems}
-        <PhoneFoot>{sending}</PhoneFoot>
+        {/* The message stands inside the foot: above it, it was half covered. */}
+        <PhoneFoot>
+          <div className="grid min-w-0 gap-2">
+            {problems}
+            <div className="grid grid-flow-col auto-cols-fr gap-2">{sending}</div>
+          </div>
+        </PhoneFoot>
       </OnPhone>
       {editing && (
         <HrExpenseLineSheet

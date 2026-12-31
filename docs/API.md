@@ -29,6 +29,19 @@ httpOnly refresh cookie, resolved to an organization by the request's `Host` hea
 - `POST /auth/login/mfa` `{ mfaToken, code }` — the second step. `mfaToken` works once, for five minutes, and only while
   the password, the authenticator and the account are what they were at the first step. Otherwise
   `401 MFA_CHALLENGE_EXPIRED`, and no recovery code is used up.
+- **Fingerprint or face** (`services/device-keys/`; codes and limits in `packages/shared/src/device-keys.ts`). A phone's app keeps an EC P-256 key and
+  signs a question with it (ECDSA, SHA-256, DER). What it signs is UTF-8, joined with `\n`, with none at the end: `timesphere-device-key-v1`, `add` or
+  `sign-in`, the origin the app has opened, the workspace's id, the key's id, the question. A question lasts two minutes and takes one answer, right or wrong.
+  - Signing in: `POST /auth/login/device-key/options` `{ keyId }` answers `{ keyId, workspaceId, challenge, expiresInSeconds }`, for unknown ids as well. Then
+    `POST /auth/login/device-key` `{ keyId, challenge, signature, rememberMe? }` answers what `/auth/login` answers. `401 DEVICE_KEY_REFUSED` for every reason
+    that has to do with the key or the account, `401 DEVICE_KEY_CHALLENGE_EXPIRED` for a question that is too old or was answered. Five wrong answers lock that id.
+  - Adding: `POST /auth/device-keys/options` `{ password, code? }` gives the question, then `POST /auth/device-keys`
+    `{ keyId, challenge, kind, publicKey, signature, name }`. `GET /auth/device-keys` lists them, `DELETE /auth/device-keys/:id` removes one. At most five.
+    Removing your own phone leaves its open session, which `/auth/sessions` ends. An administrator who removes one ends every session that person has through a phone's key.
+    An administrator has `GET /users/:id/device-keys` and `DELETE /users/:id/device-keys/:keyId`, a super admin `GET|PUT /auth/device-keys/settings` `{ enabled }`.
+  - Only for sessions that came in with a password or such a key. `403` while the workspace takes single sign-on only or has switched it off, and when the
+    request's `Origin` doesn't lead to this workspace.
+  - A key counts for the password and the second step it was added with. Another password, address or authenticator ends it, and so does closing the account.
 - `POST /auth/refresh` `{ refreshToken }` — `401` once the session has been idle longer than
   `SESSION_IDLE_TIMEOUT_MINUTES` (when set). A replay of the previous secret inside the 30-second
   grace window returns an access token only — no new secret, no `Set-Cookie` — so two tabs
@@ -66,8 +79,8 @@ bytes** of UTF-8 (bcrypt's input limit), not one of the ~3,000 most common passw
 or containing the email address's local part. `422` with the reason otherwise.
 
 **`PASSWORD_CHANGE_REQUIRED`.** While `User.mustChangePassword` is set (admin create, admin or
-platform reset) and the session was established by a password sign-in (`Session.authMethod =
-PASSWORD`), `requireAuth` answers `403 { code: "PASSWORD_CHANGE_REQUIRED" }` on everything except
+platform reset) and the session was established by a password or a phone's key (`Session.authMethod =
+PASSWORD` or `DEVICE_KEY`), `requireAuth` answers `403 { code: "PASSWORD_CHANGE_REQUIRED" }` on everything except
 `/auth/me`, `/auth/change-password`, `/auth/heartbeat`, `/auth/logout` and `/auth/logout-all`. SSO and
 LDAP sessions are not held. The SPA renders a forced change-password screen.
 
@@ -78,7 +91,7 @@ forgive it. `429` with the minutes left.
 
 **Audit.** `auth.login_succeeded`, `auth.login_failed` (address and reason, never the password; GUEST
 actor), `auth.logout`, `auth.password_changed`, `auth.password_reset_requested`,
-`auth.password_reset_completed`, and for SSO `auth.sso_login` and `user.sso_provisioned`.
+`auth.password_reset_completed`, `auth.device_key_added`, `auth.device_key_removed` (never the key or a signature), and for SSO `auth.sso_login` and `user.sso_provisioned`.
 - `GET /auth/heartbeat` — deliberately tiny authenticated liveness beat the app shell polls
   every 15s. Its 401 is how a server-side session revocation (admin force-logout, another
   device's sign-out) reaches an open tab within seconds; it also keeps `Session.lastSeenAt`
@@ -1387,7 +1400,8 @@ own state machine rather than a `Workflow` — custom workflows collapse to the 
 the feature is off, which would have made the whole module Enterprise-only.
 
 - `GET /changes` — the register, project-scoped. Filters: `state`, `riskLevel`, `changeKind`,
-  `environment`, `projectId`, `search`.
+  `environment`, `projectId`, `search`, and `awaitingMe=true` for the ones that wait for the caller's own
+  decision (for a super admin: every one that waits).
 - `GET /changes/:id` — one change with everything on it, plus server-computed answers the
   browser cannot work out for itself: `canEdit`, `canDecide`, `blockingForSubmit` (what the change
   still owes before it could be submitted), `blockingDependencies`, `sla`, and since 2026-10

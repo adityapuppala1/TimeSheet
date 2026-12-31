@@ -4,7 +4,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { CalendarClock, ChevronLeft, ChevronRight, CircleAlert, Eraser, History, Plus, Save, Send } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { GoodNews } from "../objects/GoodNews";
 import { weekSent } from "../objects/news";
@@ -18,6 +18,7 @@ import { attendanceApi } from "../../../services/attendance-api";
 import { timesheetApi } from "../../../services/api";
 import { Chips, Figures, Note, PhoneFoot, PhoneHead, PhoneItem, PhoneList, PhoneSection, Pill, Steps } from "../kit";
 import { dayKeyOf, dayTarget, dayWords, hoursText, projectSums, shortDays, standingHours, stripDays, weekWords, type KnownDay, type TimeRow } from "./week";
+import { SendWeek } from "./SendWeek";
 import { STATUS } from "./status";
 import "./timesheet.css";
 
@@ -236,12 +237,15 @@ function DayView({ day, today, onDay, onOpenEntry, week, rows, known, canAdd, ea
   );
 }
 
+const draftName = (r: DayEntry) => `${dayWords(dayKeyOf(r), { weekday: "short", day: "numeric" })}, ${r.project?.name ?? "entry"}`;
+
 function WeekView({ week, rows, known, short, decision, onView, onDay, onAdd, onOpenEntry, earliest }: Readonly<ViewProps & { short: ReturnType<typeof shortDays>; decision: ReturnType<typeof useTimesheetDecision> }>) {
   const total = standingHours(rows);
   const targets = week.map((d) => dayTarget(known(d))).filter((t) => t !== null);
   const sums = projectSums(rows);
   const shownDays = stripDays(week, rows, known, week[0]!);
   const by = (status: string) => (rows as DayEntry[]).filter((r) => r.status === status);
+  const [sendingAll, setSendingAll] = useState(false);
   const drafts = by("DRAFT");
   const sent = by("SUBMITTED").length;
   const approved = by("APPROVED").length;
@@ -333,7 +337,7 @@ function WeekView({ week, rows, known, short, decision, onView, onDay, onAdd, on
         <PhoneSection title="Drafts to send" end={<Pill tone="warn">{drafts.length}</Pill>}>
           <ul className="phone-list">
             {drafts.map((r) => {
-              const name = `${dayWords(dayKeyOf(r), { weekday: "short", day: "numeric" })}, ${r.project?.name ?? "entry"}`;
+              const name = draftName(r);
               return (
                 <li key={r.id} className="pt-send">
                   <button type="button" className="phone-item focus-ring" onClick={() => onOpenEntry(r.id)}>
@@ -342,13 +346,14 @@ function WeekView({ week, rows, known, short, decision, onView, onDay, onAdd, on
                       <span className="phone-item-text">{r.startTime} to {r.endTime} · {hoursText(Number(r.totalHours ?? 0))}</span>
                     </span>
                   </button>
-                  <Button size="sm" disabled={decision.isSubmitting} aria-label={`Submit for approval: ${name}, ${r.startTime}`} onClick={() => decision.requestSubmit(r as never)}>
+                  <Button size="sm" disabled={decision.isSubmitting || sendingAll} aria-label={`Submit for approval: ${name}, ${r.startTime}`} onClick={() => decision.requestSubmit(r as never)}>
                     Submit
                   </Button>
                 </li>
               );
             })}
           </ul>
+          <SendWeek busy={sendingAll} setBusy={setSendingAll} drafts={drafts} name={(id) => draftName(drafts.find((r) => r.id === id)!)} />
         </PhoneSection>
       )}
 

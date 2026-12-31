@@ -50,6 +50,7 @@ import { copyText } from "../../lib/clipboard";
 import { SERVER_ORIGIN, settingsApi, type SsoProviderConfig, type SsoRegistrationValues, type SsoSettings, type SsoTestResult } from "../../services/api";
 import { runInBackground } from "../../lib/run-in-background";
 import { SSO_TEST_OUTCOME_LABEL, ssoTestOutcome, type SsoTestOutcome } from "../../lib/sso-test-status";
+import { DeviceKeysToggle } from "./DeviceKeysToggle";
 import { formatDomainList, opensToAnyone, parseDomainList } from "../../lib/sso-jit";
 import { describeRestrictionImpact, isMultiTenantMicrosoft, restrictionImpact } from "../../lib/sso-microsoft";
 
@@ -1132,6 +1133,7 @@ export function SsoSettingsCard({ readOnly }: { readOnly: boolean }) {
                 disabled={readOnly}
                 onChange={(v) => authMethod.mutate({ requireMfa: v })}
               />
+              <DeviceKeysToggle readOnly={readOnly} />
               {settings.data.requireSsoOnly && !anyProviderConfigured && (
                 <Alert variant="warning">
                   <ShieldAlert />

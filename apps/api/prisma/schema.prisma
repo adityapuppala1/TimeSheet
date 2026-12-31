@@ -528,7 +528,7 @@ model Session {
   /// before the column existed — they keep the expiring cookie they always had. Security audit #14.
   rememberMe          Boolean?
   /// How this session was established: "PASSWORD" for password sign-in, "SSO_GOOGLE", "SSO_MICROSOFT",
-  /// "SSO_SAML" or "SSO_LDAP" for the others. NULL for every row from before that was written down. The
+  /// "SSO_SAML" or "SSO_LDAP" for the others, "DEVICE_KEY" for a phone's key (services/session-method.ts: held like PASSWORD). NULL for every row from before that was written down. The
   /// mustChangePassword gate (middleware/auth.ts) applies only to PASSWORD sessions — an SSO sign-in
   /// never used the password an admin set.
   authMethod          String?   @db.VarChar(16)
@@ -12682,4 +12682,54 @@ model PushDevice {
   @@index([userId])
   @@index([sessionId])
   @@index([browserId])
+}
+
+/// Sign in with fingerprint or face: may people add keys? One row, or none, which means yes.
+model DeviceKeySettings {
+  id          String   @id @default("global")
+  enabled     Boolean  @default(true)
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+}
+
+/// The public half of a key that a phone keeps in its hardware (services/device-keys/).
+model DeviceKey {
+  id            String    @id @db.VarChar(36)
+  userId        String    @db.VarChar(191)
+  /// APP_ANDROID or APP_IOS. A passkey of a browser would be another one.
+  kind          String    @db.VarChar(16)
+  name          String    @db.VarChar(60)
+  /// X.509 SubjectPublicKeyInfo of an EC P-256 key, base64.
+  publicKey     String    @db.Text
+  publicKeyHash String    @unique @db.Char(64)
+  /// The address it was added at. It signs in nowhere else.
+  origin        String    @db.VarChar(255)
+  /// Added with a code of the second step, so it counts as both.
+  withCode      Boolean
+  /// mfa.service.ts, signInStamp, of when it was added: a new password or second step makes it worthless.
+  stamp         String    @db.VarChar(64)
+  createdAt     DateTime  @default(now())
+  lastUsedAt    DateTime?
+  removedAt     DateTime?
+  /// PERSON, ADMIN, SIGN_IN (a new password, address or second step) or STALE.
+  removedWhy    String?   @db.VarChar(16)
+
+  @@index([userId, removedAt])
+  @@index([removedAt])
+}
+
+/// A question that waits for its answer. The id is the SHA-256 of what is to be signed; the answer deletes the row.
+model DeviceKeyChallenge {
+  id        String   @id @db.Char(64)
+  /// add or sign-in
+  purpose   String   @db.VarChar(16)
+  keyId     String   @db.VarChar(36)
+  /// Only of `add`: who asked, in which session, and what they proved.
+  userId    String?  @db.VarChar(191)
+  sessionId String?  @db.VarChar(191)
+  withCode  Boolean  @default(false)
+  stamp     String?  @db.VarChar(64)
+  expiresAt DateTime
+
+  @@index([expiresAt])
 }

@@ -313,7 +313,7 @@ export async function returnHrExpense(actor: HrHiringActor, id: string, body: un
     await tx.hrExpenseClaim.update({ where: { id }, data: { ...MOVED, status: "REJECTED", returnedAt: new Date(), returnedById: actor.id, returnNote: note }, select: { id: true } });
     await auditClaim(tx, actor, "returned", row);
   });
-  tellHrExpense(before.personId, before, "RETURNED");
+  tellHrExpense(before.personId, { ...before, note }, "RETURNED");
 
   return getHrExpenseAfterReturn(actor, id);
 }

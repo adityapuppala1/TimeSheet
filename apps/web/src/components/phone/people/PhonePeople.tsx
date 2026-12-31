@@ -15,7 +15,9 @@ import "./people.css";
 const LISTS = [
   { to: "/app/people/onboarding", label: "Joining" },
   { to: "/app/people/probation", label: "On trial" },
-  { to: "/app/people/exits", label: "Leaving" }
+  { to: "/app/people/exits", label: "Leaving" },
+  // Where people are added and invited: a super admin looks for that here.
+  { to: "/app/users", label: "Users" }
 ];
 
 export interface PhonePeopleProps {

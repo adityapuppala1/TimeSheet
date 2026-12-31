@@ -260,7 +260,7 @@ export async function requestCompOff(input: { userId: string; workDate: string; 
       category: "leave.requested",
       title: `${person.name} requested comp-off`,
       body: `Worked ${input.workDate} · ${Number(created.days)} day(s)`,
-      link: "/app/attendance?tab=leave-inbox",
+      link: "/app/my-approvals?type=compoff",
       email: requestedEmail({ approverName: r.name, employeeName: person.name, kind: "comp-off request", summary: `Worked ${input.workDate}, ${Number(created.days)} day(s)` }),
       metadata: { compOffRequestId: created.id }
     });
@@ -396,7 +396,7 @@ async function notifyCompOffDecided(
     category: "leave.decided",
     title: `Your comp-off for ${d.workDate} was ${d.approve ? "approved" : "rejected"}`,
     body,
-    link: "/app/attendance?tab=leave",
+    link: "/app/attendance/leave",
     email: await decisionEmail(request.userId, actor, { kind: "comp-off request", approve: d.approve, summary: `Worked ${d.workDate}, ${d.days} day(s)`, note: d.approve ? [body, d.note?.trim()].filter(Boolean).join(" - ") : d.note }),
     metadata: { compOffRequestId: request.id }
   });

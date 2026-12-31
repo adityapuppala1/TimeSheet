@@ -12,10 +12,10 @@ import { WeekDraftPanel } from "../components/WeekDraftPanel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { calculateHours } from "@timesheet/shared";
 import { useEarliestLoggableDate } from "../hooks/use-timesheet-backdate";
-import { AlertTriangle, CalendarClock, Check, ChevronsUpDown, Eraser, Save, Send, Sparkles, Ticket } from "lucide-react";
+import { AlertTriangle, CalendarClock, Check, ChevronsUpDown, CircleAlert, Eraser, Save, Send, Sparkles, Ticket } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm, Controller } from "react-hook-form";
-import { useBlocker } from "react-router";
+import { useBlocker, useLocation } from "react-router";
 import { z } from "zod";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
 import {
@@ -49,6 +49,7 @@ import { plainTextLength } from "../lib/safe-html";
 import { runInBackground } from "../lib/run-in-background";
 import { localDateKey } from "../lib/local-date";
 import { dayTotalFor } from "../lib/day-total";
+import { againEntry, againValues } from "../lib/log-again";
 import { useAuthStore } from "../store/auth";
 import { attendanceApi } from "../services/attendance-api";
 import { dayOffPrompt } from "../lib/day-grid";
@@ -286,6 +287,9 @@ export function Timesheet() {
   }, [hasUnsavedChanges]);
 
   const formRef = useRef<HTMLFormElement>(null);
+  const location = useLocation();
+  /** The reason of the returned entry that is being logged again. */
+  const [returned, setReturned] = useState<string | null>(null);
 
   // The phone design. Its state lives here, above the branch, so that turning the screen loses nothing.
   const phone = usePhoneFrame();
@@ -310,6 +314,22 @@ export function Timesheet() {
     form.setValue("activityType", activityOptions[0].name);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `form` is a stable RHF instance
   }, [activityOptions]);
+
+  // "Log again" on a returned entry. The old values stay the form's defaults, so the filled-in entry counts as unsaved work.
+  useEffect(() => {
+    const again = againEntry(location.state);
+    if (!again) return;
+    form.reset(againValues(again), { keepDefaultValues: true });
+    // Those of an unsaved entry that was just given up.
+    setFiles([]);
+    setReturned(again.rejectionReason ?? "No reason was written.");
+    setPhoneDay(String(again.workDate).slice(0, 10));
+    setViewId(null);
+    setEntryOpen(true);
+    // Used up: a reload must not fill it in a second time. Written past the router, which would ask "discard?" about the entry just filled in.
+    window.history.replaceState({ ...window.history.state, usr: null }, "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per navigation; `form` is a stable RHF instance
+  }, [location.key]);
 
   /**
    * Take the user to the first field that failed validation.
@@ -475,6 +495,7 @@ export function Timesheet() {
     onSuccess: (_data, variables) => {
       runInBackground(queryClient.invalidateQueries({ queryKey: ["timesheets"] }));
       setFiles([]);
+      setReturned(null);
       setEntryOpen(false);
       setPhoneDay(variables.values.workDate);
       setMissedRefusal(null);
@@ -525,6 +546,7 @@ export function Timesheet() {
 
   const clearForm = () => {
     form.reset();
+    setReturned(null);
     setFiles([]);
     setConfirmClear(false);
     toast.info("Form cleared");
@@ -565,6 +587,13 @@ export function Timesheet() {
 
   const pickerFields = (
     <>
+              {returned !== null && (
+                <Alert variant="info">
+                  <CircleAlert />
+                  <AlertTitle>Returned entry, filled in again</AlertTitle>
+                  <AlertDescription>Reason: {returned}</AlertDescription>
+                </Alert>
+              )}
               <section className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
                 <FormField
                   control={form.control}

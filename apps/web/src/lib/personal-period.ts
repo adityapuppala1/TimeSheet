@@ -59,6 +59,15 @@ function countWorkingDays(from: Date, to: Date, workingDays: readonly number[], 
   return count;
 }
 
+/** The range's first day, or the day the person joined when that is later. */
+function owedFrom(start: Date, joinedOn: string | null | undefined): Date {
+  const joined = joinedOn ? isoToLocalDate(joinedOn.slice(0, 10)) : null;
+  return joined && joined > start ? joined : start;
+}
+
+/** When the signed-in person joined ("YYYY-MM-DD"), where their profile says. */
+export const joinDayOf = (user: object | null | undefined): string | undefined => (user as { joinDate?: string | null } | null | undefined)?.joinDate ?? undefined;
+
 /** Rows by `YYYY-MM-DD`, each day's list in clock order. Rows without a usable date are skipped. */
 function groupByDay<Row extends PersonalRow>(rows: Row[]): Map<string, Row[]> {
   const map = new Map<string, Row[]>();
@@ -140,6 +149,8 @@ export interface PersonalPeriodInput<Row extends PersonalRow> {
   /** 7.0.0: how much of a day the person is off (1 = holiday or full-day leave, 0.5 = half-day
    *  leave, 0 = working). Only passed with Attendance & Leave on; absent, nothing changes. */
   dayOff?: (dateKey: string) => number;
+  /** The day the person joined ("YYYY-MM-DD"). Days before it are not owed. Absent: the range counts from its start. */
+  joinedOn?: string | null;
 }
 
 export function summarisePersonalPeriod<Row extends PersonalRow>({
@@ -150,7 +161,8 @@ export function summarisePersonalPeriod<Row extends PersonalRow>({
   userId,
   today = new Date(),
   workingDays = DEFAULT_WORKING_DAYS,
-  dayOff
+  dayOff,
+  joinedOn
 }: PersonalPeriodInput<Row>) {
   const rangeStart = isoToLocalDate(from) ?? isoToLocalDate(localDateKey(today))!;
   const rangeEnd = isoToLocalDate(to) ?? rangeStart;
@@ -226,7 +238,7 @@ export function summarisePersonalPeriod<Row extends PersonalRow>({
     dayCount,
     /** Working days from the range's start to today (or to its end, if that is earlier) — what the
      *  target scales against. Counting the days still to come would make every Thursday look behind. */
-    workingDaysToDate: countWorkingDays(rangeStart, rangeEnd < todayLocal ? rangeEnd : todayLocal, workingDays, dayOff),
+    workingDaysToDate: countWorkingDays(owedFrom(rangeStart, joinedOn), rangeEnd < todayLocal ? rangeEnd : todayLocal, workingDays, dayOff),
     daysLogged: daysLogged.size,
     people: people.size,
     loggedHours,

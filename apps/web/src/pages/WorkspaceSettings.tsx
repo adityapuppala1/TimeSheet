@@ -294,7 +294,7 @@ export function WorkspaceSettingsPage() {
   const keep = (value: string, className = "") =>
     kept.has(value) ? { forceMount: true as const, className: `${className} data-[state=inactive]:hidden`.trim() } : { className: className || undefined };
   const description = isSuperAdmin
-    ? "Tune workspace-wide reminders, notification channels, and BCC behavior. Changes apply to everyone."
+    ? "How this workspace works: its features, rules, reminders and looks. Changes apply to everyone."
     : "Attendance, leave and People (HR) for this workspace. Changes apply to everyone. A super admin runs the other settings.";
 
   return (

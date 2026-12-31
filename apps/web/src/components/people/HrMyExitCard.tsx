@@ -86,7 +86,7 @@ export function HrMyExitCard() {
           <div className="grid min-w-0 gap-1 rounded-xl border border-border bg-muted/30 p-3 text-sm">
             <p className="break-words font-medium">{exitTypeLabel(exit.type)}</p>
             <p className="break-words">{exitDayLine(exit)}</p>
-            <p className="break-words text-muted-foreground">{noticeLine(exit.noticeDays, exit.policyLastDay)}</p>
+            <p className="break-words text-muted-foreground">{noticeLine(exit.noticeDays, exit.status === "SUBMITTED" ? exit.policyLastDay : null)}</p>
             {exit.reason && (
               <p className="whitespace-pre-wrap break-words">
                 <span className="font-medium">Your reason: </span>

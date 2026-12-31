@@ -63,6 +63,7 @@ beforeEach(async () => {
   vi.mocked(client.session.updateMany).mockResolvedValue({ count: 1 } as never);
   vi.mocked(client.session.create).mockImplementation((async ({ data }: { data: Record<string, unknown> }) => ({ id: SID, ...data })) as never);
   client.session.findFirst = vi.fn().mockResolvedValue(null);
+  client.deviceKey = { updateMany: vi.fn().mockResolvedValue({ count: 0 }) };
   client.passwordResetToken = {
     create: vi.fn(async ({ data }: { data: unknown }) => data),
     count: vi.fn().mockResolvedValue(0),

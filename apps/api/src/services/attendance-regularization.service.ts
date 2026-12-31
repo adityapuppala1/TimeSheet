@@ -259,7 +259,7 @@ export async function requestRegularization(input: RegularizationInput) {
       category: "leave.requested",
       title: `${person.name} asked to correct their attendance`,
       body: `For ${input.workDate}`,
-      link: "/app/attendance/team",
+      link: "/app/my-approvals?type=correction",
       email: requestedEmail({ approverName: r.name, employeeName: person.name, kind: "attendance correction", summary: `For ${input.workDate}` }),
       metadata: { regularizationRequestId: created.id }
     });

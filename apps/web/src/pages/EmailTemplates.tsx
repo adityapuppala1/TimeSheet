@@ -149,7 +149,8 @@ function sampleFor(key: string): Record<string, string> {
       date: "2026-05-27",
       project: "HICS Operations Platform",
       reviewer: "Mira Kapoor",
-      reason: "Activity should be 'Bug Fixing'."
+      reason: "Activity should be 'Bug Fixing'.",
+      entryId: "0b9f6c1e-4d2a-4f57-9a3c-1f2e8d7b6a45"
     },
     "sla.breach": {
       managerName: "Mira Kapoor",

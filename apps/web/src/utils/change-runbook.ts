@@ -12,3 +12,12 @@ export function canWorkRunbook(change: { state: string; canEdit: boolean }, isPa
   if (change.state === "CLOSED") return false;
   return change.canEdit || isParty;
 }
+
+/**
+ * Which lifecycle moves to offer this person: the API's rule for `POST /changes/:id/transition`. It needs `changes:write` and
+ * `mayWorkOnChange`, that is the requester, the implementer (`isParty`) or a change manager (`canEdit` stays true for them).
+ * Being the approver is not enough.
+ */
+export function movesOffered<T>(change: { canEdit: boolean }, isParty: boolean, canWrite: boolean, legal: T[]): T[] {
+  return canWrite && (change.canEdit || isParty) ? legal : [];
+}

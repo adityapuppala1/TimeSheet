@@ -39,8 +39,8 @@ import java.util.Collections;
 /**
  * One workspace: its own web app, at its own address, in a plain web view.
  *
- * SECURITY. This web view is not Capacitor's: no plugin and no bridge exists here. The one thing a page can reach is TimeSphereFiles (FileSaver), which
- * takes files and is given by the web view to this one origin. The page can't leave the origin (WorkspaceWebClient), read files of the phone, load
+ * SECURITY. This web view is not Capacitor's: no plugin and no bridge exists here. A page can reach two things, which the web view
+ * gives to this one origin: TimeSphereFiles (FileSaver) takes files, TimeSphereKey (PhoneKey) signs in after a finger or a face. The page can't leave the origin (WorkspaceWebClient), read files of the phone, load
  * unencrypted parts into an encrypted page, or use the camera or the location without the person's yes (WorkspaceChromeClient).
  */
 public class WorkspaceActivity extends AppCompatActivity {
@@ -57,6 +57,7 @@ public class WorkspaceActivity extends AppCompatActivity {
     private String workspace;
     private WebView web;
     private FileSaver saver;
+    private PhoneKey key;
     private View problem;
     private ProgressBar progress;
     private WorkspaceChromeClient chrome;
@@ -143,6 +144,8 @@ public class WorkspaceActivity extends AppCompatActivity {
         web.setWebChromeClient(chrome);
         web.setDownloadListener((url, agent, header, type, length) -> saver.onDownload(url, type));
         saver.listen(web);
+        key = new PhoneKey(this, workspace);
+        key.listen(web);
         sayWhetherLocationIsAllowed(web);
     }
 
@@ -250,6 +253,7 @@ public class WorkspaceActivity extends AppCompatActivity {
     /** Another page begins. What the one before asked for is not to be answered any more. */
     void pageStarted() {
         chrome.closeQuestion();
+        key.closeQuestion();
     }
 
     void pageLoaded(boolean well) {
@@ -350,6 +354,7 @@ public class WorkspaceActivity extends AppCompatActivity {
     protected void onDestroy() {
         if (web != null) {
             chrome.close(isFinishing());
+            key.closeQuestion();
             saver.close(isFinishing());
             ((ViewGroup) web.getParent()).removeView(web);
             web.destroy();

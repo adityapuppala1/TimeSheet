@@ -37,6 +37,12 @@ vi.mock("../../src/services/push/subject-record.js", async (importOriginal) => {
   const rows = [{ device: "Chrome on Android", addedAt: "2027-01-01T00:00:00.000Z", lastNotifiedAt: null }];
   return { ...actual, pushForExport: async (edition: "self" | "hr", userId: string) => (edition === "hr" ? actual.pushForExport(edition, userId) : { rows, note: "Names in chat notifications: hidden." }) };
 });
+/** The same: tests/integration/device-keys. */
+vi.mock("../../src/services/device-keys/subject-record.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/services/device-keys/subject-record.js")>();
+  const rows = [{ device: "Pixel 8", addedAt: "2027-01-01T00:00:00.000Z", lastUsedAt: null, removedAt: null }];
+  return { ...actual, deviceKeysForExport: async (edition: "self" | "hr", userId: string) => (edition === "hr" ? actual.deviceKeysForExport(edition, userId) : { rows, note: null }) };
+});
 /** Opening a chat needs its keys: tests/integration/buddy-upkeep does that on a real database. Here only its place in the file is looked at. */
 vi.mock("../../src/services/buddy/subject-record.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/services/buddy/subject-record.js")>();
@@ -677,6 +683,9 @@ describe("Download my data: the inventory decides every key (D12)", () => {
     expect(sectionOf(await self(), "pushDevices")).toMatchObject({ rows: [{ device: "Chrome on Android" }], note: "Names in chat notifications: hidden." });
     expect(sectionOf(await hrEdition(), "pushDevices")).toMatchObject({ rows: [], note: "Devices and notification choices are never included in this file. The person can download them themselves." });
     expect(svc.HR_EXPORT_SECTIONS.find((d) => d.key === "pushDevices")!.derived).not.toHaveProperty("hr");
+    expect(sectionOf(await self(), "deviceKeys")).toMatchObject({ rows: [{ device: "Pixel 8" }], note: null });
+    expect(sectionOf(await hrEdition(), "deviceKeys")).toMatchObject({ rows: [], note: expect.stringContaining("never included") });
+    expect(svc.HR_EXPORT_SECTIONS.find((d) => d.key === "deviceKeys")!.derived).not.toHaveProperty("hr");
   });
 });
 

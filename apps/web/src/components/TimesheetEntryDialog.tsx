@@ -45,6 +45,7 @@ import {
   X
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router";
 import { activityTypeApi, fileUrl, projectApi, timesheetApi, type TimesheetEntryDetail } from "../services/api";
 import { useTimesheetDecision } from "./useTimesheetDecision";
 import { useAuthStore } from "../store/auth";
@@ -278,6 +279,7 @@ export function TimesheetEntryDialog({
                 </Button>
               )}
               {!query.isError && footerExtras?.(entry)}
+              {!query.isError && entry.status === "REJECTED" && entry.userId === currentUser?.id && <LogAgain entry={entry} />}
               {/* A draft has to be sendable from where it is read — see `canSubmit`. */}
               {!query.isError && canSubmit && (
                 <Button variant="default" disabled={decision.isSubmitting} onClick={() => decision.requestSubmit(entry)}>
@@ -313,6 +315,16 @@ export function TimesheetEntryDialog({
       </DialogContent>
       {decision.dialogs}
     </Dialog>
+  );
+}
+
+/** A returned entry cannot be changed, so this starts a new one that says what it said. */
+function LogAgain({ entry }: Readonly<{ entry: TimesheetEntryDetail }>) {
+  const navigate = useNavigate();
+  return (
+    <Button onClick={() => void navigate("/app/timesheet", { state: { again: entry } })}>
+      <RotateCcw className="h-4 w-4" />Log again
+    </Button>
   );
 }
 
@@ -605,7 +617,8 @@ function EntryEditForm({
       onSaved();
       onDone();
       toast.success("Entry updated", {
-        description: "The change is in the audit log, and the person who logged it has been told."
+        // Nobody is told about their own change.
+        description: entry.userId === currentUser?.id ? "The change is in the audit log." : "The change is in the audit log, and the person who logged it has been told."
       });
       buzz("done");
     },

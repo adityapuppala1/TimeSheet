@@ -38,6 +38,7 @@ const TEMPLATE_KEY = "hr.exit";
 const PERSON_LINK = "/app/profile";
 const TEAM_LINK = "/app/team";
 const HR_LIST_PATH = "/app/people/exits";
+const EXIT_WORK_PATH = "/app/exit-work";
 
 type Audience = "person" | "manager" | "hr";
 interface Recipient {
@@ -109,13 +110,19 @@ const COPY_RULES: Record<HrExitNoticeEvent, CopyRule> = {
   }
 };
 
-function linkOf(audience: Audience, exitId: string): string {
+/** After the exit is accepted the manager has work on it (clearance, handover), on the exit's own page. Before that, and once it is off, the page does not open. */
+const HAS_EXIT_WORK: ReadonlySet<HrExitNoticeEvent> = new Set(["accepted", "last_day_changed", "completed"]);
+
+function linkOf(event: HrExitNoticeEvent, audience: Audience, exitId: string): string {
   if (audience === "person") return PERSON_LINK;
-  return audience === "manager" ? TEAM_LINK : `${HR_LIST_PATH}/${exitId}`;
+  if (audience === "hr") return `${HR_LIST_PATH}/${exitId}`;
+  return HAS_EXIT_WORK.has(event) ? `${EXIT_WORK_PATH}/${exitId}` : TEAM_LINK;
 }
 
 function copyFor(event: HrExitNoticeEvent, audience: Audience, f: ExitFacts): Copy | null {
-  const make: Make = (title, body) => ({ title, body, link: linkOf(audience, f.id), email: EMAIL_BY_AUDIENCE[audience] });
+  const link = linkOf(event, audience, f.id);
+  const email = audience === "manager" ? { ...MANAGER_EMAIL, path: link } : EMAIL_BY_AUDIENCE[audience];
+  const make: Make = (title, body) => ({ title, body, link, email });
   return COPY_RULES[event](audience, f, make);
 }
 

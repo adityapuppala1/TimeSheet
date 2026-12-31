@@ -44,6 +44,7 @@ import { MyAbsenceCard } from "./AbsenceInsights";
 import { MyLapseForecastLine } from "./LeaveLiability";
 import { CardError, SectionCard, todayKey } from "./attendance-ui";
 import { leaveColour, useLeaveBalances, useLeaveEnabled, useMyHolidays } from "./use-leave";
+import { NextYearLeave } from "./NextYearLeave";
 import { usePhoneFrame } from "../../lib/phone-look";
 import { PhoneHead } from "../phone/kit";
 import { DayDetail } from "../phone/time/DayDetail";
@@ -423,6 +424,7 @@ function BalancesCard() {
           ))}
         </div>
       )}
+      <NextYearLeave />
       {q.data && q.data.balances.length > 0 && <MyLapseForecastLine className="mt-2" />}
       {q.data && q.data.balances.length > 0 && <BalanceHistory />}
       <Button asChild className="min-h-[44px] w-full">
@@ -496,7 +498,7 @@ export function MyAttendanceView({ phoneTabs }: Readonly<{ phoneTabs?: ReactNode
   // A week either side, so the week bar and the needs-attention list work from the same read.
   const from = addDayKeys(bounds.from, -7);
   const to = addDayKeys(bounds.to, 7);
-  const history = useQuery({ queryKey: ["attendance", "me", "history", from, to], queryFn: () => attendanceTeamApi.myHistory(from, to) });
+  const history = useQuery({ queryKey: ["attendance", "me", "history", from, to], queryFn: () => attendanceTeamApi.myHistory(from, to), refetchOnMount: "always" });
   const week = weekDays(today);
   const weekQ = useQuery({ queryKey: ["attendance", "analytics", "me", week[0], week[6]], queryFn: () => attendanceAnalyticsApi.me(week[0], week[6]) });
   const expectedQ = useQuery({ queryKey: ["leave", "expected-hours", week[0], week[6]], queryFn: () => leaveApi.expectedHours(week[0], week[6]), enabled: leaveOn });

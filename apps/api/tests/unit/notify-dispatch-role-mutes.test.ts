@@ -91,6 +91,18 @@ describe("dispatchNotification — per-role email suppression", () => {
     expect(client.notification.create).toHaveBeenCalledTimes(1);
   });
 
+  it("a receipt for one's own act is an email without a bell row", async () => {
+    const client = createFakeTenantClient();
+    vi.mocked(client.user.findUnique).mockResolvedValue(recipient("MANAGER") as never);
+    vi.mocked(client.globalNotificationSettings.upsert).mockResolvedValue(baseSettings(null) as never);
+
+    await runInTenant(client, () => dispatchNotification({ ...EMAIL_ARGS, emailOnly: true }));
+    await flush();
+
+    expect(client.notification.create).not.toHaveBeenCalled();
+    expect(sendMail).toHaveBeenCalledTimes(1);
+  });
+
   it("THE FIX: sends the email when a second held role is unmuted, even though the primary role is muted", async () => {
     const client = createFakeTenantClient();
     // A SUPER_ADMIN who is also granted MANAGER — the exact reported scenario.

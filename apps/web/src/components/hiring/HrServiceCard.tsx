@@ -13,6 +13,7 @@ import {
   HR_SERVICE_ERRORS,
   HR_SERVICE_OUTCOME_LABELS,
   HR_SERVICE_STATUS_LABELS,
+  permissions,
   type HrServiceItem,
   type HrServiceKind,
   type HrServicePanel,
@@ -27,6 +28,7 @@ import { runInBackground } from "../../lib/run-in-background";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { HR_HIRING_KEY } from "../../services/hr-hiring-api";
 import { HR_SERVICES_KEY, hrServicesApi } from "../../services/hr-services-api";
+import { useAuthStore } from "../../store/auth";
 import { errorStatus, useHrWrite } from "../joining/use-hr-write";
 import { HrConfirmDialog, HrLoadError } from "../people/hr-org-ui";
 import { Badge, type BadgeProps } from "../ui/badge";
@@ -93,7 +95,10 @@ export const useHrServicesOn = (): boolean => useHrmsStatus()?.enabled.connector
 type Sheet = { kind: "start"; by: "HAND" | "SERVICE" } | { kind: "send" } | { kind: "finish" | "upload" | "cancel" | "withdrawn"; item: HrServiceItem } | null;
 
 export function HrServiceCard({ kind, id }: Readonly<{ kind: HrServiceKind; id: string }>) {
-  const on = useHrServicesOn();
+  const held = useAuthStore((s) => s.user?.permissions);
+  // The server's own rule for checks (mayDoChecks): without both rights the question is only refused, so it is not asked.
+  const mayAsk = kind !== "BACKGROUND_CHECK" || [permissions.HR_MANAGE, permissions.HR_DOCUMENTS_SENSITIVE].every((p) => held?.includes(p));
+  const on = useHrServicesOn() && mayAsk;
   const key = [...HR_SERVICES_KEY, kind, id];
   const q = useQuery({
     queryKey: key,

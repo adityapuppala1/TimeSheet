@@ -10,7 +10,7 @@ import { revealProps } from "../people/ui";
 const SELF_WORDS = { NONE: "Self review not started", DRAFT: "Self review started", SUBMITTED: "Self review in" } as const;
 const REVIEW_WORDS = { NONE: "Review not started", DRAFT: "Review started", SUBMITTED: "Review submitted" } as const;
 
-export function HrEntryRows({ rows, showReviewer, showCycle, extra }: Readonly<{ rows: HrPerfEntryRow[]; showReviewer?: boolean; showCycle?: boolean; extra?: (row: HrPerfEntryRow) => ReactNode }>) {
+export function HrEntryRows({ rows, asReviewer, showReviewer, showCycle, extra }: Readonly<{ rows: HrPerfEntryRow[]; asReviewer?: boolean; showReviewer?: boolean; showCycle?: boolean; extra?: (row: HrPerfEntryRow) => ReactNode }>) {
   return (
     <ul className="grid min-w-0 gap-2">
       {rows.map((r, i) => (
@@ -24,7 +24,7 @@ export function HrEntryRows({ rows, showReviewer, showCycle, extra }: Readonly<{
           </Link>
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {r.state !== "ACTIVE" && <Badge variant="secondary">{HR_PERF_ENTRY_STATE_LABELS[r.state]}</Badge>}
-            {r.goals && <Badge variant={SHEET_VARIANT[r.goals]}>{`Goals: ${HR_PERF_SHEET_STATUS_LABELS[r.goals]}`}</Badge>}
+            {r.goals && <Badge variant={SHEET_VARIANT[r.goals]}>{`Goals: ${asReviewer && r.goals === "SUBMITTED" ? "Waiting for you" : HR_PERF_SHEET_STATUS_LABELS[r.goals]}`}</Badge>}
             {r.goalChangeWaiting && <Badge variant="warning">Goal change waiting</Badge>}
             {r.self && <Badge variant={r.self === "SUBMITTED" ? "success" : "muted"}>{SELF_WORDS[r.self]}</Badge>}
             <Badge variant={r.review === "SUBMITTED" ? "success" : "muted"}>{REVIEW_WORDS[r.review]}</Badge>

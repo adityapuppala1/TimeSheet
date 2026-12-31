@@ -13,7 +13,7 @@
  * MOTION: the Done check is opacity + transform only, and static under prefers-reduced-motion.
  */
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { AlertCircle, CalendarX2, CheckCircle2, Circle, Clock, Loader2, LogOut, MapPin, Plane, ScanFace, X } from "lucide-react";
 import { durationText, minutesLate } from "../lib/attendance-status";
 import { buzz } from "../lib/phone-motion";
@@ -65,6 +65,12 @@ export function useMyToday() {
     staleTime: 60_000,
     retry: false
   });
+}
+
+/** After a punch, answered or not, everything that shows the day is asked for again. */
+function refetchDay(queryClient: QueryClient) {
+  runInBackground(queryClient.invalidateQueries({ queryKey: ["attendance", "me"] }));
+  runInBackground(queryClient.invalidateQueries({ queryKey: ["attendance", "day-grid"] }));
 }
 
 function getPosition(): Promise<GeolocationPosition> {
@@ -230,8 +236,7 @@ export function usePunchOut(onChanged?: () => void) {
             .catch(() => undefined)
         );
       }
-      runInBackground(queryClient.invalidateQueries({ queryKey: MY_TODAY_QUERY_KEY }));
-      runInBackground(queryClient.invalidateQueries({ queryKey: ["attendance", "me"] }));
+      refetchDay(queryClient);
       onChanged?.();
     },
     onError: (err: unknown) => toast.error("Could not punch out", { description: (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? "Try again." })
@@ -454,6 +459,14 @@ export function PunchInSteps({
     onPhaseChange?.(next);
   };
 
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
+
   const steps = today.steps ?? [];
   const wantsLocation = steps.includes("LOCATION");
   const wantsFace = steps.includes("FACE");
@@ -468,13 +481,17 @@ export function PunchInSteps({
       setSiteLabel(result.record.siteLabel ?? null);
       setPhase("done");
       buzz("done");
-      runInBackground(queryClient.invalidateQueries({ queryKey: MY_TODAY_QUERY_KEY }));
+      // The sheet may have gone while the answer was on its way; it must not be silent about it.
+      if (!shown.current) toast.success("Punched in");
     },
     onError: (err: unknown) => {
       const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       setError(message ?? "Could not punch in. Please try again.");
       setPhase("ready");
-    }
+      if (!shown.current) toast.error("Could not punch in", { description: message ?? "Please try again." });
+    },
+    // Also after a failure: an answer that never arrived may still have been recorded.
+    onSettled: () => refetchDay(queryClient)
   });
 
   const afterLocation = () => {
@@ -711,7 +728,9 @@ export function PunchInController() {
 
   // Without punch-in there is nothing to wait for: null, so the tour and the face prompt are not held back.
   const punchAllowed = useModuleAllowed("attendance.punch");
-  const data = today.isError || !punchAllowed ? null : today.data;
+  // A refetch that failed must not take away a sheet somebody is punching in with.
+  const inUse = activePhase !== "ready" || reopenRequested;
+  const data = !punchAllowed || (today.isError && !inUse) ? null : today.data;
   const decision = decidePunchIn({
     today: data,
     onboardingBlocked,

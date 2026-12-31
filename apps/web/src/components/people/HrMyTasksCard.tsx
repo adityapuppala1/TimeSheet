@@ -5,7 +5,10 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import type { HrChecklistTaskView } from "@timesheet/shared";
+import { Link } from "react-router";
+import type { HrChecklistTaskView, HrMyChecklistTask } from "@timesheet/shared";
+import { myDocumentPath } from "../../lib/joining-tasks";
+import { useAuthStore } from "../../store/auth";
 import { checklistKindOffBanner, checklistKindOn } from "../../lib/hr-checklists";
 import { useHrmsStatus } from "../../lib/use-hrms";
 import { useChecklistTaskActions, type ChecklistNoteMode, type ChecklistRowAction } from "../../lib/use-checklist-actions";
@@ -17,11 +20,22 @@ import { HrChecklistNoteDialog } from "./HrChecklistNoteDialog";
 import { HrChecklistTaskRow } from "./HrChecklistTaskRow";
 import { ChecklistActionLink } from "../joining/ChecklistActionLink";
 
+function uploadLink(item: HrMyChecklistTask, userId: string | undefined) {
+  const to = myDocumentPath(item, userId);
+  if (!to) return undefined;
+  return (
+    <Link to={to} className="focus-ring inline-flex min-h-[44px] items-center rounded text-sm font-medium text-primary underline-offset-2 hover:underline">
+      Upload it
+    </Link>
+  );
+}
+
 export function HrMyTasksCard() {
   const status = useHrmsStatus();
   const enabled = Boolean(status?.enabled.core);
   const query = useQuery({ queryKey: hrMyChecklistTasksKey, queryFn: hrChecklistsApi.myTasks, enabled });
   const { run, busyTaskId } = useChecklistTaskActions();
+  const userId = useAuthStore((s) => s.user?.id);
   const [note, setNote] = useState<{ mode: ChecklistNoteMode; task: HrChecklistTaskView } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const items = query.data?.items ?? [];
@@ -66,7 +80,7 @@ export function HrMyTasksCard() {
         ))}
         <ul className="grid min-w-0 gap-2">
           {items.map((item) => (
-            <HrChecklistTaskRow key={item.task.id} task={item.task} mode="mine" subject={item.subject} kind={item.kind} busy={busyTaskId !== null} readOnly={!checklistKindOn(status, item.kind)} onAction={onAction} actionLink={item.task.action ? <ChecklistActionLink action={item.task.action} subject={item.subject} mode="mine" /> : undefined} />
+            <HrChecklistTaskRow key={item.task.id} documentLink={uploadLink(item, userId)} task={item.task} mode="mine" subject={item.subject} kind={item.kind} busy={busyTaskId !== null} readOnly={!checklistKindOn(status, item.kind)} onAction={onAction} actionLink={item.task.action ? <ChecklistActionLink action={item.task.action} subject={item.subject} mode="mine" /> : undefined} />
           ))}
         </ul>
       </CardContent>

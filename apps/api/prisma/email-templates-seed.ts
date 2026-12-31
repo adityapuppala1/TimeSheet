@@ -291,8 +291,8 @@ export const SEED_TEMPLATES: Record<string, SeedTemplate> = {
         heading("Action required — entry rejected"),
         lead("Hi {{name}}, your entry for <strong>{{date}}</strong> on <strong>{{project}}</strong> was rejected by <strong>{{reviewer}}</strong>."),
         calloutBox("Reason", "{{reason}}", COLORS.destructive),
-        para("Open the entry, apply the fix, and resubmit. It'll re-enter the approval queue immediately."),
-        button("Fix and resubmit", "{{appUrl}}/app/history", COLORS.destructive),
+        para("The entry stays as a record of the decision and cannot be changed. Log the hours again with the fix: the new entry goes to your reviewer."),
+        button("See the entry", "{{appUrl}}/app/history?entry={{entryId}}", COLORS.destructive),
         muted("If you think this rejection was a mistake, reply to this email or contact {{reviewer}} directly.")
       ].join("\n")
     })

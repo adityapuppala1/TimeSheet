@@ -81,6 +81,7 @@ beforeEach(async () => {
   vi.mocked(client.user.findUniqueOrThrow).mockResolvedValue(userRow() as never);
   vi.mocked(client.session.update).mockResolvedValue({} as never);
   // changePassword voids outstanding reset links; the fake client has no such table of its own.
+  client.deviceKey = { updateMany: vi.fn().mockResolvedValue({ count: 0 }) };
   client.passwordResetToken = { updateMany: vi.fn().mockResolvedValue({ count: 0 }) };
 });
 

@@ -77,6 +77,7 @@ beforeEach(() => {
     },
     session: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) },
     passwordResetToken: { findMany: vi.fn(async () => []), updateMany: vi.fn(async () => ({ count: 0 })) },
+    deviceKey: { updateMany: vi.fn(async () => ({ count: 0 })) },
     // The password write re-checks the target under its row lock (user.controller.ts#writeUnderActOnLock).
     $queryRaw: vi.fn().mockResolvedValue([]),
     $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn(client))

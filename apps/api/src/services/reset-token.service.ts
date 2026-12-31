@@ -26,6 +26,7 @@ import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { nanoid } from "nanoid";
 import { prisma } from "../config/prisma.js";
+import { endDeviceKeys } from "./device-keys/end.js";
 import { signInTransaction } from "./sign-in-people.js";
 import { constantTimeEqual, verifyTokenHash } from "../utils/security.js";
 
@@ -119,7 +120,10 @@ export async function findLiveResetToken(rawToken: string): Promise<ResetTokenRo
  * Voids every outstanding link for one person. Called in the transaction of every change of a password
  * or an address, whoever makes it: a link sent before the change must not still work after it. A link
  * that the same action sends is made afterwards.
+ *
+ * The keys of the person's phones (device-keys/) end here for the same reason and at the same moment: they stand for the password they were added with.
  */
-export async function voidOutstandingResetTokens(userId: string, client: Pick<typeof prisma, "passwordResetToken"> = prisma) {
+export async function voidOutstandingResetTokens(userId: string, client: Pick<typeof prisma, "passwordResetToken" | "deviceKey"> = prisma) {
+  await endDeviceKeys(client, userId);
   return client.passwordResetToken.updateMany({ where: { userId, usedAt: null }, data: { usedAt: new Date() } });
 }

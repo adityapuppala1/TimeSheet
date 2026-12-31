@@ -64,6 +64,7 @@ final class WorkspacePlugin: CAPInstancePlugin, CAPBridgedPlugin {
             return
         }
         WorkspaceStore.remove(origin)
+        PhoneKey.forget(origin)
         // Of all workspaces: a file does not say where it is from, and none is waiting for a decision while this page is on the screen.
         FileShelf.app.clear()
         DispatchQueue.main.async {

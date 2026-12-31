@@ -8,7 +8,7 @@ import { as, code, ctx, DES, ENG, FREE_TEXT, gate, leave, org, POS, refused, REQ
 vi.mock("../../src/services/hrms-settings.service.js", async () => (await import("../helpers/hr-hiring-world.js")).hrmsSettingsMock());
 vi.mock("../../src/services/hr-organisation/ai-features.js", () => ({ isHrJobDescriptionOn: async () => false, draftHrJobDescriptionWithAi: vi.fn() }));
 vi.mock("../../src/services/plan-limits.service.js", async (original) => ({ ...(await original<object>()), getSubModuleDenies: async () => [] }));
-const sent = vi.hoisted(() => [] as { userId: string; category: string; title: string; body: string; link?: string }[]);
+const sent = vi.hoisted(() => [] as { userId: string; category: string; title: string; body: string; link?: string; email?: { fallback: { html: string } } }[]);
 vi.mock("../../src/services/notify.service.js", () => ({
   dispatchNotification: vi.fn(async (n: (typeof sent)[number]) => {
     sent.push(n);
@@ -362,7 +362,7 @@ describe("the inbox (D12)", () => {
   it("tells the next approver, then the requester and whoever sent it, with the code and title only", async () => {
     const { id, requestId } = await submitted("hal");
     await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ userId: "mira", category: "hr.approval_waiting", title: "REQ-0001 is waiting for your approval", body: "Requisition REQ-0001, Backend engineer, is waiting for your approval.", link: "/app/my-approvals" });
+    expect(sent[0]).toMatchObject({ userId: "mira", category: "hr.approval_waiting", title: "REQ-0001 is waiting for your approval", body: "Requisition REQ-0001, Backend engineer, is waiting for your approval.", link: `/app/hiring/requisitions/${id}` });
     await decide("mira", requestId, "REJECT", undefined, "a private note");
     await vi.waitFor(() => expect(sent).toHaveLength(3));
     expect(sent.slice(1).map((n) => [n.userId, n.category, n.title, n.link]).sort()).toEqual([
@@ -373,6 +373,14 @@ describe("the inbox (D12)", () => {
 });
 
 describe("a position's approval", () => {
+  it("the notice and its email open the position over My approvals", async () => {
+    const { id } = await run(() => positions.createHrPosition(as("hal"), { ...POS, designationId: DES }));
+    await run(() => positions.submitHrPosition(as("hal"), id));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].link).toBe(`/app/my-approvals?position=${id}`);
+    expect(sent[0].email?.fallback.html).toContain(`/app/my-approvals?position=${id}"`);
+  });
+
   it("opens it; a rejection returns it to a draft that can be sent again", async () => {
     const { id } = await run(() => positions.createHrPosition(as("hal"), { ...POS, designationId: DES }));
     const first = await run(() => positions.submitHrPosition(as("hal"), id));

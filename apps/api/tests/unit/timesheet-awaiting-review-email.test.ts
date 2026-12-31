@@ -170,8 +170,10 @@ for (const [label, send] of Object.entries(routes)) {
       expect(html).toBe("<p>Ava &lt;b&gt;Author&lt;/b&gt; &amp; Co on Apollo &lt;script&gt;</p>");
     });
 
-    it("leaves the employee's receipt as it was", async () => {
+    it("keeps the employee's emailed receipt, without a bell row about their own act", async () => {
       await send();
+      expect(toAuthor()?.emailOnly).toBe(true);
+      expect(toManager()?.emailOnly).toBeUndefined();
       expect(toAuthor()?.email?.templateKey).toBe("timesheet.submitted");
     });
   });

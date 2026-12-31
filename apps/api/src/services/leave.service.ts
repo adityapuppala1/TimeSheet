@@ -1204,7 +1204,7 @@ async function notifyApprovers(request: RequestRow, person: { name: string }, fa
       category: "leave.requested",
       title: `${person.name} requested ${vars.leaveType}`,
       body: `${vars.dates} · ${vars.days} day(s)${coverage}`,
-      link: "/app/attendance?tab=leave-inbox",
+      link: "/app/my-approvals?type=leave",
       email: {
         templateKey: "leave.requested",
         vars: { ...vars, approverName: r.name },
@@ -1235,7 +1235,7 @@ async function notifyRequester(request: RequestRow, decision: "approved" | "reje
     category: "leave.decided",
     title: `Your ${vars.leaveType} was ${decision}`,
     body: `${vars.dates} · ${vars.days} day(s)`,
-    link: "/app/attendance?tab=leave",
+    link: "/app/attendance/leave/requests",
     email: {
       templateKey: "leave.decided",
       vars,
@@ -1525,7 +1525,7 @@ async function notifyCancelledByAdmin(
     category: "leave.decided",
     title: `Your ${request.leaveType.name} was cancelled by an administrator`,
     body: `${dates} · ${comment}`,
-    link: "/app/attendance?tab=leave",
+    link: "/app/attendance/leave/requests",
     metadata: { leaveRequestId: request.id }
   });
 }

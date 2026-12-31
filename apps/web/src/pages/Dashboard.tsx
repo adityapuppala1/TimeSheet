@@ -74,7 +74,7 @@ import { DayFillGrid } from "../components/DayFillGrid";
 import { TimesheetEntryDialog } from "../components/TimesheetEntryDialog";
 import { computeTrend, type Trend } from "../lib/trend";
 import { cn } from "../lib/utils";
-import { likeForLikeWindow, periodNote, summarisePersonalPeriod } from "../lib/personal-period";
+import { joinDayOf, likeForLikeWindow, periodNote, summarisePersonalPeriod } from "../lib/personal-period";
 import { isoToLocalDate, localDateKey } from "../lib/local-day";
 import { formatDate, formatHours, formatNumber, formatPercent, NO_VALUE } from "../lib/format";
 import { dashboardAdminTiles } from "../lib/admin-tiles";
@@ -393,13 +393,14 @@ export function Dashboard() {
         from: range.from,
         to: range.to,
         userId: user?.id,
+        joinedOn: joinDayOf(user),
         // The workspace's own working week, so the target to date and "days logged / N" agree with
         // the server's utilisation in a six-day (or Sunday–Thursday) workspace.
         workingDays,
         // 7.0.0: holidays and leave are not days owed (only when the module answers enabled).
         dayOff: dayStatus && user?.id ? (key: string) => dayOffWeight(dayStatus.get(user.id, key)) : undefined
       }),
-    [allForCalendar, previous.data, range.from, range.to, user?.id, workingDays, dayStatus]
+    [allForCalendar, previous.data, range.from, range.to, user, workingDays, dayStatus]
   );
   /** The team view's figures: the timeline's own rows (already role-scoped and range-bounded), with
    *  no owner filter. Never merged with the unscoped `recent` page, which for a manager would add

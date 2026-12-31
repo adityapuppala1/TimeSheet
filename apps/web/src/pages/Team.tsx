@@ -24,6 +24,7 @@ import {
   YAxis
 } from "recharts";
 import { HrTeamExitsCard } from "../components/people/HrTeamExitsCard";
+import { MyJoinersLine } from "../components/joining/MyJoinersLine";
 import { HrProbationReviewsCard } from "../components/people/HrProbationReviewsCard";
 import { HrTeamReviewCard } from "../components/performance/HrPerfCards";
 import { OrgChartTree } from "../components/OrgChartTree";
@@ -367,6 +368,7 @@ export function Team() {
           rest={
             <>
               <IfModule module="organisation.org_chart"><TeamNow noWaiting /></IfModule>
+              <MyJoinersLine />
               <IfModule module="exits.work"><HrTeamExitsCard /></IfModule>
               <IfModule module="probation"><HrProbationReviewsCard /></IfModule>
               <IfModule module="performance.team"><HrTeamReviewCard /></IfModule>
@@ -397,6 +399,7 @@ export function Team() {
       />
 
       <IfModule module="organisation.org_chart"><TeamNow /></IfModule>
+      <MyJoinersLine />
       <IfModule module="exits.work"><HrTeamExitsCard /></IfModule>
       <IfModule module="probation"><HrProbationReviewsCard /></IfModule>
       <IfModule module="performance.team"><HrTeamReviewCard /></IfModule>

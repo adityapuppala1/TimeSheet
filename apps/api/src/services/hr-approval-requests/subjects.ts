@@ -35,8 +35,10 @@ export interface HrApprovalSubjectFacts {
 export interface HrApprovalSubject {
   module: HrmsModule;
   noun: string;
-  /** Where the requester reads the outcome. */
+  /** Where it is read and decided, and where the requester reads the outcome. */
   link: (subjectId: string) => string;
+  /** The requester gets it back to correct: the notice says "was sent back", and why. Only where the requester is the one person told. */
+  sentBack?: boolean;
   /** Locks the subject, before the request row. */
   lock: (tx: Tx, subjectId: string) => Promise<void>;
   /** The subject's own status once the request ended. May refuse, which undoes the decision. `byId`: who ended it, null for the worker. */
@@ -136,6 +138,7 @@ const expense: HrApprovalSubject = {
   module: "expenses",
   noun: "Expense claim",
   link: (id) => `/app/expenses/${id}`,
+  sentBack: true,
   lock: (tx, id) => lockHrExpenseClaim(tx, id),
   settle: (tx, id, end) => settleHrExpenseApproval(tx, id, end),
   concerns: async () => null,

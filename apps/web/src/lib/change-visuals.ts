@@ -79,6 +79,7 @@ export const CHANGE_OUTCOME_TONE: Record<ChangeOutcome, Tone> = {
 
 /** "AWAITING_APPROVAL" → "Awaiting approval". SHOUTING CASE in a table reads as an error state. */
 export function humanizeChange(value: string): string {
+  if (value === "PIR") return "Review after the change";
   const spaced = value.replace(/_/g, " ").toLowerCase();
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
@@ -172,3 +173,20 @@ export const CHANGE_TAB_GROUPS: Array<{ label: string; tabs: Array<{ value: stri
     ]
   }
 ];
+
+export const RISK_NOT_ASSESSED = "Risk not assessed";
+
+/**
+ * Whether the risk score means anything yet. With no question answered it reads 0, which is not "low risk"; a draft that
+ * still owes answers is not assessed either. A list row without the answers is taken as scored.
+ */
+export function riskAssessed(change: { riskScore: number; riskInputs?: unknown; state?: string; blockingForSubmit?: string[] }): boolean {
+  if (change.state === "DRAFT" && change.blockingForSubmit?.some((m) => m.startsWith("Risk assessment"))) return false;
+  if (change.riskScore > 0 || change.riskInputs === undefined) return true;
+  return Object.keys((change.riskInputs ?? {}) as object).length > 0;
+}
+
+/** A server sentence that names a state by its code ("move to pir"), in the page's words. */
+export function changeWords(message: string): string {
+  return message.replace(/\bto pir\b/i, "to the review after the change");
+}

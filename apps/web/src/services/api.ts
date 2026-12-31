@@ -7018,7 +7018,7 @@ export interface ChangeSettingsResponse {
 }
 
 export const changeApi = {
-  list: async (params?: { state?: string; changeKind?: string; riskLevel?: string; projectId?: string; mine?: boolean }) =>
+  list: async (params?: { state?: string; changeKind?: string; riskLevel?: string; projectId?: string; mine?: boolean; awaitingMe?: boolean }) =>
     (await api.get<ChangeRow[]>("/changes", { params })).data,
   metrics: async () => (await api.get<ChangeMetrics>("/changes/metrics")).data,
   get: async (id: string) => (await api.get<ChangeDetail>(`/changes/${id}`)).data,

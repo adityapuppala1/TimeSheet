@@ -159,7 +159,7 @@ export function HrGoalSheet({ entry, onEntry, reload, header }: Readonly<GoalShe
       {header ? header(actions) : <div className="flex min-w-0 justify-end">{actions}</div>}
       {sheet && (
         <p className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-          <Badge variant={SHEET_VARIANT[sheet.status]}>{HR_PERF_SHEET_STATUS_LABELS[sheet.status]}</Badge>
+          <Badge variant={SHEET_VARIANT[sheet.status]}>{sheet.status === "SUBMITTED" && entry.can.decideGoals ? "Waiting for you" : HR_PERF_SHEET_STATUS_LABELS[sheet.status]}</Badge>
           {sheet.note && <span className="min-w-0 break-words text-muted-foreground">{sheet.note}</span>}
         </p>
       )}

@@ -24,6 +24,7 @@ import {
   type HrPerfSettingsInput
 } from "@timesheet/shared";
 import { prisma } from "../../config/prisma.js";
+import { runInBackground } from "../../utils/run-in-background.js";
 import { HR_ORG_PERSON_WHERE } from "../hr-organisation/org-shared.js";
 import { assertHrmsModuleEnabled, isHrmsModuleOn } from "../hrms-settings.service.js";
 import {
@@ -251,13 +252,23 @@ async function insertEntries(tx: Tx, cycleId: string, people: readonly PerfCandi
   }
 }
 
+/** Everybody in the cycle and their reviewers, one notice each, also for somebody who is both. Never whoever opened it. */
+async function tellOfOpening(cycle: { id: string; name: string }, openedById: string): Promise<void> {
+  const entries = await prisma.hrPerfEntry.findMany({ where: { cycleId: cycle.id }, select: { id: true, userId: true, reviewerId: true } });
+  const own = new Map(entries.map((e) => [e.userId, e.id]));
+  const reviews = new Map<string, number>();
+  for (const { reviewerId } of entries) reviews.set(reviewerId, (reviews.get(reviewerId) ?? 0) + 1);
+  const ids = [...new Set([...own.keys(), ...reviews.keys()])].filter((id) => id !== openedById);
+  tellEach(ids.map((userId) => ({ userId, notice: perfNotices.cycleOpened(cycle.name, own.get(userId) ?? null, reviews.get(userId) ?? 0) })));
+}
+
 export async function openPerfCycle(actor: HrPerfActor, id: string, body: unknown): Promise<HrPerfCycleView> {
   assertConfig(actor);
   const { version, people } = hrPerfCycleOpenSchema.parse(body);
   await assertHrmsModuleEnabled("performance");
   const { phases } = (await loadCycle(prisma, id)).config;
   if (phases.PEER !== null || phases.CALIBRATION !== null) await assertPerfAdvanced();
-  await perfTransaction(async (tx) => {
+  const name = await perfTransaction(async (tx) => {
     // The version is compared under the lock, so the steps asked about above are the ones that open.
     const cycle = await lockedCycle(tx, id, "DRAFT", version);
     const settings = await getHrPerfSettings(tx);
@@ -268,7 +279,9 @@ export async function openPerfCycle(actor: HrPerfActor, id: string, body: unknow
     await tx.hrPerfCycle.update({ where: { id: cycle.id }, data: { status: "OPEN", scale: json(scale), competencies: json(usable(settings)), openedById: actor.id, openedAt: new Date(), version: { increment: 1 } }, select: { id: true } });
     await insertEntries(tx, cycle.id, reviewed);
     await auditCycle(tx, actor, "cycle_opened", cycle.id, { people });
+    return cycle.name;
   }, OPENING_TIMEOUT);
+  runInBackground(tellOfOpening({ id, name }, actor.id), "hr-performance");
   return getPerfCycle(actor, id);
 }
 

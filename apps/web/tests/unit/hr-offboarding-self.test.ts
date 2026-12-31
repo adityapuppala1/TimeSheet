@@ -203,6 +203,13 @@ describe("review fixes", () => {
     const err = await hrExportApi.mine("json").catch((e) => e);
     expect(offboardingServerMessage(err)).toBe("Choose JSON or PDF.");
   });
+  it("after acceptance the leaver reads the notice period, not the day it would have given", async () => {
+    serveMine(withExit({ status: "ACCEPTED", lastWorkingDate: "2026-12-31" }));
+    mount(createElement(HrMyExitCard));
+    await flush();
+    expect(text()).toContain("Your notice period is 60 days.");
+    expect(text()).not.toContain("would be");
+  });
   it("the confirm dialog focuses its problem message", async () => {
     serveMine(withExit());
     post.mockRejectedValue({ response: { status: 409, data: { code: "HR_EXIT_DECIDED", message: "This exit was already decided or withdrawn." } } });
@@ -243,6 +250,15 @@ describe("the team card", () => {
     expect(document.querySelector("[role=dialog]")?.textContent).toContain("You're confirming you've seen Asha Test's resignation. HR sets the last day.");
     await click([...document.querySelectorAll("[role=dialog] button")].find((b) => b.textContent === "Accept"));
     expect(post).toHaveBeenCalledWith("/hr/exits/x1/manager-accept", {});
+  });
+  it("an accepted exit shows that, with handover and sign-off, and asks nothing", async () => {
+    serveTeam([{ ...asha, status: "ACCEPTED", lastWorkingDate: "2027-02-14", managerAccepted: true }]);
+    mount(createElement(HrTeamExitsCard));
+    await flush();
+    expect(text()).toContain("Accepted");
+    expect(text()).not.toContain("Resignations to accept");
+    expect(button("Accept")).toBeUndefined();
+    expect([...document.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["/app/exit-work/x1/handover", "/app/exit-work/x1"]);
   });
   it("renders nothing with no items, an error, or offboarding off", async () => {
     for (const [items, on] of [[[], true], [new Error("x"), true], [[asha], false]] as const) {

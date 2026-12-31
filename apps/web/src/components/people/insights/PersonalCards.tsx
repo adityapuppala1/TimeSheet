@@ -65,7 +65,7 @@ export function ForYouCard() {
         <>
           <Lines items={d.items} />
           {d.leave.map((l) => (
-            <Line key={l.type} to="/app/attendance/leave" label={`${l.type} leave left`} count={`${l.days} days`} />
+            <Line key={l.type} to="/app/attendance/leave" label={/leave$/i.test(l.type) ? `${l.type} left` : `${l.type} leave left`} count={`${l.days} days`} />
           ))}
         </>
       )}

@@ -124,7 +124,7 @@ describe("payslips of the reader", () => {
     serve({ "/hr/salary/me/payslips": { items: [] } });
     mount(createElement(PayslipList));
     await flush();
-    expect(text()).toContain("No payslip yet");
+    expect(text()).toContain("Your company has not shared any here yet");
     unmount();
     serve({});
     mount(createElement(PayslipList));

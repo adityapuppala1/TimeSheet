@@ -18,7 +18,7 @@ const HR_TAB: Record<HrChecklistAction, string> = {
   EXIT_LETTERS: "letters"
 };
 
-const OWN: Partial<Record<HrChecklistAction, string>> = { DETAILS: "/app/profile", POLICIES: "/app/profile?tab=policies", ASSETS: "/app/my-assets", ASSETS_BACK: "/app/my-assets" };
+const OWN: Partial<Record<HrChecklistAction, string>> = { DETAILS: "/app/profile?tab=bank-ids", POLICIES: "/app/profile?tab=policies", ASSETS: "/app/my-assets", ASSETS_BACK: "/app/my-assets" };
 
 interface Subject {
   id: string;

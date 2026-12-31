@@ -81,6 +81,7 @@ export * from "./buddy-private.js";
 export * from "./buddy-private-envelope.js";
 export * from "./push.js";
 export * from "./weather.js";
+export * from "./device-keys.js";
 export * from "./access-catalogue.js";
 export * from "./access-rules.js";
 export * from "./plan-access.js";

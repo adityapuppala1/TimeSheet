@@ -149,17 +149,27 @@ export async function askForHrFeedback(i: Pick<HrInterviewRecord, "id" | "roundN
   }
 }
 
-/** Once per interview: in-app only. Never throws. */
-export async function tellRecruiterOfLateFeedback(i: Pick<HrInterviewRecord, "id" | "roundName" | "applicationId">, job: JobFacts): Promise<void> {
+/** In-app only. Never throws. */
+async function tellRecruiter(i: Pick<HrInterviewRecord, "id" | "roundName" | "applicationId">, job: JobFacts, title: string, state: string): Promise<void> {
   try {
     await dispatchInAppToMany({
       userIds: [job.recruiterId],
       category: "hr.hiring_update",
-      title: `Interview feedback for ${job.code} is late`,
-      body: `Feedback for ${job.title}, round ${i.roundName}, is still missing.`,
+      title,
+      body: `Feedback for ${job.title}, round ${i.roundName}, ${state}.`,
       link: `/app/hiring/candidates/${i.applicationId}`
     });
   } catch (error) {
     console.error(`${LOG} the recruiter was not told about interview ${i.id}: ${errorCodeOf(error)}`);
   }
+}
+
+/** Once per interview. */
+export const tellRecruiterOfLateFeedback = (i: Pick<HrInterviewRecord, "id" | "roundName" | "applicationId">, job: JobFacts): Promise<void> =>
+  tellRecruiter(i, job, `Interview feedback for ${job.code} is late`, "is still missing");
+
+/** Each time an interviewer sends theirs. Not to a recruiter who wrote it themselves. For runInBackground. */
+export async function tellRecruiterOfFeedback(i: Pick<HrInterviewRecord, "id" | "roundName" | "applicationId" | "jobId">, writerId: string): Promise<void> {
+  const job = await prisma.hrJob.findUnique({ where: { id: i.jobId }, select: { id: true, code: true, title: true, recruiterId: true } });
+  if (job && job.recruiterId !== writerId) await tellRecruiter(i, job, `Interview feedback for ${job.code} is in`, "was given");
 }

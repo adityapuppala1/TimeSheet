@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { activeTab, barePath, createItems, phoneTabs } from "../../lib/phone-nav";
 import { isApple } from "../../lib/phone-look";
+import { watchTyping } from "../../lib/phone-typing";
 import { cn } from "../../lib/utils";
 import { useAuthStore } from "../../store/auth";
 import { useAskPanel, useAskPanelOffered } from "../ContextualAiPanel";
@@ -124,17 +125,7 @@ function CreateButton({ className, plain = false }: Readonly<{ className?: strin
 /** While somebody types on a touch screen the keyboard needs the room. */
 function useTyping(): boolean {
   const [typing, setTyping] = useState(false);
-  useEffect(() => {
-    if (!window.matchMedia?.("(pointer: coarse)").matches) return;
-    const update = () => setTyping(document.activeElement?.matches("textarea, [contenteditable=true], input:not([type=checkbox], [type=radio], [type=button], [type=range], [type=file])") ?? false);
-    const later = () => setTimeout(update, 60);
-    document.addEventListener("focusin", update);
-    document.addEventListener("focusout", later);
-    return () => {
-      document.removeEventListener("focusin", update);
-      document.removeEventListener("focusout", later);
-    };
-  }, []);
+  useEffect(() => (window.matchMedia?.("(pointer: coarse)").matches ? watchTyping(document, setTyping) : undefined), []);
   return typing;
 }
 

@@ -41,7 +41,7 @@ import {
 import { runInBackground } from "../../lib/run-in-background";
 import { useMediaQuery } from "../../lib/use-media-query";
 import { cn } from "../../lib/utils";
-import { applyPayload, leaveApi, type LeaveHalf, type LeaveRequestRow, type LeaveTypeRow } from "../../services/leave-api";
+import { applyPayload, leaveApi, type LeaveBalances, type LeaveHalf, type LeaveRequestRow, type LeaveTypeRow } from "../../services/leave-api";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -412,6 +412,22 @@ function useLeaveDays(prefill: ReturnType<typeof applyPrefill>) {
   return { start, end, startHalf, endHalf, setStartHalf, setEndHalf, setStartDate, setEndDate, pickDays, fullDays, clear };
 }
 
+/** The balances of the leave year the request starts in: that is the year the days come off. */
+function useBalancesFor(start: string, current: LeaveBalances | undefined): LeaveBalances | undefined {
+  let year: number | undefined;
+  if (start && current) {
+    if (start > current.to) year = current.leaveYear + 1;
+    else if (start < current.from) year = current.leaveYear - 1;
+  }
+  const other = useLeaveBalances(Boolean(year), year);
+  return year ? (other.data ?? current) : current;
+}
+
+/** The chosen type shows what the summary counts from, so the form never names two different balances. */
+export function withPreview(balances: Map<string, number>, typeId: string, before: number | null | undefined, stale = false): Map<string, number> {
+  return stale || before == null ? balances : new Map(balances).set(typeId, before);
+}
+
 /** On a phone, sending ends on a screen of its own that says what comes next. `view` is that screen while it stands. */
 function useSentScreen(phone: boolean, onClose: (() => void) | undefined) {
   const navigate = useNavigate();
@@ -458,7 +474,6 @@ export function ApplyLeave({ onClose }: Readonly<{ /** Phone: "Done" or "Withdra
   const today = todayKey();
   const types = useQuery({ queryKey: ["leave", "types"], queryFn: leaveApi.types });
   const balances = useLeaveBalances(true);
-  const balanceMap = useMemo(() => new Map((balances.data?.balances ?? []).map((b) => [b.leaveType.id, b.available])), [balances.data]);
 
   const [typeId, setTypeId] = useState("");
   const { start, end, startHalf, endHalf, setStartHalf, setEndHalf, setStartDate, setEndDate, pickDays, fullDays, clear } = useLeaveDays(prefill);
@@ -468,6 +483,8 @@ export function ApplyLeave({ onClose }: Readonly<{ /** Phone: "Done" or "Withdra
   const [expanded, setExpanded] = useState(false);
   const phone = usePhoneFrame();
   const { view: sentScreen, setSent } = useSentScreen(phone, onClose);
+  const yearBalances = useBalancesFor(start, balances.data);
+  const balanceMap = useMemo(() => new Map((yearBalances?.balances ?? []).map((b) => [b.leaveType.id, b.available])), [yearBalances]);
 
   const typeList = useMemo(() => types.data ?? [], [types.data]);
   useDefaultLeaveType(typeList, balanceMap, typeId, setTypeId);
@@ -486,6 +503,7 @@ export function ApplyLeave({ onClose }: Readonly<{ /** Phone: "Done" or "Withdra
     retry: false
   });
   const p = ready ? preview.data : undefined;
+  const chips = withPreview(balanceMap, typeId, p?.balanceBefore, preview.isPlaceholderData);
   // Punch/leave guard: my own punches on the chosen days. Applying anyway is allowed.
   const overlap = useQuery({
     queryKey: ["leave", "punch-overlap", start, end, startHalf, endHalf],
@@ -580,7 +598,7 @@ export function ApplyLeave({ onClose }: Readonly<{ /** Phone: "Done" or "Withdra
     return (
       <LeaveForm
         types={typeList}
-        balances={balanceMap}
+        balances={chips}
         typeId={typeId}
         onType={pickType}
         today={today}
@@ -621,7 +639,7 @@ export function ApplyLeave({ onClose }: Readonly<{ /** Phone: "Done" or "Withdra
       <div className="grid min-w-0 content-start gap-4">
         <SectionCard title="Type" headingId="apply-type">
           {balances.isError && <CardError message="Balances could not be loaded, so remaining days are not shown." onRetry={() => runInBackground(balances.refetch())} />}
-          <TypePicker types={typeList} balances={balanceMap} value={typeId} onChange={pickType} />
+          <TypePicker types={typeList} balances={chips} value={typeId} onChange={pickType} />
           {/* 7.x: what carries forward and what lapses at the year end. Nothing while the feature is off. */}
           <MyLapseForecastLine className="mt-3" />
         </SectionCard>

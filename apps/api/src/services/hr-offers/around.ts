@@ -13,9 +13,13 @@ const FIRM = { in: [...HR_FIRM_OFFER_STATUSES] };
 const hasOffer = (message: string) => new AppError(409, message, { code: "HR_APPLICATION_HAS_OFFER" });
 export const hrJobFull = () => new AppError(409, "Every opening of this job is filled or offered. Ask for more openings with a new requisition.", { code: "HR_JOB_FULL" });
 
-/** An interview that has not ended yet: ended in the same step, a cancellation would be mailed unasked. */
+/** An interview that has not ended yet: ended in the same step, a cancellation would be mailed unasked. One with feedback took place, also
+ *  before its planned end, and can't be cancelled any more. */
 export async function assertNoUpcomingHrInterview(db: Tx, applicationId: string, now: Date): Promise<void> {
-  if ((await db.hrInterview.count({ where: { applicationId, status: "SCHEDULED", endsAt: { gt: now } } })) > 0) {
+  const ahead = await db.hrInterview.findMany({ where: { applicationId, status: "SCHEDULED", endsAt: { gt: now } }, select: { id: true } });
+  if (ahead.length === 0) return;
+  const given = await db.hrScorecard.findMany({ where: { interviewId: { in: ahead.map((i) => i.id) }, submittedAt: { not: null } }, select: { interviewId: true } });
+  if (ahead.some((i) => !given.some((g) => g.interviewId === i.id))) {
     throw new AppError(409, "This person has an interview ahead. Cancel it first, so that you can choose who is told.", { code: "HR_APPLICATION_HAS_INTERVIEW" });
   }
 }

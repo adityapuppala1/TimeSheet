@@ -532,6 +532,8 @@ export const WITHOUT_SIGN_IN: string[] = [
   "POST /api/auth/login",
   "POST /api/auth/login/mfa",
   "POST /api/auth/login/ldap",
+  "POST /api/auth/login/device-key/options",
+  "POST /api/auth/login/device-key",
   "POST /api/auth/refresh",
   "POST /api/auth/logout",
   "POST /api/auth/forgot-password",

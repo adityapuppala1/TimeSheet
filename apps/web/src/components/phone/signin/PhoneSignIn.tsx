@@ -1,6 +1,6 @@
 /**
  * WHAT: the login page in the phone design. It only draws: every rule, request and message is lib/use-sign-in.ts's, which the desktop page shares.
- * There is no passkey button: the app has no passkey sign-in yet.
+ * The fingerprint or face button shows only in the phone app, on a phone where somebody switched it on.
  * WHO renders this: pages/Login.tsx, where usePhoneSignIn() says so.
  */
 import { Mail } from "lucide-react";
@@ -13,6 +13,7 @@ import { useMediaQuery } from "../../../lib/use-media-query";
 import { LOCAL_METHODS, SSO_PROVIDER_META, type LdapSignIn, type SignIn } from "../../../lib/use-sign-in";
 import { apiUrl } from "../../../services/api";
 import type { SealState } from "../../auth/FingerprintSignIn";
+import { PhoneKeyButton, PhoneKeyOffer } from "../../auth/PhoneKeySignIn";
 import type { MfaStep } from "../../MfaCodeStep";
 import { Button } from "../../ui/button";
 import { Checkbox } from "../../ui/checkbox";
@@ -204,6 +205,8 @@ export function PhoneSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
         </p>
         <div className="signin-stack">
           {ssoProblem && <Failed>{ssoProblem}</Failed>}
+          <PhoneKeyButton phone={signIn.phoneKey} className="signin-go" />
+          {signIn.phoneKey.key && <div className="signin-or">or</div>}
           {methodsLoading && <Skeleton className="h-[50px] w-full rounded-[14px]" />}
           {ssoProviders.map((provider) => {
             const { path, label, Mark: Icon } = SSO_PROVIDER_META[provider];
@@ -236,6 +239,7 @@ export function PhoneSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
           <Link to="/" className="signin-link focus-ring">New here? See what TimeSphere does</Link>
         </div>
       </main>
+      <PhoneKeyOffer offer={signIn.offer} />
     </div>
   );
 }

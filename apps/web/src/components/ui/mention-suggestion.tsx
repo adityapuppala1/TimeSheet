@@ -8,7 +8,9 @@
  * WHY PLAIN DOM FOR THE POPUP: the suggestion API hands us the caret's client rect on every
  * keystroke; positioning one absolutely-placed list from that is a few lines, and it avoids
  * adding a positioning dependency for one list. It is portalled to `document.body` so a
- * scrolling comment panel or a dialog's overflow never clips it.
+ * scrolling comment panel or a dialog's overflow never clips it. A modal dialog turns pointer
+ * events off on the body and closes on a press outside itself, so the list turns them on again
+ * for itself and keeps its presses to itself.
  *
  * WHY CANDIDATES COME FROM THE CALLER: who may be mentioned is a role question (the project's
  * members), and the editor must not decide it. See the comments panel in pages/Tickets.tsx.
@@ -29,8 +31,24 @@ function filterCandidates(all: MentionCandidate[], query: string): MentionCandid
   return hits.slice(0, MAX_SHOWN);
 }
 
-/** The popup: a listbox of buttons the keyboard handler drives; the mouse works too. */
-class MentionList {
+const GAP = 6;
+const EDGE = 8;
+
+/** Where the list goes: under the caret, above it when there is more room there, and always in what the keyboard leaves to be seen. */
+export function placeList(caret: { top: number; bottom: number; left: number }, size: { width: number; height: number }, seen: { top: number; height: number; width: number }) {
+  const below = seen.top + seen.height - EDGE - caret.bottom - GAP;
+  const above = caret.top - GAP - seen.top - EDGE;
+  const under = size.height <= below || below >= above;
+  const height = Math.min(size.height, Math.max(0, under ? below : above));
+  return {
+    top: under ? caret.bottom + GAP : caret.top - GAP - height,
+    left: Math.max(EDGE, Math.min(caret.left, seen.width - size.width - EDGE)),
+    maxHeight: height
+  };
+}
+
+/** The popup: a listbox of buttons the keyboard handler drives; a mouse or a finger picks too. */
+export class MentionList {
   private el: HTMLDivElement;
   private items: MentionCandidate[] = [];
   private index = 0;
@@ -43,7 +61,9 @@ class MentionList {
     this.el.setAttribute("aria-label", "Mention a person");
     this.el.dataset.mentionList = "";
     this.el.className =
-      "fixed z-60 min-w-[200px] max-w-[280px] overflow-hidden rounded-md border border-border bg-popover p-1 text-sm text-popover-foreground shadow-md";
+      "pointer-events-auto fixed z-60 min-w-[200px] max-w-[280px] overflow-y-auto rounded-md border border-border bg-popover p-1 text-sm text-popover-foreground shadow-md";
+    // A dialog or sheet under the list must not take a press on it for a press outside, which would close it.
+    this.el.addEventListener("pointerdown", (e) => e.stopPropagation());
     document.body.appendChild(this.el);
     this.update(props);
   }
@@ -52,14 +72,23 @@ class MentionList {
     this.command = props.command;
     this.items = props.items;
     this.index = Math.min(this.index, Math.max(0, this.items.length - 1));
-    const rect = props.clientRect?.();
-    if (rect) {
-      // Below the caret; flip above when there is no room.
-      const top = rect.bottom + 6 + this.el.offsetHeight > window.innerHeight ? rect.top - 6 - this.el.offsetHeight : rect.bottom + 6;
-      this.el.style.top = `${Math.max(8, top)}px`;
-      this.el.style.left = `${Math.min(rect.left, window.innerWidth - 300)}px`;
-    }
     this.render();
+    const rect = props.clientRect?.();
+    if (rect) this.place(rect);
+  }
+
+  private place(caret: DOMRect) {
+    // The list is measured at its full height, not at what it was cut to the last time.
+    this.el.style.maxHeight = "";
+    const view = window.visualViewport;
+    const at = placeList(
+      caret,
+      { width: this.el.offsetWidth, height: this.el.offsetHeight },
+      { top: view?.offsetTop ?? 0, height: view?.height ?? window.innerHeight, width: window.innerWidth }
+    );
+    this.el.style.top = `${at.top}px`;
+    this.el.style.left = `${at.left}px`;
+    this.el.style.maxHeight = `${at.maxHeight}px`;
   }
 
   private render() {
@@ -78,7 +107,7 @@ class MentionList {
       button.setAttribute("aria-selected", String(i === this.index));
       button.dataset.mentionOption = item.id;
       button.className =
-        "flex h-[36px] w-full items-center gap-2 rounded-sm px-2 text-left " + (i === this.index ? "bg-accent text-accent-foreground" : "hover:bg-muted");
+        "flex h-[36px] w-full items-center gap-2 rounded-sm px-2 text-left pointer-coarse:h-[44px] " + (i === this.index ? "bg-accent text-accent-foreground" : "hover:bg-muted");
       button.textContent = item.label;
       button.addEventListener("mousedown", (e) => e.preventDefault()); // keep the editor's focus
       button.addEventListener("click", () => this.select(i));

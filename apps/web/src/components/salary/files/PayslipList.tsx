@@ -27,7 +27,7 @@ export function PayslipList() {
   return (
     <WorkCard title="Payslips">
       {q.data.items.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No payslip yet. There is one for each approved month.</p>
+        <p className="text-sm text-muted-foreground">Your company has not shared any here yet. There is one for each approved month.</p>
       ) : (
         <ul aria-label="Your payslips" className="grid min-w-0 divide-y divide-border">
           {q.data.items.map((p) => <Row key={p.number} slip={p} />)}

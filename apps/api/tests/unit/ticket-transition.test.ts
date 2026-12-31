@@ -307,6 +307,15 @@ describe("the side effects the UI route performed now happen on every surface", 
     });
   }
 
+  it("says the statuses in words, in the notice and in its email", async () => {
+    row = freshTicket({ status: "IN_PROGRESS", resolvedAt: null });
+    await SURFACES.mcp("IN_REVIEW");
+    const notice = notifySpy.mock.calls[0][0];
+    expect([notice.title, notice.body]).toEqual(["WEB-12 moved to In review", expect.stringContaining("from In progress to In review.")]);
+    expect(notice.email.vars).toMatchObject({ from: "In progress", to: "In review" });
+    expect(JSON.stringify(notice)).not.toMatch(/IN_PROGRESS|IN_REVIEW/);
+  });
+
   it("the auto-reopen tells everyone on the ticket, not just the assignee", async () => {
     await runInTenant(client, () => maybeReopenTicketOnRegression(TICKET_ID, "A failed github-actions test run"));
     const told = notifySpy.mock.calls.map((c) => (c[0] as { userId: string }).userId).sort();

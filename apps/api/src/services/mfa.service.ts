@@ -21,6 +21,7 @@ import { hashToken, verifyTokenHash } from "../utils/security.js";
 import { ShortCache } from "../utils/short-cache.js";
 import { generateRecoveryCodes, generateTotpSecret, normalizeRecoveryCode, totpAuthUri, verifyTotp } from "../utils/totp.js";
 import { audit } from "./audit.service.js";
+import { endDeviceKeys } from "./device-keys/end.js";
 import { lockActor, signInTransaction } from "./sign-in-people.js";
 
 const CHALLENGE_PURPOSE = "mfa_login";
@@ -126,6 +127,8 @@ export async function confirmMfaSetup(userId: string, code: string): Promise<{ r
       data: { mfaEnabled: true, mfaSecret: user.mfaPendingSecret, mfaPendingSecret: null, mfaEnabledAt: new Date(), mfaLastStep: check.step }
     });
     await save(tx);
+    // Added without the second step, so they would go around it.
+    await endDeviceKeys(tx, userId);
   });
   await audit(userId, "auth.mfa_enabled", "User", userId, {});
   return { recoveryCodes };
@@ -173,6 +176,7 @@ export async function disableMfa(userId: string, orgId: string, code: string): P
   await ownChange(userId, async (tx) => {
     await tx.user.update({ where: { id: userId }, data: { mfaEnabled: false, mfaSecret: null, mfaPendingSecret: null, mfaEnabledAt: null, mfaLastStep: null } });
     await tx.userRecoveryCode.deleteMany({ where: { userId } });
+    await endDeviceKeys(tx, userId);
   });
   await audit(userId, "auth.mfa_disabled", "User", userId, {});
 }

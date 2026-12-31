@@ -27,7 +27,7 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   "timesheet.submitted": ["name", "hours", "date", "project", "managerName", "module", "submodule", "activity", "description", "ticketRef", "appUrl"],
   "timesheet.awaiting_review": ["name", "authorName", "hours", "date", "project", "module", "submodule", "activity", "description", "ticketRef", "appUrl"],
   "timesheet.approved": ["name", "hours", "date", "reviewer", "project", "module", "submodule", "activity", "description", "appUrl"],
-  "timesheet.rejected": ["name", "date", "project", "reviewer", "reason", "module", "submodule", "activity", "description", "appUrl"],
+  "timesheet.rejected": ["name", "date", "project", "reviewer", "reason", "entryId", "module", "submodule", "activity", "description", "appUrl"],
   "sla.breach": ["managerName", "employeeName", "date", "project", "deadline", "hoursOverdue", "appUrl"],
   escalation: ["targetName", "employeeName", "managerName", "date", "project", "appUrl"],
   "deadline.reminder": ["name", "daysLeft", "deadlineDay", "appUrl"],
@@ -175,6 +175,7 @@ export const TEMPLATE_VARIABLES: Record<string, string[]> = {
   // HRMS 4b (D7): an account made for someone else (an HR conversion). Sent sensitive: the body carries a set-password link.
   "user.invite": ["name", "workspaceName", "actionUrl", "actionLabel", "appUrl"],
   "account.password_changed": ["name", "changedAt", "how", "forgotUrl", "appUrl"],
+  "account.device_key_changed": ["name", "what", "changedAt", "forgotUrl", "appUrl"],
   "account.role_access_changed": ["name", "actorName", "summaryHtml", "appUrl"]
 };
 
@@ -342,6 +343,7 @@ export const TEMPLATE_DESCRIPTIONS: Record<string, string> = {
   // Reviewed: a template KEY containing the word "password", described in prose — not a credential.
   // eslint-disable-next-line sonarjs/no-hardcoded-passwords -- a description string, not a secret
   "account.password_changed": "To the account holder whenever their password changes — from Profile, or through a reset or welcome link — with a reset link in case it was not them.",
+  "account.device_key_changed": "To the account holder when a phone is added or removed for signing in with fingerprint or face, by themselves or by an administrator.",
   "account.role_access_changed": "To the other super admins when one of them changes what a role can use in Roles & access: which modules went off or on, for which role."
 };
 
@@ -459,7 +461,7 @@ export function sampleVariables(key: string): Record<string, string> {
       description: "Reworked the retry path so a declined card no longer double-charges.",
       name: "Aanya Sharma", date: "2026-05-27",
       project: "HICS Operations Platform", reviewer: "Mira Kapoor",
-      reason: "Activity should be 'Bug Fixing'.", appUrl: "https://timesphere.local"
+      reason: "Activity should be 'Bug Fixing'.", entryId: "sample-entry", appUrl: "https://timesphere.local"
     },
     "sla.breach": {
       managerName: "Mira Kapoor", employeeName: "Aanya Sharma", date: "2026-05-27",
@@ -688,7 +690,7 @@ export function sampleVariables(key: string): Record<string, string> {
     "ticket.status_changed": {
       type: "BUG", comment: "Priya Raman: Fix is on staging — please retest with the annual plan account.",
       ticketKey: "HICS-OPS-1", title: "Login button misaligned on mobile",
-      from: "IN_PROGRESS", to: "IN_REVIEW", changedBy: "Dev Patel", appUrl: "https://timesphere.local"
+      from: "In progress", to: "In review", changedBy: "Dev Patel", appUrl: "https://timesphere.local"
     },
     "ticket.commented": {
       type: "BUG", comment: "I can reproduce this on the annual plan only. The monthly invoice renders fine.",
@@ -858,6 +860,12 @@ export function sampleVariables(key: string): Record<string, string> {
       how: "from your profile",
       forgotUrl: "https://northwind.timesphere.local/forgot-password"
     },
+    "account.device_key_changed": {
+      name: "Sam Patel",
+      what: 'Signing in with fingerprint or face was switched on for the phone "Pixel 8"',
+      changedAt: "Thu, 02 Oct 2026 09:41:00 GMT",
+      forgotUrl: "https://northwind.timesphere.local/forgot-password"
+    },
     "account.role_access_changed": {
       name: "Sam Patel",
       actorName: "Mira Kapoor",
@@ -917,6 +925,10 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
     subject: "Your TimeSphere password was changed",
     html: compiledTemplates.passwordChanged({ name: V("name"), changedAt: V("changedAt"), how: V("how"), forgotUrl: V("forgotUrl") })
   },
+  "account.device_key_changed": {
+    subject: "Signing in with fingerprint or face was changed",
+    html: compiledTemplates.deviceKeyChanged({ name: V("name"), what: V("what"), changedAt: V("changedAt"), forgotUrl: V("forgotUrl") })
+  },
   "account.role_access_changed": {
     subject: "Role access was changed",
     html: compiledTemplates.roleAccessChanged({ name: V("name"), actorName: V("actorName"), summaryHtml: V("summaryHtml") })
@@ -974,7 +986,7 @@ export const TEMPLATE_DEFAULTS: Record<string, { subject: string; html: string }
   "timesheet.rejected": {
     subject: "Timesheet rejected - action required",
     html: compiledTemplates.timesheetRejected({
-      name: V("name"), date: V("date"), project: V("project"), reviewer: V("reviewer"), reason: V("reason"),
+      name: V("name"), date: V("date"), project: V("project"), reviewer: V("reviewer"), reason: V("reason"), entryId: V("entryId"),
       module: V("module"), submodule: V("submodule"), activity: V("activity"), description: V("description")
     })
   },

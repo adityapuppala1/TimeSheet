@@ -19,7 +19,7 @@
  *
  * WHO MOUNTS THIS: `app.ts`, after the blanket `resolveTenant`.
  */
-import { Router } from "express";
+import { Router, type Request } from "express";
 import type { Prisma, TicketPriority } from "@prisma/client";
 import { z } from "zod";
 import {
@@ -112,6 +112,9 @@ async function scopedWhere(req: any): Promise<Prisma.ChangeRequestWhereInput> {
   return scope.unrestricted ? {} : { ticket: { projectId: { in: scope.projectIds } } };
 }
 
+/** The open approval rows this person can decide: the ones that name them, or every one for a super admin. */
+const pendingForMe = ({ user }: Pick<Request, "user">): Prisma.ChangeApprovalWhereInput => ({ status: "PENDING", ...(user!.role === "SUPER_ADMIN" ? {} : { approverId: user!.id }) });
+
 changeRouter.get("/", async (req, res) => {
   await assertChangeManagementEnabled();
   const scope = await ticketProjectScope(req);
@@ -124,6 +127,8 @@ changeRouter.get("/", async (req, res) => {
   const environment = str("environment");
   const projectId = str("projectId");
   const search = str("q");
+  // What waits for the caller's decision, by the same rule as the count on the metrics tile.
+  const asked = req.query.awaitingMe === "true" ? { state: "AWAITING_APPROVAL" as const, approvals: { some: pendingForMe(req) } } : {};
 
   const ticketFilter: Prisma.TicketWhereInput = {
     ...(projectId ? { projectId } : {}),
@@ -135,6 +140,7 @@ changeRouter.get("/", async (req, res) => {
     where: {
       ...(await scopedWhere(req)),
       ...(state ? { state: state as ChangeState } : {}),
+      ...asked,
       ...(kind ? { changeKind: kind as never } : {}),
       ...(risk ? { riskLevel: risk as never } : {}),
       ...(environment ? { environment: environment as never } : {}),
@@ -187,11 +193,7 @@ changeRouter.get("/metrics", async (req, res) => {
     // The number that decides whether somebody opens the page today. A super admin sees every
     // pending decision, because they can act on any of them.
     prisma.changeApproval.count({
-      where: {
-        status: "PENDING",
-        change: { state: "AWAITING_APPROVAL", ...where },
-        ...(req.user!.role === "SUPER_ADMIN" ? {} : { approverId: req.user!.id })
-      }
+      where: { ...pendingForMe(req), change: { state: "AWAITING_APPROVAL", ...where } }
     }),
     // Outcomes, for the change failure rate. Only closed changes have one, which is exactly the
     // denominator the metric is defined on.

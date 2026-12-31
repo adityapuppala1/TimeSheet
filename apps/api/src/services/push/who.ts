@@ -14,6 +14,7 @@ import { requireTenantContext } from "../../config/tenant-context.js";
 import { ShortCache } from "../../utils/short-cache.js";
 import { workspaceRequiresMfaCached } from "../mfa.service.js";
 import { ACTIVE_PERSON_WHERE } from "../people-visibility.service.js";
+import { cameByPassword } from "../session-method.js";
 import { pushKeys } from "./keys.js";
 
 const DEVICE = { id: true, userId: true, sessionId: true, channel: true, addressEnc: true, lastSentAt: true, failingSince: true } as const;
@@ -67,7 +68,7 @@ export async function devicesNow(where: { userIds: readonly string[] } | { devic
     const session = sessions.get(row.sessionId);
     if (!session || session.userId !== row.userId || !held.has(row.userId)) return false;
     // middleware/auth.ts lets such a session open one page only: the new password, or setting up two-factor.
-    return !(held.get(row.userId) && session.authMethod === "PASSWORD");
+    return !(held.get(row.userId) && cameByPassword(session.authMethod));
   });
 }
 

@@ -62,6 +62,7 @@ beforeEach(async () => {
       update: vi.fn().mockResolvedValue({ id: USER_ID })
     },
     session: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+    deviceKey: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
     passwordResetToken: {
       findUnique: vi.fn().mockResolvedValue(null),
       findMany: vi.fn().mockResolvedValue([]),

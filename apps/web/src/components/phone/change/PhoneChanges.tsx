@@ -1,7 +1,7 @@
 /** The changes of the phone design: figures, what is mine, the list, and "New change" at the bottom. */
 import { CalendarDays, ChartColumn, ClipboardList, ListFilter, Plus } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { humanizeChange } from "../../../lib/change-visuals";
+import { humanizeChange, RISK_NOT_ASSESSED, riskAssessed } from "../../../lib/change-visuals";
 import type { ChangeMetrics, ChangeRow } from "../../../services/api";
 import { Button } from "../../ui/button";
 import { EmptyState } from "../../ui/empty-state";
@@ -68,7 +68,7 @@ function List({ props }: Readonly<{ props: Props }>) {
             <span className="phone-item-text">{windowText(row.plannedStart, row.plannedEnd)}</span>
             <span className="change-pills">
               <Pill tone={stateTone(row.state)}>{humanizeChange(row.state)}</Pill>
-              <Pill tone={riskTone(row.riskLevel)}>{humanizeChange(row.riskLevel)} risk</Pill>
+              {riskAssessed(row) ? <Pill tone={riskTone(row.riskLevel)}>{humanizeChange(row.riskLevel)} risk</Pill> : <Pill>{RISK_NOT_ASSESSED}</Pill>}
               <Pill>{humanizeChange(row.changeKind)}</Pill>
             </span>
           </button>

@@ -1,4 +1,4 @@
-/** The change calendar on a phone: the same fortnight as a list of days, with what is booked on each. Times are UTC, as on the desktop. */
+/** The change calendar on a phone: the same fortnight as a list of days, with what is booked on each, in the reader's time zone. */
 import { ArrowLeft, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { humanizeChange } from "../../../lib/change-visuals";
 import type { changeApi } from "../../../services/api";
@@ -6,7 +6,7 @@ import { Button } from "../../ui/button";
 import { EmptyState } from "../../ui/empty-state";
 import { Skeleton } from "../../ui/skeleton";
 import { PhoneFoot, PhoneHead, PhoneItem, Pill } from "../kit";
-import { onDay, utcSpan } from "./calendar";
+import { onDay, timeSpan, zoneName } from "./calendar";
 import { riskTone } from "./model";
 import "./change.css";
 
@@ -26,7 +26,7 @@ interface Props {
   onRaise?: (day: Date | null) => void;
 }
 
-const label = (d: Date) => d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const label = (d: Date) => d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 
 function Day({ day, props }: Readonly<{ day: Date; props: Props }>) {
   const booked = props.changes.filter((c) => c.plannedStart && c.plannedEnd && onDay(c.plannedStart, c.plannedEnd, day));
@@ -43,12 +43,12 @@ function Day({ day, props }: Readonly<{ day: Date; props: Props }>) {
       </div>
       {(booked.length > 0 || frozen.length > 0) && (
         <ul className="phone-list">
-          {frozen.map((b) => <PhoneItem key={b.id} title={`Freeze: ${b.name}`} text={`${utcSpan(b.startsAt, b.endsAt)} UTC · ${b.environment ?? "all environments"}`} end={<Pill tone="bad">Freeze</Pill>} />)}
+          {frozen.map((b) => <PhoneItem key={b.id} title={`Freeze: ${b.name}`} text={`${timeSpan(b.startsAt, b.endsAt)} · ${b.environment ?? "all environments"}`} end={<Pill tone="bad">Freeze</Pill>} />)}
           {booked.map((c) => (
             <PhoneItem
               key={c.id}
               title={c.ticket.title}
-              text={`${utcSpan(c.plannedStart!, c.plannedEnd!)} UTC · ${c.changeKey} · ${humanizeChange(c.state)} · ${c.environment}`}
+              text={`${timeSpan(c.plannedStart!, c.plannedEnd!)} · ${c.changeKey} · ${humanizeChange(c.state)} · ${c.environment}`}
               end={<Pill tone={riskTone(c.riskLevel)}>{humanizeChange(c.riskLevel)}</Pill>}
               onClick={() => props.onOpen(c.id)}
             />
@@ -64,7 +64,7 @@ export function PhoneChangeCalendar(props: Readonly<Props>) {
     <div className="change-phone">
       <PhoneHead
         title="Change calendar"
-        text="Approved and scheduled work. All times UTC."
+        text={`Approved and scheduled work. Times are in your time zone, ${zoneName()}.`}
         end={
           <Button variant="outline" size="icon" className="size-[44px]" aria-label="Back to changes" onClick={props.onBack}>
             <ArrowLeft aria-hidden="true" className="size-5" />

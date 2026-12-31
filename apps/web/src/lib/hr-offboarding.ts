@@ -219,6 +219,7 @@ export function exitNextStep(
   can: Pick<HrExitView["can"], "accept" | "handOffFnf" | "requestFnfSignoff" | "interview">
 ): { key: ExitNextKey; title: string; body: string } | null {
   if (exit.status === "WITHDRAWN" || exit.status === "COMPLETED") return null;
+  if (can.accept && exit.pendingRequestKind === "NOTICE_WAIVE") return { key: "wait", title: "Wait for the notice waiver", body: "It is with HR approvals. Accept the resignation once it is decided." };
   if (can.accept) return { key: "accept", title: "Accept this resignation", body: "Set the last working day and start the exit." };
   if (can.handOffFnf) return { key: "handoff", title: "Hand off the F&F inputs", body: "Tell payroll the details for the final settlement are ready." };
   if (can.requestFnfSignoff) return { key: "signoff", title: "Ask for F&F sign-off", body: "An HR admin signs off the final settlement inputs." };

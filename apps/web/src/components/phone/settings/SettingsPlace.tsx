@@ -1,8 +1,10 @@
 /** Workspace settings in the phone design: a list of areas, and each area as its own screen. The address stays ?tab=, so links and the back button work. */
-import { ArrowLeft } from "lucide-react";
+import { permissions } from "@timesheet/shared";
+import { ArrowLeft, UserPlus } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { usePhoneFrame } from "../../../lib/phone-look";
+import { useAuthStore } from "../../../store/auth";
 import { settingsTabsFor } from "../../../utils/settings-tabs";
 import { PageHead } from "../PageHead";
 import { PhoneItem, PhoneList, PhoneSection } from "../kit";
@@ -77,8 +79,17 @@ export function PhoneSettingsHead({ area, onBack, description }: Readonly<{ area
 
 export function PhoneAreas({ role, onOpen }: Readonly<{ role: string | undefined; onOpen: (area: string) => void }>) {
   const allowed = settingsTabsFor(role);
+  const users = useAuthStore((s) => s.user?.permissions.includes(permissions.USERS_MANAGE));
   return (
     <div className="phone-set-areas" data-tour="settings-tabs">
+      {/* Not a settings tab: the page where people are added, which an admin looks for here. */}
+      {users && (
+        <PhoneSection title="People">
+          <PhoneList>
+            <PhoneItem icon={UserPlus} title="Users" text="Add, invite and manage sign-ins" to="/app/users" />
+          </PhoneList>
+        </PhoneSection>
+      )}
       {SETTINGS_GROUPS.map((group) => {
         const areas = group.areas.filter((a) => allowed.has(a.value));
         if (areas.length === 0) return null;

@@ -35,7 +35,7 @@ export function PerfTeamReviewsPage() {
       {list.isLoading && <Skeleton className="h-40 w-full" />}
       {list.isError && <HrLoadError error={list.error} fallback="The reviews could not be loaded." onRetry={() => list.refetch()} />}
       {list.data?.items.length === 0 && <HrEmptyState icon={Star} title={filter === "ALL" ? "Nobody to review yet" : "Nothing here"} description={filter === "ALL" ? "People appear when a cycle opens with you as their reviewer." : "Change what is shown."} />}
-      {list.data && list.data.items.length > 0 && <HrEntryRows rows={list.data.items} showCycle />}
+      {list.data && list.data.items.length > 0 && <HrEntryRows rows={list.data.items} asReviewer showCycle />}
       <HrPager page={page} total={list.data?.total ?? 0} size={HR_PERF_PAGE_SIZE} onPage={setPage} />
     </div>
   );

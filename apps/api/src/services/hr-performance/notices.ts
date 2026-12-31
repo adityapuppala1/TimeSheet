@@ -25,7 +25,15 @@ const planLink = (id: string) => `/app/people/performance/plans/${id}`;
 /** The same words for every step of an improvement plan, and not even its kind: ADMIN reads the email log. */
 const PLAN_WORDS = { title: "Something for you to read in Performance", body: "Something you are part of has changed. Please open it to read it." };
 
+const peopleOf = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
+
 export const perfNotices = {
+  /** `entryId`: one's own entry, null for somebody who only reviews. `reviews`: how many people they review. */
+  cycleOpened: (cycle: string, entryId: string | null, reviews: number): PerfNotice => ({
+    title: `${cycle} is open`,
+    body: [entryId ? `You are part of ${cycle}.` : "", reviews > 0 ? `You review ${peopleOf(reviews)} in ${cycle}.` : "", "Open it to see the steps and their dates."].filter(Boolean).join(" "),
+    link: entryId ? entryLink(entryId) : "/app/team/reviews"
+  }),
   goalsSent: (cycle: string, entryId: string): PerfNotice => ({ title: `${cycle}: goals to approve`, body: `A goal sheet for ${cycle} is waiting for your decision.`, link: entryLink(entryId) }),
   goalsApproved: (cycle: string, entryId: string): PerfNotice => ({ title: `${cycle}: your goals are approved`, body: `Your goals for ${cycle} are approved. You can now add check-ins.`, link: entryLink(entryId) }),
   goalsReturned: (cycle: string, entryId: string): PerfNotice => ({ title: `${cycle}: your goals were sent back`, body: `Your goals for ${cycle} need a change before they can be approved.`, link: entryLink(entryId) }),

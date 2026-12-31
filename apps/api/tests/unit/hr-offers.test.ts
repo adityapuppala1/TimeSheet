@@ -369,6 +369,20 @@ describe("sending and the link (D21 to D25)", () => {
     expect(appOf(app.id).status).toBe("HIRED");
   });
 
+  it("an interview whose feedback is in does not stop it before its planned end; another one ahead does", async () => {
+    await settings({ offerApproval: false });
+    const { id } = await create();
+    await submit(id);
+    const interview = (key: string) => ({ id: key, applicationId: app.id, jobId: job, openKey: key, status: "SCHEDULED", startsAt: new Date(Date.now() - 1e6), endsAt: new Date(Date.now() + 1e6) });
+    const scorecard = (interviewId: string, submittedAt: Date | null) => ({ id: `c-${interviewId}`, interviewId, interviewerId: "omar", version: 1, skills: [], strengths: "", concerns: "", recommendation: "YES", submittedAt, createdAt: new Date() });
+    ctx.world.hrInterview.push(interview("i-1"), interview("i-2"));
+    ctx.world.hrScorecard.push(scorecard("i-1", new Date()), scorecard("i-2", null));
+    expect(await code(() => send(id))).toEqual([409, "HR_APPLICATION_HAS_INTERVIEW"]);
+    ctx.world.hrScorecard[1].submittedAt = new Date();
+    await send(id);
+    expect(row(id).status).toBe("SENT");
+  });
+
   it("not with an interview ahead, not twice for one person, and not to somebody already in Onboarding", async () => {
     await settings({ offerApproval: false });
     const { id } = await create();

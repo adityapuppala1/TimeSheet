@@ -135,7 +135,7 @@ describe("My salary", () => {
       serve({ "/hr/status": STATUS, "/hr/salary/me": refuse(status, code) });
       mount(createElement(MySalaryPage));
       await flush();
-      expect(text(), code).toContain("Salary results are not shown here");
+      expect(text(), code).toContain("Your company has not shared any here yet");
       act(() => root?.unmount());
       document.body.innerHTML = "";
     }

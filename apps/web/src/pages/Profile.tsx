@@ -16,7 +16,7 @@ import { CelebrationsProfileCard } from "../components/attendance/Celebrations";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { getCountries, getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/min";
-import { Bell, CalendarDays, Camera, Check, ImageOff, KeyRound, Laptop, Loader2, Lock, LogOut, Monitor, Moon, Palette, Rows3, Rows4, Save, Shield, ShieldCheck, Smartphone, Sun, Tablet, Trash2, UserRound } from "lucide-react";
+import { Bell, CalendarDays, Camera, Check, Fingerprint, ImageOff, KeyRound, Laptop, Loader2, Lock, LogOut, Monitor, Moon, Palette, Rows3, Rows4, Save, Shield, ShieldCheck, Smartphone, Sun, Tablet, Trash2, UserRound } from "lucide-react";
 import { lazy, Suspense, useMemo, useState, useSyncExternalStore } from "react";
 import { useLocation } from "react-router";
 import { useBuddyShell } from "../lib/buddy-shell";
@@ -45,6 +45,7 @@ import { PageHeader } from "../components/PageHeader";
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { DeviceKeysPanel, useDeviceKeys } from "../components/auth/DeviceKeysPanel";
 import { TwoFactorPanel } from "../components/TwoFactorPanel";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { DataTable } from "../components/ui/data-table";
@@ -670,6 +671,8 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
       </Card>
       </SettingSheet>
 
+      <DeviceKeysRow />
+
       <SettingSheet icon={Laptop} title="Signed-in devices" text="Sign one out, or all of them">
       <Card>
         <CardHeader>
@@ -736,6 +739,32 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+/** Only in the phone app, or for somebody who has such a phone: a browser alone can't add one. */
+function DeviceKeysRow() {
+  const { show } = useDeviceKeys();
+  if (!show) return null;
+  return (
+    <SettingSheet icon={Fingerprint} title="Fingerprint or face sign-in" text="Phones that can sign you in without a password">
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-3">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+              <Fingerprint className="h-5 w-5" />
+            </div>
+            <div>
+              <CardTitle>Fingerprint or face sign-in</CardTitle>
+              <CardDescription>Your password is not saved, and your fingerprint or face never leaves the phone.</CardDescription>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <DeviceKeysPanel />
+        </CardContent>
+      </Card>
+    </SettingSheet>
   );
 }
 

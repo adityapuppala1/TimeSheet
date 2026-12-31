@@ -22,6 +22,7 @@ import { permissions } from "@timesheet/shared";
 import { changeApi } from "../services/api";
 import { runInBackground } from "../lib/run-in-background";
 import { PhoneChangeCalendar } from "../components/phone/change/PhoneChangeCalendar";
+import { dayKey, localDay, nextDay, zoneName } from "../components/phone/change/calendar";
 import { usePhoneFrame } from "../lib/phone-look";
 import { useAuthStore } from "../store/auth";
 import { Badge } from "../components/ui/badge";
@@ -30,29 +31,18 @@ import { Card, CardContent } from "../components/ui/card";
 import { Skeleton } from "../components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** UTC midnight of the day `offset` days from today. UTC everywhere, matching the windows themselves
- *  — a local-time grid would put a 23:00 UTC change on the wrong row for half the world. */
-function utcDay(offset: number): Date {
-  const now = new Date();
-  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  d.setUTCDate(d.getUTCDate() + offset);
-  return d;
-}
-
-const dayLabel = (d: Date) =>
-  d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const dayLabel = (d: Date) => d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 
 /** Where a window sits on a 24-hour track, clipped to the day. Returns null when it misses entirely. */
 function barGeometry(start: Date, end: Date, day: Date): { left: number; width: number } | null {
   const dayStart = day.getTime();
-  const dayEnd = dayStart + DAY_MS;
+  const dayEnd = nextDay(day);
   const from = Math.max(start.getTime(), dayStart);
   const to = Math.min(end.getTime(), dayEnd);
   if (to <= from) return null;
   // Floored at 1.5% so a fifteen-minute change is still clickable rather than a hairline.
-  return { left: ((from - dayStart) / DAY_MS) * 100, width: Math.max(1.5, ((to - from) / DAY_MS) * 100) };
+  const length = dayEnd - dayStart;
+  return { left: ((from - dayStart) / length) * 100, width: Math.max(1.5, ((to - from) / length) * 100) };
 }
 
 export function ChangeCalendarPage() {
@@ -61,8 +51,8 @@ export function ChangeCalendarPage() {
   const [offset, setOffset] = useState(0);
   const [days] = useState(14);
 
-  const from = useMemo(() => utcDay(offset), [offset]);
-  const to = useMemo(() => utcDay(offset + days), [offset, days]);
+  const from = useMemo(() => localDay(offset), [offset]);
+  const to = useMemo(() => localDay(offset + days), [offset, days]);
 
   const calendar = useQuery({
     queryKey: ["changes", "calendar", from.toISOString(), to.toISOString()],
@@ -86,10 +76,10 @@ export function ChangeCalendarPage() {
    */
   const raiseFor = (day: Date | null) =>
     navigate("/app/changes", {
-      state: { createChange: true, plannedDate: day ? day.toISOString().slice(0, 10) : null }
+      state: { createChange: true, plannedDate: day ? dayKey(day) : null }
     });
 
-  const rows = useMemo(() => Array.from({ length: days }, (_, i) => utcDay(offset + i)), [offset, days]);
+  const rows = useMemo(() => Array.from({ length: days }, (_, i) => localDay(offset + i)), [offset, days]);
   const changes = calendar.data?.changes ?? [];
   const blackouts = calendar.data?.blackouts ?? [];
 
@@ -116,7 +106,7 @@ export function ChangeCalendarPage() {
       <PageHeader
         title="Change calendar"
         icon={CalendarDays}
-        description="Scheduled windows and the freeze periods they have to dodge. All times UTC."
+        description={`Scheduled windows and the freeze periods they have to dodge. Times are in your time zone, ${zoneName()}.`}
         actions={
           <>
         <div className="flex flex-wrap items-center gap-2">
@@ -169,7 +159,7 @@ export function ChangeCalendarPage() {
               </div>
 
               {rows.map((day) => {
-                const isToday = day.getTime() === utcDay(0).getTime();
+                const isToday = day.getTime() === localDay(0).getTime();
                 const dayChanges = changes.filter((c) => c.plannedStart && c.plannedEnd && barGeometry(new Date(c.plannedStart), new Date(c.plannedEnd), day));
                 const dayBlackouts = blackouts.filter((b) => barGeometry(new Date(b.startsAt), new Date(b.endsAt), day));
                 return (
@@ -277,8 +267,7 @@ export function ChangeCalendarPage() {
               <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span className="font-medium">{b.name}</span>
                 <span className="text-xs text-muted-foreground">
-                  {new Date(b.startsAt).toISOString().slice(0, 16).replace("T", " ")} →{" "}
-                  {new Date(b.endsAt).toISOString().slice(0, 16).replace("T", " ")} UTC
+                  {new Date(b.startsAt).toLocaleString()} → {new Date(b.endsAt).toLocaleString()}
                   {b.environment ? ` · ${b.environment}` : " · all environments"}
                 </span>
               </div>

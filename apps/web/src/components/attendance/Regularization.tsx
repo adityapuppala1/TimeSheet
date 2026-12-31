@@ -82,6 +82,7 @@ function useInvalidate() {
   return () => {
     runInBackground(qc.invalidateQueries({ queryKey: REGULARIZATION_KEY }));
     runInBackground(qc.invalidateQueries({ queryKey: ["attendance", "me"] }));
+    runInBackground(qc.invalidateQueries({ queryKey: ["attendance", "day-grid"] }));
     runInBackground(qc.invalidateQueries({ queryKey: MY_TODAY_QUERY_KEY }));
   };
 }

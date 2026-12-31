@@ -156,7 +156,7 @@ function Offer({ token, o, reload }: Readonly<{ token: string; o: HrPublicOffer;
         </dl>
       </div>
       <div {...revealProps(2, "grid min-w-0 gap-2")}>
-        <HrLetterSheet company={o.company} parts={o.parts} pay={o.pay} accentClass={ACCENT_TEXT_CLASS} />
+        <HrLetterSheet company={o.company} parts={o.parts} pay={o.pay} accentClass={ACCENT_TEXT_CLASS} plain />
         {o.extended && <p className="text-sm">{`The last day to accept is now ${longDay(o.expiresOn)}. This counts even where the letter shows an earlier date.`}</p>}
         <Button variant="outline" className="min-h-[44px] justify-self-start" disabled={pdf.isPending} onClick={() => pdf.mutate()}>
           <Download className="mr-1.5 h-4 w-4" aria-hidden="true" />

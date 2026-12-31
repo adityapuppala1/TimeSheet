@@ -161,4 +161,11 @@ describe("7.0.0 leave and holidays", () => {
     const off = (k: string) => (k === "2026-09-29" ? 1 : k === "2026-09-30" ? 0.5 : 0);
     expect(summarisePersonalPeriod({ ...base, dayOff: off }).workingDaysToDate).toBe(2.5);
   });
+
+  it("days before the person joined are not owed", () => {
+    const base = { rows: [], from: "2026-09-28", to: "2026-10-01", userId: ME, today: TODAY };
+    expect(summarisePersonalPeriod({ ...base, joinedOn: "2026-10-01" }).workingDaysToDate).toBe(1);
+    expect(summarisePersonalPeriod({ ...base, joinedOn: "2026-10-05" }).workingDaysToDate).toBe(0);
+    expect(summarisePersonalPeriod({ ...base, joinedOn: "2020-01-06" }).workingDaysToDate).toBe(4);
+  });
 });

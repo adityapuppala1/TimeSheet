@@ -383,6 +383,8 @@ interface DispatchArgs {
   body: string;
   link?: string;
   email?: EmailPayload;
+  /** No row in the bell and no push, only the email: a receipt for something the person just did themselves. */
+  emailOnly?: boolean;
   metadata?: Record<string, unknown>;
 }
 
@@ -610,6 +612,13 @@ export async function getGlobalNotificationSettings() {
   );
 }
 
+async function tellInApp({ userId, title, body, category, link }: DispatchArgs): Promise<void> {
+  const id = randomUUID();
+  await prisma.notification.create({ data: { id, userId, title, body, category, link } });
+  // After the row, and without waiting: a push on the person's devices, when they switched it on (services/push/).
+  tellPush({ kind: "notices", category, notices: [{ id, userId }] });
+}
+
 export async function dispatchNotification(args: DispatchArgs) {
   const recipient = await prisma.user.findUnique({
     where: { id: args.userId },
@@ -632,20 +641,7 @@ export async function dispatchNotification(args: DispatchArgs) {
   );
   if (await isNoticeHeldBack(heldRoleNames, { templateKey: args.email?.templateKey ?? args.category, link: args.link })) return;
 
-  const id = randomUUID();
-  await prisma.notification.create({
-    data: {
-      id,
-      userId: args.userId,
-      title: args.title,
-      body: args.body,
-      category: args.category,
-      link: args.link
-    }
-  });
-
-  // After the row, and without waiting: a push on the person's devices, when they switched it on (services/push/).
-  tellPush({ kind: "notices", category: args.category, notices: [{ id, userId: args.userId }] });
+  if (!args.emailOnly) await tellInApp(args);
 
   if (!args.email) return;
 

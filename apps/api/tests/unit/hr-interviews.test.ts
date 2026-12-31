@@ -173,6 +173,24 @@ describe("arranging (D5 to D9)", () => {
 });
 
 describe("feedback (D8, D10, D11)", () => {
+  it("tells the recruiter that it is in, in the app only and without a name, and not about their own", async () => {
+    const { id } = await held(app.id, { interviewerIds: ["omar", "rhea"] });
+    await after();
+    mail.inApp.mockClear();
+    mail.transactional.mockClear();
+    await submit(id, "rhea");
+    await after();
+    expect(mail.inApp).not.toHaveBeenCalled();
+    await submit(id, "omar");
+    await after();
+    expect(mail.inApp).toHaveBeenCalledTimes(1);
+    const [notice] = mail.inApp.mock.calls[0] as [{ title: string }];
+    expect(notice).toMatchObject({ userIds: ["rhea"], category: "hr.hiring_update", link: `/app/hiring/candidates/${app.id}` });
+    expect(notice.title).toMatch(/^Interview feedback for .+ is in$/);
+    expect(JSON.stringify(notice)).not.toMatch(/Priya|Omar/i);
+    expect(mail.transactional).not.toHaveBeenCalled();
+  });
+
   it("each interviewer writes alone: nobody sees a draft or notes, and others' feedback appears with one's own", async () => {
     const { id } = await held(app.id, { interviewerIds: ["omar", "asha"] });
     await run(() => feedback.saveHrScorecardDraft(as("omar"), id, DRAFT));

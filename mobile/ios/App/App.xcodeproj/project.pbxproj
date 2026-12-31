@@ -12,6 +12,7 @@
 		7A5E00000000000000000013 /* WorkspacePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A5E00000000000000000003 /* WorkspacePlugin.swift */; };
 		7A5E00000000000000000014 /* WorkspaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A5E00000000000000000004 /* WorkspaceStore.swift */; };
 		7A5E00000000000000000015 /* WorkspaceCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A5E00000000000000000005 /* WorkspaceCheck.swift */; };
+		7A5E00000000000000000016 /* PhoneKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A5E00000000000000000006 /* PhoneKey.swift */; };
 		7A5E00000000000000000031 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 7A5E00000000000000000021 /* PrivacyInfo.xcprivacy */; };
 		7A5E00000000000000000032 /* files.js in Resources */ = {isa = PBXBuildFile; fileRef = 7A5E00000000000000000022 /* files.js */; };
 		7A5E00000000000000000042 /* WorkspaceRules in Frameworks */ = {isa = PBXBuildFile; productRef = 7A5E00000000000000000041 /* WorkspaceRules */; };
@@ -31,6 +32,7 @@
 		7A5E00000000000000000003 /* WorkspacePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePlugin.swift; sourceTree = "<group>"; };
 		7A5E00000000000000000004 /* WorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStore.swift; sourceTree = "<group>"; };
 		7A5E00000000000000000005 /* WorkspaceCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceCheck.swift; sourceTree = "<group>"; };
+		7A5E00000000000000000006 /* PhoneKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneKey.swift; sourceTree = "<group>"; };
 		7A5E00000000000000000021 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		7A5E00000000000000000022 /* files.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = files.js; path = ../../native/files.js; sourceTree = SOURCE_ROOT; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
@@ -86,6 +88,7 @@
 				7A5E00000000000000000003 /* WorkspacePlugin.swift */,
 				7A5E00000000000000000004 /* WorkspaceStore.swift */,
 				7A5E00000000000000000005 /* WorkspaceCheck.swift */,
+				7A5E00000000000000000006 /* PhoneKey.swift */,
 				7A5E00000000000000000021 /* PrivacyInfo.xcprivacy */,
 				7A5E00000000000000000022 /* files.js */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
@@ -187,6 +190,7 @@
 				7A5E00000000000000000013 /* WorkspacePlugin.swift in Sources */,
 				7A5E00000000000000000014 /* WorkspaceStore.swift in Sources */,
 				7A5E00000000000000000015 /* WorkspaceCheck.swift in Sources */,
+				7A5E00000000000000000016 /* PhoneKey.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -47,6 +47,7 @@ import { ACTOR_TX, gainsPower, lockActor, noteSignIn, orBusy, type Actor, type B
 import { signInResetBy } from "../services/sign-in-reset.js";
 import { endPrivateAfterReset, tellPrivateEnded } from "../services/buddy/private/end.js";
 import { tellSignInChangedFor } from "../services/sign-in-changes.js";
+import { listDeviceKeys, removeDeviceKey } from "../services/device-keys/keys.js";
 import {
   ANY_ROLE,
   checkedProfileFields,
@@ -674,6 +675,19 @@ userRouter.post("/:id/force-logout", async (req, res) => {
   });
   await audit(req.user!.id, "user.force_logout", "User", id, { revokedSessions: result.count });
   res.json({ revokedSessions: result.count });
+});
+
+/** Somebody's phones that sign in with fingerprint or face, for whoever may end their sessions: a lost phone is one of the reasons to. */
+userRouter.get("/:id/device-keys", async (req, res) => {
+  const target = await loadAuthorityTarget(String(req.params.id));
+  assertMayActOn(req.user!, target);
+  res.json({ keys: await listDeviceKeys(target.id) });
+});
+userRouter.delete("/:id/device-keys/:keyId", async (req, res) => {
+  const target = await loadAuthorityTarget(String(req.params.id));
+  assertMayActOn(req.user!, target);
+  await removeDeviceKey({ id: req.user!.id, ip: req.ip }, target.id, String(req.params.keyId));
+  res.status(204).end();
 });
 
 /**

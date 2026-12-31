@@ -65,6 +65,7 @@ beforeEach(async () => {
       findUniqueOrThrow: vi.fn().mockResolvedValue(user),
       update: vi.fn().mockResolvedValue(user)
     },
+    deviceKey: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
     passwordResetToken: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data),
       findUnique: vi.fn().mockResolvedValue(null),

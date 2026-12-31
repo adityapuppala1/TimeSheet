@@ -243,7 +243,7 @@ export async function requestOvertimeClaim(input: { userId: string; weekStart: s
       category: "leave.requested",
       title: `${person.name} claimed overtime`,
       body: `Week of ${input.weekStart} · ${week.overtimeHours}h`,
-      link: "/app/attendance/team",
+      link: "/app/my-approvals?type=overtime",
       email: requestedEmail({ approverName: r.name, employeeName: person.name, kind: "overtime claim", summary: `Week of ${input.weekStart}, ${week.overtimeHours}h` }),
       metadata: { overtimeClaimId: created.id }
     });

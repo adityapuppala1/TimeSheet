@@ -110,6 +110,7 @@ import { TRAINING_EXPORT_KEYS, trainingForExport } from "../hr-training/subject-
 import { BENEFIT_EXPORT_KEYS, benefitsForExport } from "../hr-benefits/subject-record.js";
 import { LEARNING_EXPORT_KEYS, learningForExport } from "../hr-learning/subject-record.js";
 import { BUDDY_EXPORT_KEYS, buddyForExport } from "../buddy/subject-record.js";
+import { DEVICE_KEY_EXPORT_KEYS, deviceKeysForExport } from "../device-keys/subject-record.js";
 import { PUSH_EXPORT_KEYS, pushForExport } from "../push/subject-record.js";
 import { ASSET_EXPORT_KEYS, assetsForExport } from "../hr-assets/subject-record.js";
 import { BACKGROUND_EXPORT_KEYS, JOINING_EXPORT_KEYS, joiningForExport, type JoiningExport } from "../hr-joining/subject-record.js";
@@ -220,6 +221,7 @@ export const HR_EXPORT_SECTIONS: readonly HrExportSectionDef[] = Object.freeze([
   { key: "salaryProofs", title: "Proofs of tax claims", model: null, derived: { self: SALARY_EXPORT_KEYS.salaryProofs, hr: SALARY_EXPORT_KEYS.salaryProofs } },
   { key: "buddyMessages", title: "Buddy Chat, what they wrote", model: null, derived: { self: BUDDY_EXPORT_KEYS } },
   { key: "pushDevices", title: "Devices that get notifications", model: null, derived: { self: PUSH_EXPORT_KEYS } },
+  { key: "deviceKeys", title: "Phones that sign in with fingerprint or face", model: null, derived: { self: DEVICE_KEY_EXPORT_KEYS } },
   { key: "rosterDays", title: "Roster", model: null, derived: { self: ROSTER_EXPORT_KEYS.rosterDays, hr: ROSTER_EXPORT_KEYS.rosterDays } },
   { key: "rosterSwaps", title: "Roster swaps", model: null, derived: { self: ROSTER_EXPORT_KEYS.rosterSwaps, hr: ROSTER_EXPORT_KEYS.rosterSwaps } },
   { key: "history", title: "HR history", model: "AuditLog", derived: { self: ["actor"] } }
@@ -454,6 +456,7 @@ interface Loaded {
   salary: Awaited<ReturnType<typeof salaryForExport>>;
   buddyMessages: Awaited<ReturnType<typeof buddyForExport>>;
   pushDevices: Awaited<ReturnType<typeof pushForExport>>;
+  deviceKeys: Awaited<ReturnType<typeof deviceKeysForExport>>;
   /** Programme phase 9. */
   roster: RosterExport;
   /** Programme phase 8 D28. */
@@ -590,7 +593,7 @@ const showsPayroll = (edition: HrExportEdition, viewer: HrActor) => edition === 
 async function loadAll(subject: Subject, edition: HrExportEdition, viewer: HrActor, names: Names): Promise<Loaded> {
   const id = subject.id;
   const withPayroll = showsPayroll(edition, viewer);
-  const [profile, documents, acks, checklists, requests, exits, reviews, preJoiner, payroll, hiring, performance, helpdesk, expenses, joining, assets, roster, clearance, handoverNotes, pay, announcements, surveys, training, benefits, learning, salary, buddyMessages, pushDevices] = await Promise.all([
+  const [profile, documents, acks, checklists, requests, exits, reviews, preJoiner, payroll, hiring, performance, helpdesk, expenses, joining, assets, roster, clearance, handoverNotes, pay, announcements, surveys, training, benefits, learning, salary, buddyMessages, pushDevices, deviceKeys] = await Promise.all([
     prisma.employeeProfile.findUnique({ where: { userId: id }, select: selectOf(hrExportColumns("EmployeeProfile", edition)) as Prisma.EmployeeProfileSelect }),
     loadDocuments(id, edition, viewer, names),
     loadPolicies(id, edition, names),
@@ -623,7 +626,8 @@ async function loadAll(subject: Subject, edition: HrExportEdition, viewer: HrAct
     learningForExport(id),
     salaryForExport(edition, viewer, id),
     buddyForExport(edition, id),
-    pushForExport(edition, id)
+    pushForExport(edition, id),
+    deviceKeysForExport(edition, id)
   ]);
   const payrollVersions = edition === "hr" && payroll ? await payrollVersionHistory([...new Set(payroll.map((m) => m.month))]) : [];
   return {
@@ -656,7 +660,8 @@ async function loadAll(subject: Subject, edition: HrExportEdition, viewer: HrAct
     learning,
     salary,
     buddyMessages,
-    pushDevices
+    pushDevices,
+    deviceKeys
   };
 }
 
@@ -777,7 +782,7 @@ function performanceSections(performance: PerfExport, edition: HrExportEdition, 
 /** Programme phase 7 D16: in every file, word for word, so it says nothing about this person. */
 export const HR_EXPORT_PRIVATE_REPORTS_NOTE = "Private reports to the internal committee are never included in this file. The person who sent one can open it in HR help.";
 
-function supportSections({ helpdesk, expenses, joining, assets, roster, clearance, handoverNotes, pay, announcements, surveys, training, benefits, learning, salary, buddyMessages, pushDevices }: Pick<Loaded, "helpdesk" | "expenses" | "joining" | "assets" | "roster" | "clearance" | "handoverNotes" | "pay" | "announcements" | "surveys" | "training" | "benefits" | "learning" | "salary" | "buddyMessages" | "pushDevices">, edition: HrExportEdition, names: Names): Record<string, HrExportSection> {
+function supportSections({ helpdesk, expenses, joining, assets, roster, clearance, handoverNotes, pay, announcements, surveys, training, benefits, learning, salary, buddyMessages, pushDevices, deviceKeys }: Pick<Loaded, "helpdesk" | "expenses" | "joining" | "assets" | "roster" | "clearance" | "handoverNotes" | "pay" | "announcements" | "surveys" | "training" | "benefits" | "learning" | "salary" | "buddyMessages" | "pushDevices" | "deviceKeys">, edition: HrExportEdition, names: Names): Record<string, HrExportSection> {
   const built = (key: string, rows: readonly Record<string, Cell>[], note: string | null = null) => section(defOf(key), rows.map((r) => rowOf(defOf(key), edition, {}, names, r)), note);
   return {
     hrCases: built("hrCases", helpdesk.rows, helpdesk.note),
@@ -794,6 +799,7 @@ function supportSections({ helpdesk, expenses, joining, assets, roster, clearanc
     ...Object.fromEntries((salary.absent ? [] : Object.entries(salary.sections)).map(([key, rows]) => [key, built(key, rows, salary.note)])),
     buddyMessages: built("buddyMessages", buddyMessages.rows, buddyMessages.note),
     pushDevices: built("pushDevices", pushDevices.rows, pushDevices.note),
+    deviceKeys: built("deviceKeys", deviceKeys.rows, deviceKeys.note),
     exitClearance: built("exitClearance", clearance),
     exitHandoverNotes: built("exitHandoverNotes", handoverNotes),
     pay: built("pay", pay.rows, pay.note),

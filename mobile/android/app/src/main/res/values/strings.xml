@@ -20,6 +20,9 @@
     <string name="open_browser">Open the browser</string>
     <string name="close">Close</string>
 
+    <string name="key_add_title">Use your fingerprint or face to sign in</string>
+    <string name="key_sign_title">Sign in to TimeSphere</string>
+
     <string name="take_photo">Take a photo</string>
     <string name="choose_file">Choose a file</string>
     <string name="ask_camera">Allow %1$s to use the camera?</string>

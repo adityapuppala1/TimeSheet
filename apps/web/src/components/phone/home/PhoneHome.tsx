@@ -4,7 +4,7 @@
  * WHO renders this: pages/Home.tsx, only inside the phone frame.
  */
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3, CalendarPlus2, Clock, FileText, LogIn, LogOut, Megaphone, ClipboardList, Ticket as TicketIcon, TriangleAlert, X } from "lucide-react";
+import { BarChart3, CalendarPlus2, Clock, FileText, ListChecks, LogIn, LogOut, Megaphone, ClipboardList, Ticket as TicketIcon, TriangleAlert, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Link } from "react-router";
 import { hrInsightFactText, phoneLookOf } from "@timesheet/shared";
@@ -14,8 +14,10 @@ import { dayOffWeight, dayStatusLookup } from "../../../lib/day-grid";
 import { formatDate, formatHours, formatNumber } from "../../../lib/format";
 import { localDateKey } from "../../../lib/local-day";
 import { longDate } from "../../../lib/local-moment";
+import { dueLabel } from "../../../lib/hr-checklists";
+import { myDocumentPath, myJoiningTasks } from "../../../lib/joining-tasks";
 import { pageAllowed, useModuleAllowed } from "../../../lib/module-access";
-import { isLoggedStatus, likeForLikeWindow, summarisePersonalPeriod, type PersonalRow } from "../../../lib/personal-period";
+import { isLoggedStatus, joinDayOf, likeForLikeWindow, summarisePersonalPeriod, type PersonalRow } from "../../../lib/personal-period";
 import { usePunchInGate } from "../../../lib/punch-in-gate";
 import { runInBackground } from "../../../lib/run-in-background";
 import { currentTheme, subscribeTheme } from "../../../lib/theme";
@@ -24,7 +26,9 @@ import { useWorkingDays } from "../../../lib/use-planning";
 import { attendanceApi, attendanceTeamApi, type MyToday } from "../../../services/attendance-api";
 import { reportApi, timesheetApi } from "../../../services/api";
 import { HR_MY_ANNOUNCEMENTS_KEY, hrAnnouncementsApi } from "../../../services/hr-announcements-api";
+import { hrChecklistsApi, hrMyChecklistTasksKey } from "../../../services/hr-api";
 import { useAuthStore } from "../../../store/auth";
+import { actionPath } from "../../joining/ChecklistActionLink";
 import { CelebrationsStrip } from "../../attendance/Celebrations";
 import { GoalsGlanceCard } from "../../GoalsGlanceCard";
 import { useMyToday, usePunchOut } from "../../PunchIn";
@@ -48,6 +52,7 @@ const SkyGround = lazy(() => import("./SkyArt").then((m) => ({ default: m.SkyGro
 const SunBand = lazy(() => import("./SkyArt").then((m) => ({ default: m.SunBand })));
 
 const SHOWN = 3;
+const MY_TASKS = "/app/my-work#hr-tasks";
 type Sections = ReturnType<typeof homeSections>;
 
 /** Monday of this week and today. The dashboard opens on the same window, so the two share their cached rows. */
@@ -263,7 +268,35 @@ function useDailyNotice(sections: Sections): Notice | null {
     : { key: "daily", icon: Clock, tone: "warn", title: "No time logged today yet", text: "Your manager sees it as soon as you log it.", to, dismiss };
 }
 
+/** A new joiner's open tasks, each leading to where it is done. */
+function useJoiningNotices(): Notice[] {
+  const user = useAuthStore((s) => s.user);
+  const hrms = useHrmsStatus();
+  const tasks = useQuery({ queryKey: hrMyChecklistTasksKey, queryFn: hrChecklistsApi.myTasks, enabled: hrms?.enabled.core === true, retry: false });
+  const viewer = { id: user?.id ?? "", hrView: false };
+  return myJoiningTasks(tasks.data?.items ?? [], user?.id).map((item): Notice => {
+    const due = dueLabel(item.task);
+    const action = item.task.action ? actionPath(item.task.action, item.subject, "mine", viewer) : null;
+    return {
+      key: item.task.id,
+      icon: ListChecks,
+      tone: due.tone === "danger" ? "bad" : "warn",
+      title: item.task.title,
+      text: `${due.text}. Joining task`,
+      to: myDocumentPath(item, user?.id) ?? action ?? MY_TASKS
+    };
+  });
+}
+
+/** Where the rest of the list is, when Home shows only the first few of it. */
+const moreLink = (joining: number, news: number, total: number) => {
+  if (joining > SHOWN) return <SectionLink to={MY_TASKS}>{`All ${total}`}</SectionLink>;
+  if (news > SHOWN) return <SectionLink to="/app/announcements">{`All ${total}`}</SectionLink>;
+  return <span className="text-sm text-muted-foreground">{`${total} ${total === 1 ? "item" : "items"}`}</span>;
+};
+
 function Attention({ sections }: Readonly<{ sections: Sections }>) {
+  const joining = useJoiningNotices();
   const daily = useDailyNotice(sections);
   const hrms = useHrmsStatus();
   const newsAllowed = useModuleAllowed("announcements.read");
@@ -273,6 +306,7 @@ function Attention({ sections }: Readonly<{ sections: Sections }>) {
   const open = (surveys.data?.items ?? []).filter((s) => !s.answered);
   const notices: Notice[] = [
     ...(daily ? [daily] : []),
+    ...joining.slice(0, SHOWN),
     ...unread.slice(0, SHOWN).map((a): Notice => ({
       key: a.id,
       icon: Megaphone,
@@ -284,11 +318,11 @@ function Attention({ sections }: Readonly<{ sections: Sections }>) {
     ...open.map((s): Notice => ({ key: s.id, icon: ClipboardList, tone: "main", title: s.title, text: `HR asks for your answer until ${longDate(s.closesAt)}`, to: `/app/surveys?open=${s.id}` }))
   ];
   if (notices.length === 0) return null;
-  const total = notices.length + Math.max(0, unread.length - SHOWN);
+  const total = notices.length + Math.max(0, unread.length - SHOWN) + Math.max(0, joining.length - SHOWN);
   return (
     <PhoneSection
       title="Needs your attention"
-      end={unread.length > SHOWN ? <SectionLink to="/app/announcements">{`All ${total}`}</SectionLink> : <span className="text-sm text-muted-foreground">{`${total} ${total === 1 ? "item" : "items"}`}</span>}
+      end={moreLink(joining.length, unread.length, total)}
     >
       <PhoneList label="Needs your attention">
         {notices.map((n) =>
@@ -359,7 +393,7 @@ function Waiting() {
         {rows.length > 0 && (
           <PhoneList label="Waiting for you">
             {rows.slice(0, SHOWN).map((r) => (
-              <PhoneItem key={r.key} icon={FileText} tone="info" title={`${r.name}: ${r.subject}`} text={r.details.find(Boolean) || undefined} to="/app/my-approvals" />
+              <PhoneItem key={r.key} icon={FileText} tone="info" title={`${r.name}: ${r.subject}`} text={r.details.find(Boolean) || undefined} to={r.type === "change" && r.open ? r.open : "/app/my-approvals"} />
             ))}
           </PhoneList>
         )}
@@ -476,13 +510,14 @@ function MyWeek({ now, sections }: Readonly<{ now: Date; sections: Sections }>) 
   const workingDays = useWorkingDays();
   const rows = useWeekRows(now);
   const { from, to, monday } = thisWeek(now);
-  const grid = useQuery({ queryKey: ["attendance", "day-grid", from, to], queryFn: () => attendanceApi.dayGrid(from, to), staleTime: 60_000, retry: false, enabled: sections.dayGrid });
+  const grid = useQuery({ queryKey: ["attendance", "day-grid", from, to], queryFn: () => attendanceApi.dayGrid(from, to), staleTime: 60_000, refetchOnMount: "always", retry: false, enabled: sections.dayGrid });
   const status = dayStatusLookup(grid.data);
   const week = summarisePersonalPeriod({
     rows: rows.data ?? [],
     from,
     to,
     userId: user?.id,
+    joinedOn: joinDayOf(user),
     workingDays,
     dayOff: status && user?.id ? (key: string) => dayOffWeight(status.get(user.id, key)) : undefined
   });

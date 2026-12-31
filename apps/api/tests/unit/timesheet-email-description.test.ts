@@ -217,6 +217,17 @@ describe("on submit", () => {
   });
 });
 
+describe("a draft an approver submits for somebody", () => {
+  it("is news to the author, so it stays in their bell", async () => {
+    actor = ADMIN;
+    row = entry("DRAFT");
+    client = fakeClient();
+    const res = await request(buildApp()).post(`/api/timesheets/${ID}/submit`).send({});
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    expect(sent("timesheet.submitted")).toMatchObject({ userId: AUTHOR.id, emailOnly: false });
+  });
+});
+
 describe("on a decision", () => {
   beforeEach(() => {
     actor = ADMIN;
@@ -233,6 +244,9 @@ describe("on a decision", () => {
   it("the rejection email does too", async () => {
     const res = await request(buildApp()).patch(`/api/timesheets/${ID}/reject`).send({ reason: "Wrong project" });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
+    // The notice and the email open the entry itself.
+    expect(sent("timesheet.rejected").link).toBe(`/app/history?entry=${ID}`);
+    expect(sent("timesheet.rejected").email!.vars.entryId).toBe(ID);
     expectPlainQuote("timesheet.rejected");
   });
 

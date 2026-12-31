@@ -10,6 +10,7 @@
  * call site across the codebase, and `template-store.service.ts` (for the variable list per key).
  */
 import { tenantBaseUrl } from "./workspace-directory.service.js";
+import { ticketStatusWord } from "./ticket-status-words.js";
 
 const BRAND = "TimeSphere";
 const PRIMARY = "#0F9AA8";
@@ -536,6 +537,7 @@ export const templates = {
     project: string;
     reviewer: string;
     reason: string;
+    entryId: string;
     module?: string | null;
     submodule?: string | null;
     activity?: string | null;
@@ -554,9 +556,10 @@ export const templates = {
           ]),
           DESTRUCTIVE
         ) +
-        // What they originally wrote, so a resubmission can be a correction rather than a retype.
+        // What they originally wrote, so logging the hours again is not work from memory.
         (params.description ? quoted(params.description) : "") +
-        paragraph(button("Fix and resubmit", appUrl("/app/history"), DESTRUCTIVE))
+        paragraph("The entry stays as a record of the decision and cannot be changed. Log the hours again with the fix: the new entry goes to your reviewer.") +
+        paragraph(button("See the entry", appUrl(`/app/history?entry=${params.entryId}`), DESTRUCTIVE))
     ),
 
   slaBreach: (params: { managerName: string; employeeName: string; date: string; project: string; deadline: string; hoursOverdue: number | string }) =>
@@ -993,11 +996,12 @@ export const templates = {
     ticketId?: string | null;
   }) => {
     const done = params.to === "RESOLVED" || params.to === "CLOSED";
+    const [from, to] = [ticketStatusWord(params.from), ticketStatusWord(params.to)];
     return shell(
-      { title: `${params.ticketKey} moved to ${params.to}`, preheader: `${params.changedBy} moved this ticket from ${params.from} to ${params.to}.`, accentColor: done ? SUCCESS : PRIMARY },
-      heading(`${params.ticketKey} moved to ${params.to}`) +
-        paragraph(`${escape(params.changedBy)} moved "<strong>${escape(params.title)}</strong>" from ${escape(params.from)} to <strong>${escape(params.to)}</strong>.`) +
-        infoCard(rows([["Type", escape(params.type)], ["From", escape(params.from)], ["To", escape(params.to)]]), done ? SUCCESS : PRIMARY) +
+      { title: `${params.ticketKey} moved to ${to}`, preheader: `${params.changedBy} moved this ticket from ${from} to ${to}.`, accentColor: done ? SUCCESS : PRIMARY },
+      heading(`${params.ticketKey} moved to ${to}`) +
+        paragraph(`${escape(params.changedBy)} moved "<strong>${escape(params.title)}</strong>" from ${escape(from)} to <strong>${escape(to)}</strong>.`) +
+        infoCard(rows([["Type", escape(params.type)], ["From", escape(from)], ["To", escape(to)]]), done ? SUCCESS : PRIMARY) +
         // Labelled as the LATEST comment, never as a reason: this route takes no note of its own, so
         // presenting the last thing said as an explanation for the move would be inventing a link.
         (params.comment ? `<div style="margin-top:14px;font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:${MUTED};font-weight:700;">Latest comment</div>${quoted(params.comment)}` : "") +
@@ -1495,6 +1499,17 @@ export const templates = {
         paragraph(`Hi ${escape(params.name.split(" ")[0])}, the password for your account was changed ${escape(params.how)} on ${escape(params.changedAt)}. Your other devices were signed out.`) +
         paragraph("If this was you, there is nothing to do.") +
         paragraph(button("It wasn't me — reset my password", params.forgotUrl, ACCENT)) +
+        paragraph(`<span class="ts-muted" style="color:${MUTED};">Then tell your workspace administrator, so they can check the account's recent sign-ins.</span>`)
+    ),
+
+  /** To the account holder, after a phone was added or removed for signing in with fingerprint or face (device-keys/mail.ts). */
+  deviceKeyChanged: (params: { name: string; what: string; changedAt: string; forgotUrl: string }) =>
+    shell(
+      { title: "Signing in with fingerprint or face was changed", preheader: "If this was you, there is nothing to do.", accentColor: ACCENT },
+      heading("Signing in with fingerprint or face was changed") +
+        paragraph(`Hi ${escape(params.name.split(" ")[0])}. ${escape(params.what)}, on ${escape(params.changedAt)}.`) +
+        paragraph("If this was you, there is nothing to do. If not, set a new password: that ends every phone that was added.") +
+        paragraph(button("It wasn't me, reset my password", params.forgotUrl, ACCENT)) +
         paragraph(`<span class="ts-muted" style="color:${MUTED};">Then tell your workspace administrator, so they can check the account's recent sign-ins.</span>`)
     ),
 

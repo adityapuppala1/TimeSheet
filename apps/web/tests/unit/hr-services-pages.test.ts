@@ -26,7 +26,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   for (const mock of [get, post, put]) mock.mockReset();
   on = true;
-  useAuthStore.setState({ user: { id: "me1", name: "Meera Test", role: "SUPER_ADMIN", permissions: ["hr:hiring", "hr:config"] } as never, hydrated: true } as never);
+  useAuthStore.setState({ user: { id: "me1", name: "Meera Test", role: "SUPER_ADMIN", permissions: ["hr:hiring", "hr:config", "hr:manage", "hr:documents:sensitive"] } as never, hydrated: true } as never);
 });
 afterEach(() => {
   if (root) act(() => root?.unmount());
@@ -97,6 +97,12 @@ describe("the card on a job, an application and an offer", () => {
     expect(text()).toContain("By hand");
   });
 
+  it("does not ask for checks without the right to them", async () => {
+    useAuthStore.setState({ user: { id: "me1", permissions: ["hr:hiring"] } as never } as never);
+    get.mockClear();
+    await mount(card("BACKGROUND_CHECK"));
+    expect(get.mock.calls.some(([url]) => String(url).includes("/checks/"))).toBe(false);
+  });
   it("starts no check without the person's consent", async () => {
     get.mockResolvedValue({ data: panel({ kind: "BACKGROUND_CHECK", service: { name: "Sample Checks", test: false } }) });
     post.mockResolvedValue({ data: panel({ kind: "BACKGROUND_CHECK" }) });

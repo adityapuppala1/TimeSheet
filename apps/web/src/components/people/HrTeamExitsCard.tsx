@@ -1,10 +1,12 @@
 /**
  * "Resignations to accept" on My team: the viewer's reports who have resigned. The manager confirms they have seen
- * it; HR sets the last day. Renders nothing with no items, on an error with no cached data, or with offboarding
+ * it; HR sets the last day. Once HR has accepted an exit there is nothing left to accept, and the row leads to the
+ * handover and the manager's sign-off instead. Renders nothing with no items, on an error with no cached data, or with offboarding
  * off. Id `team-exits`; scrolls into view on `#team-exits`.
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import type { HrTeamExitItem } from "@timesheet/shared";
 import { exitDayText, offboardingServerMessage } from "../../lib/hr-offboarding";
 import { initialsFor } from "../../lib/identity-colors";
@@ -18,6 +20,34 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui
 import { toast } from "../ui/toaster";
 import { revealProps } from "./ui";
 import { HrExitConfirmDialog } from "./HrExitConfirmDialog";
+
+function dayLine(item: HrTeamExitItem): string {
+  if (item.status === "SUBMITTED") return `Last day proposed: ${exitDayText(item.proposedLastDay)}${item.managerAccepted ? ". HR sets the last day." : ""}`;
+  return `Last working day: ${exitDayText(item.lastWorkingDate ?? item.proposedLastDay)}`;
+}
+
+function ExitState({ item, onAccept }: Readonly<{ item: HrTeamExitItem; onAccept: () => void }>) {
+  if (item.status === "SUBMITTED") {
+    if (item.managerAccepted) return <Badge variant="success">You accepted</Badge>;
+    return (
+      <Button size="sm" className="min-h-[44px]" aria-label={`Accept ${item.subject.name}'s resignation`} onClick={onAccept}>
+        Accept
+      </Button>
+    );
+  }
+  const work = `/app/exit-work/${encodeURIComponent(item.id)}`;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge variant="success">Accepted</Badge>
+      <Button asChild size="sm" variant="outline" className="min-h-[44px]">
+        <Link to={`${work}/handover`} aria-label={`Handover of ${item.subject.name}`}>Handover</Link>
+      </Button>
+      <Button asChild size="sm" variant="outline" className="min-h-[44px]">
+        <Link to={work} aria-label={`Sign off ${item.subject.name}`}>Sign-off</Link>
+      </Button>
+    </div>
+  );
+}
 
 export function HrTeamExitsCard() {
   const qc = useQueryClient();
@@ -52,10 +82,12 @@ export function HrTeamExitsCard() {
     }
   };
 
+  const open = items.some((i) => i.status === "SUBMITTED" && !i.managerAccepted);
+
   return (
     <Card id="team-exits" ref={ref} className="rounded-xl shadow-xs">
       <CardHeader className="pb-3">
-        <CardTitle className="text-base">Resignations to accept</CardTitle>
+        <CardTitle className="text-base">{open ? "Resignations to accept" : "Leaving your team"}</CardTitle>
         <CardDescription>People in your team who have resigned.</CardDescription>
       </CardHeader>
       <CardContent>
@@ -67,15 +99,9 @@ export function HrTeamExitsCard() {
               </Avatar>
               <div className="min-w-0 flex-1">
                 <p className="break-words text-sm font-medium">{item.subject.name}</p>
-                <p className="break-words text-xs text-muted-foreground">Last day proposed: {exitDayText(item.lastWorkingDate ?? item.proposedLastDay)}</p>
+                <p className="break-words text-xs text-muted-foreground">{dayLine(item)}</p>
               </div>
-              {item.managerAccepted ? (
-                <Badge variant="success">You accepted</Badge>
-              ) : (
-                <Button size="sm" className="min-h-[44px]" aria-label={`Accept ${item.subject.name}'s resignation`} onClick={() => setTarget(item)}>
-                  Accept
-                </Button>
-              )}
+              <ExitState item={item} onAccept={() => setTarget(item)} />
             </li>
           ))}
         </ul>

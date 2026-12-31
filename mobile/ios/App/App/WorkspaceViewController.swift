@@ -4,8 +4,8 @@ import WorkspaceRules
 
 /// One workspace: its own web app, at its own address, in a plain web view.
 ///
-/// SECURITY. This web view is not Capacitor's: no plugin and no bridge exists here. The one thing a page can reach is timesphereFiles, which takes files, from
-/// the main page of this one origin only. The page can't leave the origin and gets the camera only after the person's yes.
+/// SECURITY. This web view is not Capacitor's: no plugin and no bridge exists here. A page can reach two things, from the main page
+/// of this one origin only: timesphereFiles takes files, timesphereKey (PhoneKey) signs in after a finger or a face. The page can't leave the origin and gets the camera only after the person's yes.
 final class WorkspaceViewController: UIViewController {
     private let workspace: String
     private var web: WKWebView!
@@ -17,6 +17,7 @@ final class WorkspaceViewController: UIViewController {
     private var busy = false
     private var download: (task: WKDownload, file: URL, watch: NSKeyValueObservation)?
     private var strayedAt: Date?
+    private lazy var key = PhoneKey(origin: workspace)
 
     init(origin: String) {
         workspace = origin
@@ -42,6 +43,8 @@ final class WorkspaceViewController: UIViewController {
             configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             configuration.userContentController.addScriptMessageHandler(FileMessages(owner: self), contentWorld: .page, name: "timesphereFiles")
         }
+
+        configuration.userContentController.addScriptMessageHandler(KeyMessages(owner: self), contentWorld: .page, name: "timesphereKey")
 
         web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = self
@@ -73,6 +76,7 @@ final class WorkspaceViewController: UIViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         guard isBeingDismissed else { return }
+        key.closeQuestion()
         drop()
         guard let gone = download else { return }
         download = nil
@@ -247,6 +251,8 @@ final class WorkspaceViewController: UIViewController {
         }
     }
 
+    fileprivate func takeKey(_ message: [String: Any], reply: @escaping PhoneKey.Reply) { key.take(message, reply: reply) }
+
     private var isInside: Bool { NavigationRules.isInside(workspace, web.url?.absoluteString) }
 
     fileprivate func isOwnPage(_ frame: WKFrameInfo) -> Bool {
@@ -273,6 +279,19 @@ private final class FileMessages: NSObject, WKScriptMessageHandlerWithReply {
     }
 }
 
+private final class KeyMessages: NSObject, WKScriptMessageHandlerWithReply {
+    weak var owner: WorkspaceViewController?
+    init(owner: WorkspaceViewController) { self.owner = owner }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard let owner, owner.isOwnPage(message.frameInfo), let body = message.body as? [String: Any] else {
+            replyHandler(["ok": false, "why": "unknown"], nil)
+            return
+        }
+        owner.takeKey(body) { replyHandler($0, nil) }
+    }
+}
+
 extension WorkspaceViewController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.cancel) }
@@ -294,6 +313,7 @@ extension WorkspaceViewController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        key.closeQuestion()
         guard isInside else { return strayed() }
         problem.isHidden = true
         web.isHidden = false

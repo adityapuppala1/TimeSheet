@@ -36,6 +36,9 @@ Chat between colleagues, inside TimeSphere. **Off until a super admin switches i
 - **Android app**, for you to build and sign yourself: the project and its guide are in `mobile/`. It asks for your workspace's
   address and opens it. This first version has no notifications and no single sign-on, and it is in no app store. The iPhone
   project is there too, but has never been built or tried.
+- **Sign in with fingerprint or face** in the phone app (Android 10 or newer). The password is not saved, and the finger or
+  face never leaves the phone. It ends when the password changes or another finger is added to the phone. People see and
+  remove their phones in their profile. A super admin can switch it off under *Single sign-on*; it is on otherwise.
 
 ### ✨ Benefits and learning
 
@@ -94,6 +97,11 @@ These are for everybody's sign-in, with or without the new parts.
   broken page instead. They open now.
 - **Location** was blocked behind the supplied web server, so punching in with location and *Use my location* for work
   sites always failed. They work now; the browser still asks each person first.
+- On phones, the first tap after typing in a form was sometimes lost. Choosing a name after "@" in a sheet works.
+- A rejected timesheet entry can be logged again with one tap, filled in, and its mail says so. An expense claim that was
+  sent back shows by whom and why. Notices open the thing itself instead of a list.
+- An interview that already has its feedback no longer blocks an offer before its planned end, and the recruiter is told
+  when feedback arrives.
 - Switching a whole module on in the platform console no longer closes a part that needs another module.
 - The attendance AI summary and attendance scores no longer log a database error when two servers pick up the same job.
 

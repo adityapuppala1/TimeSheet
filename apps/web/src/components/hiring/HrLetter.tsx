@@ -1,4 +1,4 @@
-/** An offer letter as it will read: plain text, filled values highlighted, the pay table where the letter asks for it. */
+/** An offer letter as it will read: plain text, filled values highlighted for the preparer (`plain` for the candidate), the pay table where the letter asks for it. */
 import { formatHrPay, hrPayTotal, type HrLetterPart, type HrOfferPay } from "@timesheet/shared";
 
 /** `money`: letters write "INR 24,00,000" (the default); a screen that is not a letter passes payText. */
@@ -28,7 +28,7 @@ export function HrPayTable({ pay, caption = "Annual pay", money = formatHrPay }:
   );
 }
 
-export function HrLetterSheet({ company, parts, pay, accentClass = "" }: Readonly<{ company: string; parts: HrLetterPart[]; pay: HrOfferPay; accentClass?: string }>) {
+export function HrLetterSheet({ company, parts, pay, accentClass = "", plain = false }: Readonly<{ company: string; parts: HrLetterPart[]; pay: HrOfferPay; accentClass?: string; plain?: boolean }>) {
   const blocks: Array<{ key: number; texts: HrLetterPart[] | null }> = [];
   parts.forEach((part, i) => {
     const last = blocks.at(-1);
@@ -46,7 +46,7 @@ export function HrLetterSheet({ company, parts, pay, accentClass = "" }: Readonl
           <p key={block.key} className="whitespace-pre-wrap break-words">
             {block.texts.map((t, i) => {
               if (t.kind !== "TEXT") return null;
-              if (t.filled) return <mark key={`${block.key}-${i}`} className="rounded-sm bg-primary/15 px-0.5 text-foreground">{t.text}</mark>;
+              if (t.filled && !plain) return <mark key={`${block.key}-${i}`} className="rounded-sm bg-primary/15 px-0.5 text-foreground">{t.text}</mark>;
               // The grid gap already separates a paragraph from the pay table: blank lines at its ends would double it.
               const head = i === 0 ? t.text.replace(/^\s*\n/, "") : t.text;
               return i === block.texts!.length - 1 ? head.trimEnd() : head;

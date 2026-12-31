@@ -52,6 +52,7 @@ import { accessOf, planDeniedModules } from "./module-access.service.js";
 import { readPhoneDesign } from "./phone-design.service.js";
 import { weatherIsOn } from "./weather/settings.js";
 import { readClosedModules } from "./workspace-switches.service.js";
+import { cameByPassword, type DEVICE_KEY_METHOD } from "./session-method.js";
 
 const PROFILE_INCLUDE = {
   role: { include: { permissions: { include: { permission: true } } } },
@@ -66,6 +67,7 @@ export type ProfilePayload = {
   role: string;
   heldRoles: RoleName[];
   mustChangePassword: boolean;
+  joinDate: string | null;
   /** True when THIS session is held at the forced change-password screen: the flag is set and the
    *  session was established by password (middleware/auth.ts). Set by /login and /auth/me; absent
    *  from SSO results, which are never gated. */
@@ -124,6 +126,9 @@ async function profileAccess(role: { name: string; permissions: { permission: { 
   return { ...access, planModules, closedModules, phoneDesign, weather };
 }
 
+/** Their own first day, for "of 8h to date" on Home in the first week. */
+const firstDay = (user: { joinDate: Date | null }): string | null => user.joinDate?.toISOString().slice(0, 10) ?? null;
+
 export async function buildProfilePayload(userId: string): Promise<ProfilePayload> {
   const user = await prisma.user.findUniqueOrThrow({
     where: { id: userId },
@@ -144,6 +149,7 @@ export async function buildProfilePayload(userId: string): Promise<ProfilePayloa
     bio: user.bio,
     phoneNumber: user.phoneNumber,
     timezone: user.timezone,
+    joinDate: firstDay(user),
     managerId: user.managerId,
     manager: user.manager ?? null,
     // Read back through the shared guards rather than cast: a row written by an older build, or
@@ -422,7 +428,7 @@ async function enforceSessionCap(userId: string, keepId: string): Promise<number
 }
 
 /** As stored in Session.authMethod. */
-type SessionMethod = "PASSWORD" | `SSO_${SsoProviderType}` | null;
+type SessionMethod = "PASSWORD" | typeof DEVICE_KEY_METHOD | `SSO_${SsoProviderType}` | null;
 
 const ACCOUNT_BUSY = "This account is being changed right now. Wait a moment and try again.";
 const ONLY_SINGLE_SIGN_ON = "Password sign-in is disabled for this workspace — use your organization's SSO login instead.";
@@ -430,15 +436,16 @@ const invalidCredentials = () => new AppError(401, "Invalid email or password");
 const notActive = (code?: string) => new AppError(403, "Account is not active", code ? { code } : undefined);
 
 /** What a sign-in is judged by once more when its session is made. */
-const SIGN_IN_ACCOUNT = { id: true, email: true, passwordHash: true, status: true, deletedAt: true, isAgent: true, mfaEnabled: true, mfaSecret: true } as const;
-type SignInAccount = Prisma.UserGetPayload<{ select: typeof SIGN_IN_ACCOUNT }>;
+export const SIGN_IN_ACCOUNT = { id: true, email: true, passwordHash: true, status: true, deletedAt: true, isAgent: true, mfaEnabled: true, mfaSecret: true } as const;
+export type SignInAccount = Prisma.UserGetPayload<{ select: typeof SIGN_IN_ACCOUNT }>;
 /** Throws what the person is told when this account may not be signed in to any more by what they proved. */
-type StillGood = (account: SignInAccount, tx: Prisma.TransactionClient) => Promise<void>;
+export type StillGood = (account: SignInAccount, tx: Prisma.TransactionClient) => Promise<void>;
 
 /** Is this way of signing in still switched on? */
 async function assertMethodOn(orgId: string, method: SessionMethod): Promise<void> {
   if (method === null) return;
-  if (method === "PASSWORD") {
+  // A phone's key stands for the password it was added with (services/device-keys/).
+  if (cameByPassword(method)) {
     if (await passwordSignInDisabled(orgId)) throw new AppError(403, ONLY_SINGLE_SIGN_ON);
     return;
   }
@@ -453,9 +460,9 @@ const sessionLifetimeMs = (rememberMe: boolean | null | undefined): number => (r
 export const signedInAt = (session: { expiresAt: Date; rememberMe: boolean | null }): Date => new Date(session.expiresAt.getTime() - sessionLifetimeMs(session.rememberMe));
 
 interface SessionOptions {
-  /** Passed only by PASSWORD sign-in; SSO and LDAP leave it out and keep the expiring refresh cookie they have always had. */
+  /** Passed only by PASSWORD sign-in and by a phone's key; SSO and LDAP leave it out and keep the expiring refresh cookie they have always had. */
   rememberMe?: boolean;
-  /** Names the way in: only "PASSWORD" meets the mustChangePassword gate (middleware/auth.ts), and the provider of the others counts when somebody decides
+  /** Names the way in: only "PASSWORD" and "DEVICE_KEY" (session-method.ts) meet the mustChangePassword gate (middleware/auth.ts), and the provider of the others counts when somebody decides
    *  about an investigation (services/buddy/investigations/people.ts). */
   authMethod: SessionMethod;
   /** Asked with the account locked, just before the session is made: checking a password takes a quarter of a second, a second step minutes, and in between the
@@ -522,7 +529,7 @@ async function saveSession(tx: Prisma.TransactionClient, userId: string, refresh
   return { id, expiresAt };
 }
 
-async function establishSession(
+export async function establishSession(
   user: { id: string },
   orgId: string,
   opts: SessionOptions
@@ -703,6 +710,12 @@ export async function completeMfaLogin(mfaToken: string, code: string, userAgent
   return { ...session, user: await passwordLoginUser(user) };
 }
 
+/** The same for a sign-in with a phone's key (services/device-keys/sign-in.ts), which counts as one with the password. */
+export async function signedInUser(userId: string) {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, include: PROFILE_INCLUDE });
+  return { ...(await passwordLoginUser(user)), mfaSetupRequired: !user.mfaEnabled && (await workspaceRequiresMfaCached(requireTenantContext().orgId)) };
+}
+
 type LoginUserRow = NonNullable<Awaited<ReturnType<typeof prisma.user.findUnique<{ where: { id: string }; include: typeof PROFILE_INCLUDE }>>>>;
 
 /** What a password sign-in returns about the person — shared by `login` and `completeMfaLogin`. */
@@ -722,6 +735,7 @@ async function passwordLoginUser(user: LoginUserRow) {
       bio: user.bio,
       phoneNumber: user.phoneNumber,
       timezone: user.timezone,
+      joinDate: firstDay(user),
       managerId: user.managerId,
       manager: user.manager ?? null,
       appearance: readAppearance(user.appearance),
@@ -901,6 +915,7 @@ export async function completeSsoLogin(
       bio: user.bio,
       phoneNumber: user.phoneNumber,
       timezone: user.timezone,
+      joinDate: firstDay(user),
       managerId: user.managerId,
       manager: user.manager ?? null,
       appearance: readAppearance(user.appearance),

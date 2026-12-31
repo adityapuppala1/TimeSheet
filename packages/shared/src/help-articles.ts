@@ -319,6 +319,23 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["two-factor", "2fa", "mfa", "authenticator", "totp", "one-time code", "verification code", "recovery code", "lost phone", "security"]
   },
   {
+    id: "fingerprint-sign-in",
+    category: "Getting started",
+    title: "Sign in with fingerprint or face",
+    where: "The TimeSphere phone app, and Profile → Fingerprint or face sign-in",
+    when: "To open the phone app without typing your password each time.",
+    steps: [
+      "Set up a fingerprint or face in your phone's own settings, if you haven't yet.",
+      "Open the TimeSphere app and sign in with your email and password. The app asks whether to use your fingerprint or face next time: choose Switch it on and answer your phone's question.",
+      "Said Not now, or use two-factor? Open Profile → Fingerprint or face sign-in, enter your password (and a code from your authenticator app), and choose Switch it on for this phone.",
+      "Next time, choose Sign in with fingerprint or face on the sign-in page. Your password always works as well.",
+      "Lost the phone? Open Profile in any browser, remove it under Fingerprint or face sign-in, and end its session under Signed-in devices. Your administrator can do it for you by resetting your password."
+    ],
+    notes:
+      "Only in the phone app, on Android 10 or newer, for people who sign in with a password. Your password is not saved, and your fingerprint or face never leaves the phone. It stops when you change your password or your two-factor sign-in, and when a fingerprint or face is added to the phone: sign in with your password once and switch it on again. You can have five phones, and get a mail when one is added or removed. If you close your phone's question twice, wait half a minute. A super admin can switch it off for everybody under Workspace Settings → Single sign-on.",
+    keywords: ["fingerprint", "face id", "touch id", "biometric", "face unlock", "phone app", "sign in without password", "passwordless", "lost phone", "remember password"]
+  },
+  {
     id: "close-without-fix",
     category: "Tickets",
     title: "Closing a ticket without a fix",

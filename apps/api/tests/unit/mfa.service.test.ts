@@ -28,6 +28,7 @@ vi.mock("../../src/config/prisma.js", () => {
         return { count: 1 };
       })
     },
+    deviceKey: { updateMany: vi.fn(async () => ({ count: 0 })) },
     userRecoveryCode: {
       deleteMany: vi.fn(async () => {
         codes = [];

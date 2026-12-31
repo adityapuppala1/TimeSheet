@@ -6,7 +6,7 @@ import type { QueryKey } from "@tanstack/react-query";
 import { permissions } from "@timesheet/shared";
 import { TEAM_VIEW_ROLES } from "./attendance-team";
 
-export type ApprovalType = "timesheet" | "leave" | "compoff" | "correction" | "overtime" | "wfh" | "hr" | "requisition" | "position" | "offer" | "expense" | "goals";
+export type ApprovalType = "timesheet" | "leave" | "compoff" | "correction" | "overtime" | "wfh" | "hr" | "requisition" | "position" | "offer" | "expense" | "goals" | "change";
 
 export const APPROVAL_TYPE_LABELS: Record<ApprovalType, string> = {
   timesheet: "Timesheet",
@@ -20,7 +20,8 @@ export const APPROVAL_TYPE_LABELS: Record<ApprovalType, string> = {
   position: "Position",
   offer: "Offer",
   expense: "Expense",
-  goals: "Goal sheet"
+  goals: "Goal sheet",
+  change: "Change"
 };
 
 export interface ApproverIdentity {

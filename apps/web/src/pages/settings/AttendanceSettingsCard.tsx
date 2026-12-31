@@ -587,6 +587,14 @@ function PlanNote({ text }: { text: string }) {
   );
 }
 
+/** "working days under Planning", as a link for those who have that tab. */
+function WorkingDaysLink() {
+  const superAdmin = useAuthStore((s) => s.user?.role === "SUPER_ADMIN");
+  const words = "working days under Planning";
+  if (!superAdmin) return words;
+  return <Link to="/app/settings?tab=planning" className="focus-ring rounded py-3 font-medium text-primary underline">{words}</Link>;
+}
+
 /* ------------------------------------------------------------------ *
  * Holiday calendars
  * ------------------------------------------------------------------ */
@@ -624,7 +632,7 @@ function HolidayCalendarsEditor({ readOnly, query }: { readOnly: boolean; query:
   return (
     <div className="grid min-w-0 gap-4">
       <p className="text-xs text-muted-foreground">
-        Weekends come from the working days under Planning. Each person follows their own calendar if assigned one, else a calendar scoped to their work site or employment type, else the default.
+        Weekends come from the <WorkingDaysLink />. Each person follows their own calendar if assigned one, else a calendar scoped to their work site or employment type, else the default.
       </p>
       {list.length === 0 && (
         <EmptyState compact icon={CalendarDays} title="No holiday calendars yet" description="The first calendar you add becomes the default for everyone." />

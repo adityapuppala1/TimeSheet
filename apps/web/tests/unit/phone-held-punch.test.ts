@@ -51,3 +51,12 @@ it("closing the sheet forgets that it was confirmed", () => {
   requestReopen(true);
   expect(usePunchInGate.getState().confirmed).toBe(false);
 });
+
+it("a punch that failed says so and asks for the day again", async () => {
+  punchIn.mockRejectedValue(new Error("no answer"));
+  const asked = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+  await open({}, true);
+  expect(document.body.textContent).toContain("Could not punch in");
+  expect(asked.mock.calls.map((c) => c[0]?.queryKey)).toEqual(expect.arrayContaining([["attendance", "me"], ["attendance", "day-grid"]]));
+  asked.mockRestore();
+});

@@ -3,6 +3,7 @@
  * their totals, so both show the same number. No new authority: the same reads and the same decision routes.
  */
 import { useQuery } from "@tanstack/react-query";
+import { permissions } from "@timesheet/shared";
 import { overtimeWeekLine } from "./attendance/Overtime";
 import { compOffLine } from "./attendance/CompOff";
 import { todayKey } from "./attendance/attendance-ui";
@@ -16,7 +17,8 @@ import { overlapLine } from "../lib/leave-ui";
 import { approverSources, type ApprovalDecision as Decision, type ApprovalRow as Row, type ApprovalSource as Source, type ApprovalType } from "../lib/my-approvals";
 import { markLabels, reviewMarks } from "../lib/review-marks";
 import { runInBackground } from "../lib/run-in-background";
-import { timesheetApi } from "../services/api";
+import { useChangesOn } from "../lib/use-changes-on";
+import { changeApi, timesheetApi, type ChangeRow } from "../services/api";
 import { MY_TODAY_QUERY_KEY, attendanceApi, hrPolicyApi, overtimeApi, regularizationApi } from "../services/attendance-api";
 import { HR_STATUS_KEY, hrApi, hrApprovalsApi, wfhApi } from "../services/hr-api";
 import { LEAVE_STATUS_KEY, compOffApi, leaveApi } from "../services/leave-api";
@@ -35,6 +37,17 @@ const POLL = { staleTime: 30_000, retry: false } as const;
 const day = (key: string) => new Date(`${key}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 const span = (from: string, to: string) => (from === to ? day(from) : `${day(from)} to ${day(to)}`);
 const clock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "no punch-out");
+
+/** A change is decided on its own page, after its plans have been read. */
+const changeRow = (c: ChangeRow): Row => ({
+  key: `change-${c.id}`,
+  type: "change",
+  name: c.ticket.reporter?.name ?? "Someone",
+  subject: c.changeKey,
+  since: c.submittedAt,
+  details: [c.ticket.title, c.ticket.project?.name],
+  open: `/app/changes/${c.id}`
+});
 
 type Actions = (name: string, decision: Decision) => { approve: () => void; reject: () => void };
 type TimesheetActions = Pick<ReturnType<typeof useTimesheetDecision>, "requestApprove" | "requestReject">;
@@ -59,6 +72,7 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
   const may = approverSources(user);
   const chains = useChainApprovals();
   const goalSheets = usePerfApprovals();
+  const changesModule = useChangesOn();
 
   // Module switches. The same cached reads the sidebar and the Attendance page use.
   const leaveStatus = useQuery({ queryKey: LEAVE_STATUS_KEY, queryFn: leaveApi.status, enabled: signedIn && may.team, ...POLL });
@@ -85,6 +99,9 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
   const wfh = useQuery({ queryKey: [...WFH, "inbox"], queryFn: wfhApi.inbox, enabled: wfhOn, ...POLL });
   // Its own key: the HR inbox caches the same scope as an infinite list. ["hr","approvals"] still refreshes both.
   const hr = useQuery({ queryKey: ["hr", "approvals", "waiting", "my-approvals"], queryFn: () => hrApprovalsApi.list("waiting"), enabled: hrOn, ...POLL });
+
+  const changesOn = Boolean(changesModule && user?.permissions.includes(permissions.CHANGES_APPROVE));
+  const changes = useQuery({ queryKey: ["changes", "awaiting-me"], queryFn: () => changeApi.list({ awaitingMe: true }), enabled: changesOn, ...POLL });
 
   /** A source is listed once its switch says on; while the switch itself is loading or failed, it says so. */
   const source = (type: ApprovalType, on: boolean, gate: { isLoading: boolean; isError: boolean; error: unknown; refetch: () => Promise<unknown> } | null, q: { isLoading: boolean; isError: boolean; error: unknown; refetch: () => Promise<unknown> }, rows: Row[], total: number, moreAt: string): Source[] => {
@@ -170,7 +187,7 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
               since: r.createdAt,
               details: [`Asks for in ${clock(r.punchInAt)}, out ${clock(r.punchOutAt)}`, r.originalPunchInAt ? `Recorded in ${clock(r.originalPunchInAt)}, out ${clock(r.originalPunchOutAt)}` : "No punch recorded", r.reason && `“${r.reason}”`, decidesAsLine(r)],
               open: TEAM_APPROVALS,
-              ...actions(r.user?.name ?? "Someone", { what: "Correction", run: (d, note) => regularizationApi.decide(r.id, d, note), refresh: [CORRECTIONS, ["attendance", "me"], MY_TODAY_QUERY_KEY] })
+              ...actions(r.user?.name ?? "Someone", { what: "Correction", run: (d, note) => regularizationApi.decide(r.id, d, note), refresh: [CORRECTIONS, ["attendance", "me"], ["attendance", "day-grid"], MY_TODAY_QUERY_KEY] })
             })),
             corrections.data?.total ?? 0,
             TEAM_APPROVALS
@@ -234,6 +251,7 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
           "/app/people/approvals"
         )
       : []),
+    ...source("change", changesOn, null, changes, (changes.data ?? []).map(changeRow), changes.data?.length ?? 0, "/app/changes"),
     ...chains(actions),
     ...goalSheets
   ];

@@ -44,7 +44,7 @@ vi.mock("../../src/services/storage-quota.service.js", async (importOriginal) =>
 }));
 vi.mock("../../src/services/virus-scan.service.js", () => ({ assertUploadIsClean: async () => undefined }));
 /** The dev box sends REAL email: nothing here may reach a mailer. */
-const notices = vi.hoisted(() => [] as Array<{ userId: string; category: string; title: string; body: string; link: string; metadata?: unknown }>);
+const notices = vi.hoisted(() => [] as Array<{ userId: string; category: string; title: string; body: string; link: string; email?: unknown; metadata?: unknown }>);
 vi.mock("../../src/services/notify.service.js", () => ({
   dispatchNotification: async (notice: (typeof notices)[number]) => {
     notices.push(notice);
@@ -232,6 +232,30 @@ describe("expense claims under a race (D28)", () => {
     expect(won(back)).toBe(1);
     lostWith(back, "HR_APPROVAL_CHANGED", "HR_EXPENSE_CHANGED", "HR_EXPENSE_STATE");
     expect((await claimRow(c)).status).toBe(back[0].ok ? "APPROVED" : "DRAFT");
+  });
+
+  it("a claim that is sent back says why in the app, and never in the email", async () => {
+    const note = `Which client was the taxi for? ${RUN}`;
+    const id = await sent();
+    const step = await stepOf(id);
+    await quiet();
+    notices.length = 0;
+    await run(() => decideHrApproval(as("manager"), step.requestId, { stepId: step.stepId, decision: "REJECT", note }));
+    await quiet();
+    const back = await approved();
+    await quiet();
+    notices.splice(1);
+    await run(async () => claims.returnHrExpense(as("hr"), back, { version: (await claimRow(back)).version, note }));
+    await quiet();
+    expect(notices.map((n) => [n.userId, n.category, n.link])).toEqual([
+      [who.raiser, "hr.approval_decided", `/app/expenses/${id}`],
+      [who.raiser, "hr.expense_returned", `/app/expenses/${back}`]
+    ]);
+    for (const n of notices) {
+      expect(n.title).toMatch(/ was sent back$/);
+      expect(n.body).toContain(note);
+      expect(JSON.stringify(n.email)).not.toContain(note);
+    }
   });
 
   it("nobody edits a claim that is being decided, and an edit against sending never sends what was not seen", async () => {

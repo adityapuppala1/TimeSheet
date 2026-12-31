@@ -130,3 +130,38 @@ describe("Timesheet approvals on a phone", () => {
     expect(onSelect).toHaveBeenLastCalledWith(["A", "B", "C", "D", "E"]);
   });
 });
+
+describe("what notices and mails open", () => {
+  const answers: Record<string, unknown> = {
+    "/leave/status": { enabled: true, compOffEnabled: false },
+    "/leave/inbox": { items: [{ id: "l1", user: { name: "Lena Leave" }, startDate: "2027-01-05", endDate: "2027-01-06", days: 2, leaveType: { name: "Annual leave" }, createdAt: "2026-12-30T10:00:00.000Z" }], total: 1 },
+    "/changes/config/settings": { effective: true },
+    "/changes": [{ id: "c1", changeKey: "OPS-20261231-0001", submittedAt: "2026-12-31T08:00:00.000Z", ticket: { title: "Replace the router", reporter: { name: "Ravi Raiser" } } }]
+  };
+  const serve = () => {
+    api.defaults.adapter = async (config) => {
+      const data = config.url === "/timesheets/approval-queue" ? { items: MIXED, total: MIXED.length, awaitingReview: MIXED.length } : answers[config.url ?? ""];
+      if (data === undefined) throw Object.assign(new Error("refused"), { response: { status: 404, data: {} } });
+      return { data, status: 200, statusText: "OK", headers: {}, config };
+    };
+    useAuthStore.setState({ user: { id: "me1", name: "Meera Test", role: "MANAGER", permissions: ["timesheets:approve", "changes:approve"], deniedModules: [], phoneDesign: { enabled: true, look: "professional", fixed: true } } as never });
+  };
+
+  it.each([true, false])("?type=leave shows the leave requests and nothing else (phone: %s)", async (phone) => {
+    serve();
+    narrow = phone;
+    const router = createMemoryRouter([{ path: "*", element: createElement(MyApprovalsPage) }], { initialEntries: ["/app/my-approvals?type=leave"] });
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    act(() => root!.render(createElement(QueryClientProvider, { client }, createElement(TooltipProvider, null, createElement(RouterProvider, { router })))));
+    await settle();
+    expect(text()).toContain("Lena Leave");
+    expect(text()).not.toContain("Person A");
+  });
+
+  it("a change waiting for my decision is listed", async () => {
+    serve();
+    await mount(createElement(MyApprovalsPage));
+    expect(text()).toContain("Ravi Raiser");
+  });
+});

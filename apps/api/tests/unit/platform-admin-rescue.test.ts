@@ -70,6 +70,7 @@ const tenant = {
   user: { findFirst: vi.fn(), update: vi.fn(), findMany: vi.fn() },
   session: { updateMany: vi.fn() },
   passwordResetToken: { updateMany: vi.fn() },
+  deviceKey: { updateMany: vi.fn() },
   $queryRaw: async () => [],
   $transaction: async (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(tenant)
 };
@@ -205,6 +206,7 @@ describe("reset-admin-password happy path", () => {
     expect(revoke.where).toMatchObject({ userId: SUPER.id, revokedAt: null });
     // And a reset link that was mailed before can't set another one over it.
     expect(tenant.passwordResetToken.updateMany).toHaveBeenCalledWith({ where: { userId: SUPER.id, usedAt: null }, data: { usedAt: expect.any(Date) } });
+    expect(tenant.deviceKey.updateMany).toHaveBeenCalledWith({ where: { userId: SUPER.id, removedAt: null }, data: { removedAt: expect.any(Date), removedWhy: "SIGN_IN" } });
 
     // Attributed as a GUEST (a real person, not a member of this tenant) carrying the platform
     // admin's identity in the label — the customer's own log says who did it.

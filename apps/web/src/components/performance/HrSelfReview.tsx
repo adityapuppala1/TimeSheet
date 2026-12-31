@@ -11,7 +11,7 @@ import { hrPerfApi, hrPerfEntryKey, refreshPerf } from "../../services/hr-perf-a
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
-import { HrField } from "../people/hr-org-ui";
+import { HrConfirmDialog, HrField } from "../people/hr-org-ui";
 import { PerfCard, PerfProblem, RatingButtons, SaveProblem, SaveStatus, useAction } from "./HrPerfParts";
 import { ReviewRead } from "./HrReviewParts";
 
@@ -30,6 +30,13 @@ export function HrSelfReview(props: Readonly<Props>) {
   return <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">{entry.as === "SELF" && opens ? `Your self review opens on ${longDay(opens.startsOn)}.` : "The self review has not been submitted."}</p>;
 }
 
+/** Why the self review cannot be submitted yet: the server's `goalsSettledBlock`, said before anything is sent. */
+export function selfSubmitBlocked(entry: Pick<HrPerfEntryView, "goalsLeftOut" | "sheet"> & { cycle: { phases: { GOALS: unknown } } }): string | null {
+  if (!entry.cycle.phases.GOALS || entry.goalsLeftOut) return null;
+  if (entry.sheet?.status !== "APPROVED") return "You can submit once your goals are approved.";
+  return entry.sheet.changes.some((c) => c.status === "PENDING") ? "You can submit once the change to your goals is decided." : null;
+}
+
 const rateOne = (all: HrPerfSelfContent["competencies"], id: string, rating: number) => all.map((x) => (x.competencyId === id ? { ...x, rating } : x));
 
 function SelfForm({ entry, onEntry, reload, header }: Readonly<Props>) {
@@ -44,6 +51,8 @@ function SelfForm({ entry, onEntry, reload, header }: Readonly<Props>) {
   // Once a submit was refused, the messages follow what is typed, so a filled field loses its message.
   const [tried, setTried] = useState(false);
   const action = useAction();
+  const [asking, setAsking] = useState(false);
+  const blocked = selfSubmitBlocked(entry);
   const d = draft.value;
   const goals = ratedGoals(entry);
   const problems = tried ? problemMap(hrPerfSelfProblems(d, { goals, competencies: entry.competencies })) : {};
@@ -54,7 +63,10 @@ function SelfForm({ entry, onEntry, reload, header }: Readonly<Props>) {
   const submit = () => {
     const missing = problemMap(hrPerfSelfProblems(d, { goals, competencies: entry.competencies }));
     setTried(true);
-    if (Object.keys(missing).length > 0) return;
+    if (Object.keys(missing).length === 0) setAsking(true);
+  };
+  const send = () => {
+    setAsking(false);
     action.run(
       async () => hrPerfApi.act(entry.id, "self/submit", { version: await draft.flush() }),
       (next) => {
@@ -70,12 +82,14 @@ function SelfForm({ entry, onEntry, reload, header }: Readonly<Props>) {
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <SaveStatus state={draft.state} />
           <Button type="button" variant="outline" className="min-h-[44px]" onClick={() => runInBackground(draft.flush().catch(() => undefined))}>Save draft</Button>
-          <Button type="button" className="min-h-[44px]" disabled={action.busy} onClick={submit}>
+          <Button type="button" className="min-h-[44px]" disabled={action.busy || Boolean(blocked)} aria-describedby={blocked ? "self-blocked" : undefined} onClick={submit}>
             <Send className="mr-1.5 h-4 w-4" aria-hidden="true" />
             Submit self review
           </Button>
+          {blocked && <p id="self-blocked" className="min-w-0 text-sm text-muted-foreground">{blocked}</p>}
         </div>
       )}
+      <HrConfirmDialog open={asking} title="Submit your self review?" body="Your answers are locked once it is sent." action="Submit" onConfirm={send} onClose={() => setAsking(false)} />
       <SaveProblem state={draft.state} problem={draft.problem} onReload={reload} onTryAgain={draft.flush} />
       <PerfProblem problem={action.problem} stale={action.stale} onReload={reload} />
       {Object.keys(found).length > 0 && <p role="alert" className="text-sm text-destructive">{`${Object.keys(found).length} things to fill in before you submit. They are marked below.`}</p>}

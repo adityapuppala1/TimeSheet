@@ -19,10 +19,12 @@ interface Notice {
   category: Category;
   title: string;
   body: string;
+  /** What the app says instead of `body`, when that is more than the email may say. */
+  appBody?: string;
   link: string;
 }
 
-async function send(userIds: Iterable<string | null>, { category, title, body, link }: Notice): Promise<void> {
+async function send(userIds: Iterable<string | null>, { category, title, body, appBody, link }: Notice): Promise<void> {
   try {
     const ids = [...new Set(userIds)].filter((id): id is string => id !== null);
     if (ids.length === 0) return;
@@ -33,7 +35,7 @@ async function send(userIds: Iterable<string | null>, { category, title, body, l
         userId: person.id,
         category,
         title,
-        body,
+        body: appBody ?? body,
         link,
         email: { templateKey: category, vars, fallback: { subject: title, html: templates.hrNotice({ ...vars, path: link }) } }
       }).catch((error: unknown) => console.error(`${LOG} a notice failed: ${errorCodeOf(error)}`));
@@ -54,10 +56,12 @@ export const tellHrHelpUpdate = (userIds: Iterable<string | null>) => tell(userI
 export const tellHrCaseWork = (userIds: Iterable<string | null>, about: { id: string; code: string; category: string }, what: "is new" | "has an answer" | "is past its time" | "is yours now" | "was opened again") =>
   tell(userIds, { category: "hr.case_work", title: `${about.code} ${what}`, body: `HR case ${about.code}, ${about.category}, ${what}.`, link: `/app/people/cases/${about.id}` });
 
-export const tellHrExpense = (userId: string, about: { id: string; code: string }, what: "PAID" | "RETURNED") =>
+/** `note`: why it was sent back, for the claim's own person. In the app only: ADMIN reads the email log. */
+export const tellHrExpense = (userId: string, about: { id: string; code: string; note?: string }, what: "PAID" | "RETURNED") =>
   tell([userId], {
     category: what === "PAID" ? "hr.expense_paid" : "hr.expense_returned",
     title: `${about.code} ${what === "PAID" ? "was paid" : "was sent back"}`,
     body: what === "PAID" ? `Your expense claim ${about.code} was paid.` : `Finance sent your expense claim ${about.code} back. Open it to see what to correct.`,
+    ...(about.note ? { appBody: `Finance sent your expense claim ${about.code} back: ${about.note}` } : {}),
     link: `/app/expenses/${about.id}`
   });

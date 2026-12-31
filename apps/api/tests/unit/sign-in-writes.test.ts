@@ -19,11 +19,11 @@ const files = [...(readdirSync(path.join(API, "src"), { recursive: true }) as st
 
 /** Of an account, only these fields matter. Of the other tables, everything. */
 const FIELDS = new Set(["passwordHash", "email", "role", "roleId", "userRoles", "status", "accountType", "deletedAt", "isAgent", "createdAt", "id"]);
-const TABLES = new Set(["user", "userRole", "role", "globalMailSettings", "emailTemplate", "orgSsoConfig", "orgAuthMethod", "scimSettings", "apiKey", "mcpCredential", "passwordResetToken", "signInRecord", "signInChange", "session"]);
+const TABLES = new Set(["user", "userRole", "role", "globalMailSettings", "emailTemplate", "orgSsoConfig", "orgAuthMethod", "scimSettings", "apiKey", "mcpCredential", "passwordResetToken", "signInRecord", "signInChange", "session", "deviceKey"]);
 const WRITES = new Set(["create", "createMany", "createManyAndReturn", "update", "updateMany", "updateManyAndReturn", "upsert", "delete", "deleteMany"]);
 const READS = "findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findMany|count|aggregate|groupBy";
 /** MySQL takes the words in any case, and the names too where the disk does. `${}`: a name that can't be seen from here. */
-const RAW = /\b(?:UPDATE|INTO|FROM|TABLE|JOIN|REPLACE)\s+(?:(?:IGNORE|LOW_PRIORITY|QUICK)\s+)*(?:`?\w+`?\s*\.\s*)?`?((?:User|UserRole|Role|GlobalMailSettings|EmailTemplate|SignInRecord|SignInChange|Session|PasswordResetToken|McpCredential|ApiKey|ScimSettings|OrgSsoConfig|OrgAuthMethod)(?![\w-])|\$\{)/i;
+const RAW = /\b(?:UPDATE|INTO|FROM|TABLE|JOIN|REPLACE)\s+(?:(?:IGNORE|LOW_PRIORITY|QUICK)\s+)*(?:`?\w+`?\s*\.\s*)?`?((?:User|UserRole|Role|GlobalMailSettings|EmailTemplate|SignInRecord|SignInChange|Session|DeviceKey|PasswordResetToken|McpCredential|ApiKey|ScimSettings|OrgSsoConfig|OrgAuthMethod)(?![\w-])|\$\{)/i;
 const CHANGES = /\b(?:UPDATE|INSERT|REPLACE|DELETE|ALTER|DROP|TRUNCATE)\b/i;
 /** Outside of a call that runs SQL: a sentence of ours can hold the same words. */
 const LOOKS_LIKE_SQL = /\bUPDATE\s[^;]*\sSET\s|\bINSERT\s+(?:IGNORE\s+)?INTO\s|\bREPLACE\s+INTO\s|\bDELETE\s+(?:\w+\s+)?FROM\s|\b(?:ALTER|DROP|TRUNCATE)\s+TABLE\s/i;
@@ -244,6 +244,18 @@ const LIST: Record<string, Listed> = {
   "services/auth.service.ts endSessions: session.updateMany": ENDS,
   "services/maintenance.service.ts forceLogoutNonAdmins: session.updateMany": ENDS,
   "services/user-access.service.ts (file): session.updateMany": ENDS,
+  // Keys of phones. One stands for the password it was added with, so whoever could know that one is behind it (sign-in-people.ts, behindSession)
+  "services/device-keys/keys.ts addDeviceKey: deviceKey.create": "their own, with the present password: whoever set that can do this, so the row of the one who set it goes on counting",
+  "services/device-keys/keys.ts addDeviceKey: deviceKey.updateMany": TELLS_NOTHING,
+  "services/device-keys/keys.ts removeDeviceKey: deviceKey.updateMany": TELLS_NOTHING,
+  "services/device-keys/keys.ts removeForThem: deviceKey.updateMany": TELLS_NOTHING,
+  "services/device-keys/keys.ts removeForThem: session.updateMany": ENDS,
+  "services/device-keys/sign-in.ts signInWithDeviceKey: deviceKey.updateMany": TELLS_NOTHING,
+  "services/device-keys/end.ts endDeviceKeys: deviceKey.updateMany": TELLS_NOTHING,
+  "services/device-keys/challenge.ts sweep: deviceKey.deleteMany": "removed long ago",
+  "services/user-access.service.ts (file): deviceKey.deleteMany": TELLS_NOTHING,
+  "services/platform-backup.service.ts endRestoredDeviceKeys: deviceKey.deleteMany": "after a restore, so that a phone removed since can't come back",
+  "services/platform-backup.service.ts restoreSnapshot: raw DeviceKey": "words for the operator, when that did not work",
   // The record itself
   "services/sign-in-record.ts noteSignIn: raw SignInChange": "writes the record"
 };

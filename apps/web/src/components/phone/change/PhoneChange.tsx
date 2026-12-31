@@ -3,12 +3,11 @@
  * All twelve sections of the form are one tap away in a sheet; Decline and Approve stand on the bottom menu.
  */
 import { useQuery } from "@tanstack/react-query";
-import { permissions, type ChangeState } from "@timesheet/shared";
+import type { ChangeState } from "@timesheet/shared";
 import { Check, FileText, MessageSquare, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { CHANGE_TAB_GROUPS, changeActionLabel, humanizeChange } from "../../../lib/change-visuals";
+import { CHANGE_TAB_GROUPS, changeActionLabel, humanizeChange, RISK_NOT_ASSESSED, riskAssessed } from "../../../lib/change-visuals";
 import { changeApi, userApi, type ChangeDetail } from "../../../services/api";
-import { useAuthStore } from "../../../store/auth";
 import { ChangeSlaLadder } from "../../change/ChangeRunbook";
 import { useChangeDecision } from "../../change/use-change-decision";
 import { Button } from "../../ui/button";
@@ -138,13 +137,12 @@ function Facts({ change }: Readonly<{ change: ChangeDetail }>) {
 }
 
 function Moves({ moves, change, moving, onMove }: Readonly<Pick<Props, "moves" | "change" | "moving" | "onMove">>) {
-  const may = useAuthStore((s) => s.user?.permissions.includes(permissions.CHANGES_WRITE));
   if (moves.length === 0) return null;
   return (
     <PhoneSection title="Move this change">
       <div className="change-moves">
         {moves.map((to) => (
-          <Button key={to} variant={to === "CANCELLED" || to === "DRAFT" ? "outline" : "default"} disabled={moving || !may} onClick={() => onMove(to)}>
+          <Button key={to} variant={to === "CANCELLED" || to === "DRAFT" ? "outline" : "default"} disabled={moving} onClick={() => onMove(to)}>
             {changeActionLabel(change.state, to)}
           </Button>
         ))}
@@ -235,7 +233,7 @@ export function PhoneChange(props: Readonly<Props>) {
     <div className="change-phone">
       <PhoneHead title={change.ticket.title} text={`${change.changeKey} · ${humanizeChange(change.changeKind)} change`} />
       <div className="change-pills">
-        <Pill tone={riskTone(change.riskLevel)}>{humanizeChange(change.riskLevel)} risk · {change.riskScore}/100</Pill>
+        {riskAssessed(change) ? <Pill tone={riskTone(change.riskLevel)}>{humanizeChange(change.riskLevel)} risk · {change.riskScore}/100</Pill> : <Pill>{RISK_NOT_ASSESSED}</Pill>}
         <Pill tone={stateTone(change.state)}>{humanizeChange(change.state)}</Pill>
         {approvals && <Pill tone="info">{approvals}</Pill>}
       </div>

@@ -67,6 +67,7 @@ import { LOCAL_METHODS, SSO_PROVIDER_META, useSignIn, type LdapSignIn, type Sign
 import { radioIndexForKey } from "../lib/radio-group-keys";
 import { AuthBrandPanel } from "../components/marketing/AuthBrandPanel";
 import { FingerprintSignIn } from "../components/auth/FingerprintSignIn";
+import { PhoneKeyButton, PhoneKeyOffer } from "../components/auth/PhoneKeySignIn";
 
 /** Whatever the API said went wrong, kept on screen until the next attempt — and the ONLY
  *  announcement of it: `role="alert"` is read out the moment it renders. */
@@ -369,6 +370,12 @@ function DesktopSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
               )}
 
               {mfa.asked && <MfaCodeStep step={mfa} />}
+              {!mfa.asked && (signIn.phoneKey.key || signIn.phoneKey.problem) && (
+                <div className="mt-5">
+                  <PhoneKeyButton phone={signIn.phoneKey} className="h-12 w-full" />
+                </div>
+              )}
+              <PhoneKeyOffer offer={signIn.offer} />
               {showPasswordForm && !mfa.asked && (
                 <Form {...form}>
                   <form
@@ -460,7 +467,12 @@ function DesktopSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
 
                     {/* The scanner is the submit control — see FingerprintSignIn.tsx for why it is
                         a real button rather than the status light it started as. */}
-                    <FingerprintSignIn state={seal} disabled={pending} className="mt-1" />
+                    {/* Not beside a button that really reads a finger: two of them, and only one would. */}
+                    {signIn.phoneKey.key ? (
+                      <Button type="submit" variant="outline" className="mt-1 h-12 w-full" disabled={pending} aria-busy={pending}>{pending ? "Signing in…" : "Sign in with password"}</Button>
+                    ) : (
+                      <FingerprintSignIn state={seal} disabled={pending} className="mt-1" />
+                    )}
 
                     <p className="mt-2 inline-flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
                       <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />

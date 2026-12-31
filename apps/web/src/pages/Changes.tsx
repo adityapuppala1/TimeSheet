@@ -43,7 +43,9 @@ import {
   CHANGE_KIND_TONE,
   CHANGE_RISK_TONE,
   CHANGE_STATE_TONE,
-  humanizeChange
+  humanizeChange,
+  RISK_NOT_ASSESSED,
+  riskAssessed
 } from "../lib/change-visuals";
 import { TONE_ACCENT_CLASS, type Tone } from "../lib/ticket-visuals";
 import { cn } from "../lib/utils";
@@ -401,7 +403,7 @@ export function Changes() {
                           <td className="p-3">
                             <Tooltip>
                               <TooltipTrigger asChild>
-                                <Badge variant={CHANGE_RISK_TONE[row.riskLevel]}>{humanizeChange(row.riskLevel)}</Badge>
+                                <Badge variant={riskAssessed(row) ? CHANGE_RISK_TONE[row.riskLevel] : "muted"}>{riskAssessed(row) ? humanizeChange(row.riskLevel) : RISK_NOT_ASSESSED}</Badge>
                               </TooltipTrigger>
                               <TooltipContent>
                                 Impact {humanizeChange(row.impact).toLowerCase()} × likelihood {humanizeChange(row.likelihood).toLowerCase()}
@@ -436,7 +438,7 @@ export function Changes() {
                       <p className="mt-1 font-medium">{row.ticket.title}</p>
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <Badge variant={CHANGE_KIND_TONE[row.changeKind]}>{humanizeChange(row.changeKind)}</Badge>
-                        <Badge variant={CHANGE_RISK_TONE[row.riskLevel]}>{humanizeChange(row.riskLevel)} risk</Badge>
+                        <Badge variant={riskAssessed(row) ? CHANGE_RISK_TONE[row.riskLevel] : "muted"}>{riskAssessed(row) ? `${humanizeChange(row.riskLevel)} risk` : RISK_NOT_ASSESSED}</Badge>
                       </div>
                       <p className="mt-2 text-xs text-muted-foreground">{formatWindow(row.plannedStart, row.plannedEnd)}</p>
                     </button>
@@ -600,17 +602,14 @@ function CreateChangeDialog({
   });
 
   /**
-   * A day picked on the calendar becomes a real planned window, not just a hint: 09:00-17:00 UTC on
-   * that date. The calendar is drawn in UTC and labelled as such, so building the window in UTC is
-   * what makes the bar land on the row that was clicked — a local-time window would draw a day
-   * early or late for anyone far enough from UTC, which is exactly the class of bug that made the
-   * reminders fire on the wrong day.
+   * A day picked on the calendar becomes a real planned window, not just a hint: 09:00 to 17:00 on
+   * that date, in the person's own time, as the calendar is drawn.
    *
    * It is a DEFAULT, not a decision. The window is editable on the change itself afterwards, and
    * the times are the ordinary working span rather than something invented per change.
    */
   const plannedWindow = plannedDate
-    ? { plannedStart: `${plannedDate}T09:00:00.000Z`, plannedEnd: `${plannedDate}T17:00:00.000Z` }
+    ? { plannedStart: new Date(`${plannedDate}T09:00`).toISOString(), plannedEnd: new Date(`${plannedDate}T17:00`).toISOString() }
     : {};
 
   const create = useMutation({

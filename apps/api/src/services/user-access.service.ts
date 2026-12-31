@@ -10,6 +10,7 @@
  *     write (only live rows), so a second call finds nothing to do. One failing step is logged by user id and error code
  *     (errorCodeOf: never a message) and the others still run. It revokes:
  *       - every live Session (the refresh token stops working at once; requireAuth's `sid` check ends the access token);
+ *       - every key of a phone that signs in with fingerprint or face (device-keys/): deleted;
  *       - the private calendar feed (CalendarFeedToken: revoking a feed deletes its row);
  *       - every unused PasswordResetToken (a link mailed before the deactivation must not be redeemable after a
  *         reactivation);
@@ -59,6 +60,7 @@ type RevokeStep = readonly [name: string, run: (userId: string, now: Date) => Pr
 
 const REVOKE_STEPS: readonly RevokeStep[] = [
   ["sessions", (userId, now) => prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } })],
+  ["device_keys", (userId) => prisma.deviceKey.deleteMany({ where: { userId } })],
   ["push_devices", (userId) => prisma.pushDevice.deleteMany({ where: { userId } })],
   ["private_chat_devices", (userId) => endPrivateOfLeaver(userId)],
   ["calendar_feed", (userId) => prisma.calendarFeedToken.deleteMany({ where: { userId } })],

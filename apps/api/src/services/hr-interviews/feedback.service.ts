@@ -52,7 +52,7 @@ import {
   type HrScorecardRecord
 } from "./access.js";
 import { hrInterviewView, hrInterviewViews, notErasedHrInterviews } from "./interview-views.js";
-import { askForHrFeedback } from "./notices.js";
+import { askForHrFeedback, tellRecruiterOfFeedback } from "./notices.js";
 import { hrInterviewPlanOf } from "./plan.js";
 
 type Tx = Prisma.TransactionClient;
@@ -245,14 +245,16 @@ export async function saveHrScorecardDraft(actor: HrHiringActor, id: string, bod
 /** Possible while the module is off (D1), and after the application ended: what somebody saw is still worth keeping. */
 export async function submitHrScorecard(actor: HrHiringActor, id: string, body: unknown): Promise<HrInterviewPack> {
   const input = hrScorecardSubmitSchema.parse(body);
-  await hrOrgTransaction(async (tx) => {
+  const given = await hrOrgTransaction(async (tx) => {
     const { interview, card } = await openCard(tx, actor, id);
     const now = new Date();
     if (interview.startsAt > now) throw new AppError(422, "You can send your feedback once the interview has started.", { code: "HR_SCORECARD_EARLY" });
     const { version } = await store(tx, interview, card, actor.id, { ...cardData(skillsOf(interview, input.skills, true), input), notes: null, submittedAt: now });
     await addHrApplicationEvent(tx, interview.applicationId, "FEEDBACK_GIVEN", actor.id, interview.roundName, now);
     await auditTx(tx, actor.id, "hr.feedback_submitted", ENTITY, interview.id, { applicationId: interview.applicationId, version, status: "SUBMITTED" }, ipOf(actor));
+    return interview;
   });
+  runInBackground(tellRecruiterOfFeedback(given, actor.id), "hr-interviews");
   return getHrInterviewPack(actor, id);
 }
 

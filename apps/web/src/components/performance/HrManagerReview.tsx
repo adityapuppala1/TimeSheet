@@ -20,7 +20,7 @@ import { Checkbox } from "../ui/checkbox";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/toaster";
-import { HrField } from "../people/hr-org-ui";
+import { HrConfirmDialog, HrField } from "../people/hr-org-ui";
 import { AiDraftCard, PerfCard, PerfProblem, RatingButtons, SaveProblem, SaveStatus, useAction } from "./HrPerfParts";
 import { PeerCard, ReviewRead, ScoreCard, WorkFactsCard } from "./HrReviewParts";
 
@@ -78,6 +78,7 @@ function ReviewForm({ entry, onEntry, reload, header }: Readonly<Props>) {
   // Once a submit was refused, the messages follow what is typed, so a filled field loses its message.
   const [tried, setTried] = useState(false);
   const action = useAction();
+  const [asking, setAsking] = useState(false);
   const d = draft.value;
   const goals = ratedGoals(entry);
   const problems = tried ? problemMap(hrPerfReviewProblems(d, { goals, competencies: entry.competencies })) : {};
@@ -95,7 +96,10 @@ function ReviewForm({ entry, onEntry, reload, header }: Readonly<Props>) {
   const submit = () => {
     const missing = problemMap(hrPerfReviewProblems(d, { goals, competencies: entry.competencies }));
     setTried(true);
-    if (Object.keys(missing).length > 0) return;
+    if (Object.keys(missing).length === 0) setAsking(true);
+  };
+  const send = () => {
+    setAsking(false);
     action.run(
       async () => hrPerfApi.act(entry.id, "review/submit", { version: await draft.flush() }),
       (next) => {
@@ -118,6 +122,7 @@ function ReviewForm({ entry, onEntry, reload, header }: Readonly<Props>) {
   return (
     <div className="grid min-w-0 gap-4">
       {header(actions)}
+      <HrConfirmDialog open={asking} title="Submit this review?" body="Your answers are locked once it is sent." action="Submit" onConfirm={send} onClose={() => setAsking(false)} />
       {entry.review?.returnedNote && <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">{`HR sent this back: ${entry.review.returnedNote}`}</p>}
       <SaveProblem state={draft.state} problem={draft.problem} onReload={reload} onTryAgain={draft.flush} />
       <PerfProblem problem={action.problem} stale={action.stale} onReload={reload} />
