@@ -33,6 +33,7 @@ import { absenceByPerson, mergedTimeOffHours, type AbsenceMap } from "./leave-ca
 import { LOGGED_HOURS_WHERE } from "./workspace-metrics.js";
 import { platformDayStart } from "../utils/date-window.js";
 import { platformDayKey } from "../utils/platform-time.js";
+import { assertDaysAtMost, MAX_REPORT_DAYS } from "../utils/day-key.js";
 import { ACTIVE_EMPLOYEE_WHERE, EXTERNAL_PEOPLE } from "./people-visibility.service.js";
 
 /* ================================================================== *
@@ -515,6 +516,9 @@ export async function loadWorkload(params: {
   /** V12 7.3: also return the board grouped by project, people inside. */
   groupBy?: "project";
 }): Promise<{ buckets: Bucket[]; rows: WorkloadRow[]; workingDays: number[]; groups?: WorkloadGroup[] }> {
+  // Leave and holidays are worked out per person per day, whatever the size of the columns. The AI re-balance
+  // route sends its dates as text (validate() keeps only the verdict), hence toDay.
+  assertDaysAtMost(toDay(params.from), toDay(params.to), MAX_REPORT_DAYS);
   const projectScope: string[] | undefined = params.projectId ? [params.projectId] : params.projectIds;
   const settings = await getPlanningSettings();
   const workingDays = settings.workingDays;

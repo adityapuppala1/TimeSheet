@@ -8,6 +8,7 @@
 import { BUDDY_FILE_LIMITS, BUDDY_GROUP_PICTURE } from "@timesheet/shared";
 import sharp from "sharp";
 import { FileRefused } from "./refusal.js";
+import { inTurns } from "../shared-read.js";
 import type { Family } from "./content.js";
 
 /** Measured with noise, the worst case: a WebP of this size takes about 530 MB, and every other kind less than 300 MB. */
@@ -16,6 +17,9 @@ const WEBP_PIXELS = BUDDY_FILE_LIMITS.webpPixelsMax;
 const FRAMES_MOST = 200;
 const PREVIEW_PX = 480;
 const LONGEST_SECONDS = 60;
+
+/** One picture at a time on this server, whichever workspace it is of and whatever it is for (chats, and hr-media). Called with the workspace, so they take turns. */
+export const drawing = inTurns(1, 1);
 
 export interface DrawnPicture {
   full: Buffer;

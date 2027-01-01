@@ -52,7 +52,7 @@
  */
 import { X509Certificate } from "node:crypto";
 import { Client as LdapClient } from "ldapts";
-import { assertPublicEgressTarget } from "../utils/egress.js";
+import { assertPublicEgressTarget, egressFetch } from "../utils/egress.js";
 import { buildLdapUserFilter } from "../utils/ldap-filter.js";
 
 /** What a Microsoft test can honestly claim. Also the stored status's meaning: see testStatusFor. */
@@ -99,9 +99,10 @@ async function guardedFetch(url: string, label: string, init: RequestInit = {}):
     let current = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       await assertPublicEgressTarget(current, label);
-      const res = await fetch(current, { ...init, signal: controller.signal, redirect: "manual" });
+      const res = await egressFetch(current, { ...init, signal: controller.signal, redirect: "manual" });
       const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
       if (!location) return res;
+      await res.body?.cancel();
       current = new URL(location, current).href;
     }
     throw new Error(`it redirected more than ${MAX_REDIRECTS} times`);

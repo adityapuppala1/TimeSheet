@@ -1,5 +1,5 @@
 /** Pure: one row of a pay file (programme phase 8 D19). The messages never repeat what the file says. */
-import { hrPaySchema, type HrPay, type HrPayCurrency, type HrPayLoadInput } from "@timesheet/shared";
+import { hrPaySchema, isRealDay, type HrPay, type HrPayCurrency, type HrPayLoadInput } from "@timesheet/shared";
 
 /** "12,00,000" or "1200000". null: anything else, a decimal point and a minus included. Empty counts as 0. */
 export function payFileAmount(text: string): number | null {
@@ -12,9 +12,7 @@ export function payFileAmount(text: string): number | null {
 
 export function payFileDay(text: string): string | null {
   const day = text.trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
-  const date = new Date(`${day}T00:00:00.000Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === day ? day : null;
+  return isRealDay(day) ? day : null;
 }
 
 export interface PayFilePerson {

@@ -6,6 +6,7 @@ import type { HrSurvey } from "@prisma/client";
 import { prisma } from "../../config/prisma.js";
 import type { Tx } from "../hr-announcements/core.js";
 import { hrAudienceOf, hrAudienceTest, loadHrAudience, type HrAudienceDirectory, type HrAudiencePerson } from "../hr-audience.js";
+import { claimMention, giveMentionBack, MENTIONED_TOO, tellMentioned } from "../hr-media/telling.js";
 import { getHrModuleSettings } from "../hr-module-settings.js";
 import { deliverHrNotice } from "../hr-notice.js";
 import { hrOrgTransaction } from "../hr-organisation/org-shared.js";
@@ -39,11 +40,20 @@ async function tellNew(s: HrSurvey, people: readonly HrAudiencePerson[], now: Da
     const claimed = await claimTold(s, person.id, now);
     if (claimed === null) return sent;
     if (!claimed) continue;
-    if (await send(s, person, `A survey for you: ${s.title}`, `HR asks for your answers to "${s.title}". ${kind} Open Surveys to answer.`)) sent += 1;
-    else await prisma.hrSurveyInvite.updateMany({ where: { surveyId: s.id, userId: person.id }, data: { told: false } });
+    const named = await claimMention("SURVEY", [s.id], person.id);
+    if (await send(s, person, `A survey for you: ${s.title}`, `HR asks for your answers to "${s.title}". ${kind} Open Surveys to answer.${named ? MENTIONED_TOO : ""}`)) {
+      sent += 1;
+      continue;
+    }
+    await prisma.hrSurveyInvite.updateMany({ where: { surveyId: s.id, userId: person.id }, data: { told: false } });
+    if (named) await giveMentionBack("SURVEY", [s.id], person.id);
   }
   return sent;
 }
+/** Whoever heard of it before the introduction named them: in the app only, and the same whether or not they have answered. */
+const tellNamed = (s: HrSurvey, people: readonly HrAudiencePerson[], now: Date): Promise<number> =>
+  tellMentioned("SURVEY", [s.id], people, { category: "hr.survey", title: `You are mentioned: ${s.title}`, body: `The survey "${s.title}" mentions you. Open Surveys to see it.`, link: surveyLink(s.id) }, () => isCurrent(prisma, s, now));
+const tellAll = async (s: HrSurvey, people: readonly HrAudiencePerson[], now: Date): Promise<number> => (await tellNew(s, people, now)) + (await tellNamed(s, people, now));
 
 /** One round of reminders. The count on the survey is the claim, so two runs at once send one. */
 async function remind(s: HrSurvey, people: readonly HrAudiencePerson[], now: Date): Promise<number> {
@@ -62,7 +72,7 @@ async function remind(s: HrSurvey, people: readonly HrAudiencePerson[], now: Dat
 /** Right after publishing, or after a change. */
 export async function tellSurvey(id: string, now: Date = new Date()): Promise<number> {
   const s = await prisma.hrSurvey.findFirst({ where: { AND: [{ id }, openSurveys(now)] } });
-  return s ? tellNew(s, audienceOf(s, await loadHrAudience(prisma)), now) : 0;
+  return s ? tellAll(s, audienceOf(s, await loadHrAudience(prisma)), now) : 0;
 }
 
 const lastWord = (s: HrSurvey) => s.remindedAt ?? s.opensAt!;
@@ -81,7 +91,7 @@ export async function runHrSurveys(now: Date = new Date()): Promise<number> {
   for (const s of open) {
     const people = audienceOf(s, directory);
     if (s.reminders < remindTimes && lastWord(s).getTime() <= now.getTime() - remindEveryDays * DAY) sent += await remind(s, people, now);
-    sent += await tellNew(s, people, now);
+    sent += await tellAll(s, people, now);
   }
   return sent;
 }

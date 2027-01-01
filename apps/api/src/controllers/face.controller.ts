@@ -21,6 +21,7 @@ import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { platformUtcOffset } from "../utils/date-window.js";
 import { platformDayKey } from "../utils/platform-time.js";
+import { sendStream } from "../utils/send-safely.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { FACE_ENROLL_MAX_FRAMES, FACE_VERIFY_MAX_FRAMES, faceCaptureUpload, preserveTenantContext } from "../middleware/upload.js";
@@ -1445,5 +1446,5 @@ async function streamFaceImage(res: import("express").Response, storedPath: stri
   res.setHeader("X-Content-Type-Options", "nosniff");
   // Biometric imagery must not sit in shared caches or be written to disk by intermediaries.
   res.setHeader("Cache-Control", "private, no-store");
-  fs.createReadStream(resolved).pipe(res);
+  await sendStream(fs.createReadStream(resolved), res);
 }

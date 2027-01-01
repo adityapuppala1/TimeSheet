@@ -419,8 +419,8 @@ it("a survey with names shows them, and goes with the person", async () => {
 it("an export says that an anonymous survey was answered, and never what", async () => {
   const survey = await publish();
   await answer(sales[0]!, survey.id, given(1, "home", "Only I know this"));
-  expect(await run(() => subject.surveysForExport("self", sales[0]!))).toEqual([{ title: "Pulse", anonymous: true, answered: true, answeredAt: null, answers: null }]);
+  expect(await run(() => subject.surveysForExport("self", sales[0]!))).toEqual([{ title: "Pulse", anonymous: true, answered: true, answeredAt: null, answers: null, mentioned: false }]);
   // HR reads its copy first, so that one does not say it.
-  expect(await run(() => subject.surveysForExport("hr", sales[0]!))).toEqual([{ title: "Pulse", anonymous: true, answered: null, answeredAt: null, answers: null }]);
+  expect(await run(() => subject.surveysForExport("hr", sales[0]!))).toEqual([{ title: "Pulse", anonymous: true, answered: null, answeredAt: null, answers: null, mentioned: false }]);
   expect(NONE).toHaveLength(randomUUID().length);
 });

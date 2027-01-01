@@ -5,12 +5,10 @@
  * THE ADDRESS is checked where the connection is made (`checkedLookup`), so a name that answers differently a moment later is of no use.
  * That is why this uses node:https and not fetch, which looks the name up by itself.
  */
-import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from "node:dns";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
-import type { LookupFunction } from "node:net";
 import { env } from "../../config/env.js";
-import { egressUrlProblem, isBlockedAddress, privateEgressAllowed } from "../../utils/egress.js";
+import { egressUrlProblem, lookupRefusing } from "../../utils/egress.js";
 import { errorCodeOf } from "../../utils/error-code.js";
 import { HrServiceFailure } from "./provider.js";
 
@@ -48,18 +46,8 @@ async function readBody(response: IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-/** The system's lookup, refusing a name when any of its addresses is an inner one. What it answers is what is connected to. */
-export const checkedLookup: LookupFunction = (hostname, options, callback) => {
-  dnsLookup(hostname, { ...(options as LookupOptions), all: true }, (error, addresses: LookupAddress[]) => {
-    const blocked = !error && !privateEgressAllowed() && addresses.some((a) => isBlockedAddress(a.address));
-    if (error || blocked || addresses.length === 0) {
-      callback(error ?? new HrServiceFailure(blocked ? "ADDRESS_BLOCKED" : "NO_ANSWER", "NO", !blocked), "", 0);
-      return;
-    }
-    if (options.all) (callback as unknown as (e: null, a: LookupAddress[]) => void)(null, addresses);
-    else callback(null, addresses[0].address, addresses[0].family);
-  });
-};
+/** What it answers is what is connected to. */
+export const checkedLookup = lookupRefusing(() => new HrServiceFailure("ADDRESS_BLOCKED", "NO", false));
 
 function assertAllowed(url: string): void {
   // Personal data never leaves unencrypted from a real server.

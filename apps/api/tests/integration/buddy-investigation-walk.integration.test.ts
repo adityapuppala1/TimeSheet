@@ -130,12 +130,28 @@ afterAll(async () => {
   await closeWorld();
 });
 
-const session = async (who: Person, authMethod: string) => (await tenant.session.create({ data: { userId: at(who), refreshHash: "x", expiresAt: new Date(Date.now() + DAY), authMethod }, select: { id: true } })).id;
+/** The app wants a new password at the first sign-in with one that somebody else set. An account that was inactive when it was set comes to that only once it is active again.
+ *  Whoever signs in knows the first one, which the made-up hash shows. */
+async function choosePassword(who: Person): Promise<void> {
+  const { status, mustChangePassword, passwordHash } = await tenant.user.findUniqueOrThrow({ where: { id: at(who) }, select: { status: true, mustChangePassword: true, passwordHash: true } });
+  if (status !== "ACTIVE" || !mustChangePassword) return;
+  const first = passwordHash.replace(/^made-up:/, "");
+  const password = `At the first sign-in, number ${another()}`;
+  await inOrg(() => changePassword(at(who), first, password));
+  if (passwords.get(who) === first) passwords.set(who, password);
+}
+const newSession = async (who: Person, authMethod: string) => (await tenant.session.create({ data: { userId: at(who), refreshHash: "x", expiresAt: new Date(Date.now() + DAY), authMethod }, select: { id: true } })).id;
+const session = async (who: Person, authMethod: string) => {
+  if (authMethod === "PASSWORD") await choosePassword(who);
+  return newSession(who, authMethod);
+};
 /** Every way the attacker can be signed in as this person now. */
 async function sessionsAs(who: Person): Promise<string[]> {
   if (who === "sup") return [await session(who, "PASSWORD"), ...(provider ? [await session(who, "SSO_SAML")] : [])];
   const { passwordHash } = await tenant.user.findUniqueOrThrow({ where: { id: at(who) }, omit: { passwordHash: false } });
-  return [...(provider ? [await session(who, "SSO_SAML")] : []), ...(passwords.has(who) && passwordHash === `made-up:${passwords.get(who)}` ? [await session(who, "PASSWORD")] : [])];
+  // The password first: choosing a new one ends the sessions before it.
+  const byPassword = passwords.has(who) && passwordHash === `made-up:${passwords.get(who)}` ? [await session(who, "PASSWORD")] : [];
+  return [...(provider ? [await session(who, "SSO_SAML")] : []), ...byPassword];
 }
 const one = async (who: Person) => {
   const [first] = await sessionsAs(who);

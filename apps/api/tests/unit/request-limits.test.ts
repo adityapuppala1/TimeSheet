@@ -145,6 +145,31 @@ describe("guessing does not get easier: another valid token with every try gives
   });
 });
 
+describe("the pictures and videos of an announcement, which a browser asks for without a token", () => {
+  const file = (area = "announcements", side = "mine/") => `/api/hr/${area}/${side}media/${randomUUID()}`;
+  it("leave an office what it needs to sign in and stay signed in", async () => {
+    const other = address();
+    for (const [area, side] of [["announcements", "mine/"], ["surveys", "mine/"], ["learning", "mine/"], ["announcements", ""]] as const) expect(await letThrough(EACH + 50, file(area, side), () => ({ from: other }))).toBe(EACH + 50);
+    expect(await letThrough(EACH + 20, "/api/auth/refresh", () => ({ from: other, method: "POST" }))).toBe(EACH);
+  });
+  it.each<[string, string, string]>([
+    ["an upload", "POST", "/api/hr/announcements/media"],
+    ["another method", "DELETE", "/api/hr/announcements/mine/media/abc"],
+    ["what lies below a file", "GET", "/api/hr/announcements/mine/media/abc/x"],
+    ["another area", "GET", "/api/hr/people/media/abc"],
+    ["the list", "GET", "/api/hr/announcements/mine"],
+    ["a way around it", "GET", "/api/hr/announcements/mine/media/..%2f..%2fx"],
+    ["another beginning", "GET", "/api/auth/api/hr/announcements/media/abc"]
+  ])("but not %s", async (_what, method, path) => {
+    const from = address();
+    expect(await letThrough(EACH + 20, path, () => ({ from, method }))).toBe(EACH);
+  });
+  it("have the ceiling of the address", async () => {
+    const from = address();
+    expect(await letThrough(EACH * 10 + 50, file(), () => ({ from }))).toBe(EACH * 10);
+  }, 60_000);
+});
+
 describe("one address", () => {
   it("is never unlimited, and what an open chat asks has a ceiling apart from the rest", async () => {
     const from = address();

@@ -97,6 +97,8 @@ export function defaultProbationEnd(joinDate: string, months: number): string {
   const targetMonthIndex = m - 1 + months;
   const ty = y + Math.floor(targetMonthIndex / 12);
   const tm = (targetMonthIndex % 12) + 1;
+  // A wrong joining date of one person must not stop the list and the nightly run of everybody.
+  if (ty > 9999) return "9999-12-31";
   const lastDay = new Date(Date.UTC(ty, tm, 0)).getUTCDate();
   const same = `${ty}-${String(tm).padStart(2, "0")}-${String(Math.min(d, lastDay)).padStart(2, "0")}`;
   return addDaysKey(same, -1);

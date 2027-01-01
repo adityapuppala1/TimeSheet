@@ -34,7 +34,7 @@ import { blobSource, gather, writeBlob, type ByteSource } from "./blob.js";
 import { assertAsNamed } from "./content.js";
 import { countFiles } from "./counts.js";
 import { assertNothingHidden } from "./inside.js";
-import { drawAnew, drawSquare, isDrawable, type Drawable, type DrawnPicture } from "./picture.js";
+import { drawAnew, drawing, drawSquare, isDrawable, type Drawable, type DrawnPicture } from "./picture.js";
 import { putUp } from "./group-picture.js";
 import { FileRefused } from "./refusal.js";
 import { FILE_SELECT, markReleased, nameOf, releaseFiles, storedBlob, sweepSoon, type FileRow } from "./rows.js";
@@ -118,8 +118,6 @@ interface Clean {
   picture?: { full: Drawn; preview: Drawn; type: string; width: number; height: number };
 }
 
-/** One picture at a time on this server, whichever workspace it is of. */
-const drawing = inTurns(1, 1);
 /** Written down before it begins: a picture that takes the server with it must not do so again and again. Exported for its test. */
 export const draw = (orgId: string, { row, leaseId }: Claimed, source: ByteSource, family: Drawable): Promise<DrawnPicture> =>
   drawing(orgId, async () => {

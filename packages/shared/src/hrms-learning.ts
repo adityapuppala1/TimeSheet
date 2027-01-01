@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { hrOptionalPlainText, hrPlainText, hrSeenVersion, hrWholeNumber } from "./hrms-audience.js";
 import { hrStrictObject } from "./hrms-documents.js";
+import { hrMediaListSchema, hrTagQuery, type HrRichText, type HrRichTextEdit } from "./hrms-media.js";
 import type { HrOrgPerson } from "./hrms-organisation.js";
 import type { HrTrainingState } from "./hrms-training.js";
 
@@ -55,7 +56,9 @@ const lessonBase = {
   title: hrPlainText("Name the lesson.", 150),
   /** About how long it takes. */
   minutes: hrWholeNumber(1, 600).nullable(),
-  required: z.boolean()
+  required: z.boolean(),
+  /** Above whatever the lesson is. Left out: it stays as it is. */
+  media: hrMediaListSchema.optional()
 };
 /** Can be opened from the catalogue without the course. */
 const preview = z.boolean();
@@ -96,7 +99,8 @@ export const hrLearningOrderSchema = hrStrictObject({
   sections: z.array(hrStrictObject({ id, lessons: z.array(id).max(HR_LEARNING_LESSONS_MAX) })).max(HR_LEARNING_SECTIONS_MAX)
 });
 
-export interface HrLearningLessonEdit {
+/** Hashtags and people are those of a text lesson. */
+export interface HrLearningLessonEdit extends HrRichTextEdit {
   id: string;
   kind: HrLearningLessonKind;
   title: string;
@@ -243,7 +247,7 @@ export interface HrMyLearning {
   suggestions: HrMyLearningSuggestion[];
   certificates: HrLearningCertificateRow[];
 }
-export const hrLearningCatalogueQuerySchema = hrStrictObject({ q: z.string().trim().max(100).optional(), category: z.string().trim().max(80).optional(), page });
+export const hrLearningCatalogueQuerySchema = hrStrictObject({ q: z.string().trim().max(100).optional(), category: z.string().trim().max(80).optional(), tag: hrTagQuery, page });
 export interface HrLearningCatalogue {
   items: (HrLearningCard & { mine: "NONE" | "OPEN" | "DONE" })[];
   categories: string[];
@@ -265,7 +269,7 @@ export interface HrLearningQuizState {
   results: { id: string; number: number; finishedAt: string; scorePercent: number; passed: boolean }[];
 }
 /** One lesson as somebody reads it. */
-export interface HrLearningLessonPage {
+export interface HrLearningLessonPage extends HrRichText {
   id: string;
   courseId: string;
   kind: HrLearningLessonKind;

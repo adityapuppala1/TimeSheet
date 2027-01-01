@@ -15,6 +15,7 @@ import type { HrActor } from "../hr-change/registry.js";
 import { assertHrmsModuleEnabled } from "../hrms-settings.service.js";
 import { BOLD, DOCUMENT_GEOMETRY, INK, createPdfKit } from "../pdf-kit.js";
 import { getHrPolicy, publishHrPolicyVersion } from "./policy.service.js";
+import { pdfTurn } from "../../utils/pdf-turn.js";
 
 const writeForbidden = () => new AppError(403, "You can't change HR policies.", { code: "HR_POLICY_FORBIDDEN" });
 
@@ -27,7 +28,7 @@ const kit = createPdfKit(DOCUMENT_GEOMETRY);
 
 /** The reviewed draft as a PDF in the house style. Empty sections are left out. `compress: false` only for tests. */
 export function renderHrPolicyDraftPdf(title: string, sections: HrPolicyDraftSections, opts: { compress?: boolean } = {}): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
+  return pdfTurn(() => new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: "A4", margin: 48, bufferPages: true, compress: opts.compress ?? true, info: { Title: title, Author: "TimeSphere" } });
     const chunks: Buffer[] = [];
     doc.on("data", (c: Buffer) => chunks.push(c));
@@ -57,7 +58,7 @@ export function renderHrPolicyDraftPdf(title: string, sections: HrPolicyDraftSec
     }
     kit.decoratePages(doc, { headerText: title, footer: (page, total) => [{ left: "TimeSphere", right: `Page ${page} of ${total}` }] });
     doc.end();
-  });
+  }));
 }
 
 /** The reviewed draft becomes the policy's next version through the existing publish (scanner, quota, audit, acceptance). */

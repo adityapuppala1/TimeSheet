@@ -1434,6 +1434,8 @@ model GlobalAISettings {
   /// Birthday and work-anniversary messages written by AI (Celebrations page). On at first: they came with the page before this
   /// switch existed. Off, the hand-written messages are used.
   celebrationMessagesEnabled   Boolean @default(true)
+  /// AI drafts the design of a holiday for the phone Home, when an admin asks (services/welcome-moments).
+  holidayWelcomeDesignsEnabled Boolean @default(true)
   /// "HR data uses" (AI tab): the one AIProviderConfig that may receive HR data. null: the same providers as everything else.
   /// No FK on purpose: a row that is gone must stop HR AI, never quietly send HR data elsewhere (services/hr-ai-provider.ts).
   hrDataProviderId             String? @db.VarChar(191)
@@ -7321,6 +7323,10 @@ model GlobalAttendanceSettings {
   /// --- Celebrations (7.0.0) ------------------------------------------------------------------
   /// The "this week" birthday and work-anniversary strip (celebrations.service.ts). OFF by default.
   celebrationsEnabled Boolean @default(false)
+  /// The phone Home on a person's own birthday or work anniversary (my-day.service.ts). Also needs celebrationsEnabled.
+  ownDayWelcomeEnabled  Boolean @default(true)
+  /// The phone Home on a holiday of the person's calendar (services/welcome-moments).
+  holidayWelcomeEnabled Boolean @default(true)
 
   /// --- Overtime (7.0.0) ----------------------------------------------------------------------
   /// Timesheet hours above the expected day (the shift, else the workspace day) per day and per
@@ -8500,6 +8506,28 @@ model CelebrationMessage {
   updatedAt   DateTime        @updatedAt
 
   @@unique([userId, kind, date])
+}
+
+/// The design of a holiday on the phone Home (services/welcome-moments), where it is not the one that comes with the app. Found by the
+/// key that packages/shared/src/welcome-moments.ts makes from the holiday's name, so it outlives the calendar it was first seen in.
+model HolidayWelcome {
+  id          String    @id @default(uuid())
+  key         String    @unique @db.VarChar(80)
+  title       String    @db.VarChar(120)
+  enabled     Boolean   @default(true)
+  /// BUILT_IN, AI or ADMIN: whose design is shown.
+  source      String    @default("BUILT_IN") @db.VarChar(16)
+  /// null: the design that comes with the app.
+  liveRecipe  Json?
+  /// Made by AI, shown to nobody until an admin accepts it.
+  draftRecipe Json?
+  /// Why the last try brought no draft.
+  aiProblem   String?   @db.VarChar(300)
+  /// AI is at work on it until then. A process that died is not waited for longer.
+  aiUntil     DateTime?
+  updatedById String?   @db.VarChar(191)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 }
 
 /// A colleague's short wish on one occasion (celebrant + kind + the day it falls on). One per author
@@ -10914,16 +10942,62 @@ model HrLearningLesson {
 /// A video, document or package, scanned and complete. One that no lesson uses is removed by the worker.
 model HrLearningFile {
   id          String    @id @default(uuid()) @db.VarChar(191)
-  /// VIDEO, DOCUMENT or PACKAGE.
+  /// VIDEO, DOCUMENT or PACKAGE of a lesson. MEDIA_IMAGE or MEDIA_VIDEO: beside a text (HrMediaItem).
   kind        String    @db.VarChar(16)
   name        String    @db.VarChar(200)
   mime        String    @db.VarChar(100)
   sizeBytes   Int
+  /// Of a picture.
+  width       Int?
+  height      Int?
   createdById String    @db.VarChar(191)
   createdAt   DateTime  @default(now())
+  /// Set: nobody can open it. Media has it while it is checked.
   removedAt   DateTime?
 
   @@index([createdAt])
+}
+
+/// A picture, video or YouTube link beside the text of an announcement, a survey or a lesson (services/hr-media). ownerKind: ANNOUNCEMENT, SURVEY or LESSON.
+model HrMediaItem {
+  ownerKind    String  @db.VarChar(16)
+  ownerId      String  @db.VarChar(191)
+  position     Int
+  /// IMAGE, VIDEO or YOUTUBE.
+  kind         String  @db.VarChar(16)
+  /// HrLearningFile.id. null: a YouTube video.
+  fileId       String? @db.VarChar(191)
+  youtubeId    String? @db.VarChar(11)
+  startSeconds Int     @default(0)
+  alt          String  @db.VarChar(300)
+  decorative   Boolean @default(false)
+
+  @@id([ownerKind, ownerId, position])
+  @@index([fileId])
+}
+
+/// A hashtag of a text, in small letters and without the "#", for the filter.
+model HrTextTag {
+  ownerKind String @db.VarChar(16)
+  ownerId   String @db.VarChar(191)
+  /// utf8mb4_bin in the migration: an accent makes another word.
+  tag       String @db.VarChar(40)
+
+  @@id([ownerKind, ownerId, tag])
+  @@index([ownerKind, tag])
+}
+
+/// Whom a text names, and whether they were told. No time on purpose: for a survey it would be one more thing about a person.
+model HrTextMention {
+  ownerKind String  @db.VarChar(16)
+  ownerId   String  @db.VarChar(191)
+  userId    String  @db.VarChar(191)
+  /// false: an edit took them out. The row stays, so nobody is told twice.
+  current   Boolean @default(true)
+  told      Boolean @default(false)
+
+  @@id([ownerKind, ownerId, userId])
+  @@index([userId])
 }
 
 /// A block of a file, sealed in the HR file store under its own id and key.
@@ -11520,6 +11594,13 @@ model BuddyPersonChoice {
   /// Nobody sees whether they are online, away, on leave or after their shift, or that they type.
   hideStatus    Boolean   @default(false)
   updatedAt     DateTime  @updatedAt
+}
+
+/// Who accepted which version of the rules of Buddy Chat (services/buddy/rules.ts). No row: not yet.
+model BuddyRulesAccepted {
+  userId     String   @id @db.VarChar(191)
+  version    Int
+  acceptedAt DateTime @db.DateTime(3)
 }
 
 /// A reported message (services/buddy/reports/). Only the chosen reviewers read it, never one it concerns. It has a key of its own under the

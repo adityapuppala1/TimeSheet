@@ -9,12 +9,13 @@
 import { z } from "zod";
 import type { HrOrgPerson } from "./hrms-organisation.js";
 import { hrSalaryRecoveryGrounds, type HrSalaryAttendanceGap, type HrSalaryRunView } from "./hrms-salary.js";
+import { isRealDay } from "./days.js";
 
 const required = (message: string, max: number) => z.string().trim().min(1, message).max(max, `Keep this to ${max} characters or fewer.`);
 const optional = (max: number) => z.string().trim().max(max, `Keep this to ${max} characters or fewer.`);
 const seen = z.number().int().min(1);
 const amount = z.string().regex(/^\d{1,11}(\.\d{1,2})?$/, "Enter an amount like 25000 or 1250.50.");
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.").refine((text) => !Number.isNaN(Date.parse(`${text}T00:00:00Z`)) && new Date(`${text}T00:00:00Z`).toISOString().slice(0, 10) === text, "Choose a date.");
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.").refine(isRealDay, "Choose a date.");
 const wholeBetween = (min: number, max: number) => {
   const error = `Enter a whole number from ${min} to ${max}.`;
   return z.number({ error }).int(error).min(min, error).max(max, error);

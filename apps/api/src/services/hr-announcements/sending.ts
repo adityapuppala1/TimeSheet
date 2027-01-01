@@ -6,8 +6,11 @@
  * reading it counts.
  */
 import type { HrAnnouncement } from "@prisma/client";
+import { HR_MEDIA_EMAIL_NOTE } from "@timesheet/shared";
 import { prisma } from "../../config/prisma.js";
 import { hrAudienceOf, hrAudienceTest, loadHrAudience, type HrAudienceDirectory, type HrAudiencePerson } from "../hr-audience.js";
+import { hasMedia } from "../hr-media/items.js";
+import { claimMention, giveMentionBack, MENTIONED_TOO, tellMentioned } from "../hr-media/telling.js";
 import { getHrModuleSettings } from "../hr-module-settings.js";
 import { clearHrNotices, deliverHrNotice, hrNoticeReaders } from "../hr-notice.js";
 import { liveAnnouncements } from "./core.js";
@@ -33,12 +36,17 @@ export async function clearAnnouncementNotices(id: string, now: Date = new Date(
 }
 /** True when it reached them. A change that came while it was on its way is put right at once. */
 async function deliver(a: HrAnnouncement, person: HrAudiencePerson, text: { title: string; body: string }, now: Date): Promise<boolean> {
-  if (!(await deliverHrNotice("hr.announcement", person, { ...text, link: linkOf(a.id), email: a.sendEmail }))) return false;
+  const emailNote = a.sendEmail && (await hasMedia({ kind: "ANNOUNCEMENT", id: a.id })) ? HR_MEDIA_EMAIL_NOTE : undefined;
+  if (!(await deliverHrNotice("hr.announcement", person, { ...text, link: linkOf(a.id), email: a.sendEmail, emailNote }))) return false;
   if (!(await isCurrent(a, now))) await clearAnnouncementNotices(a.id, now);
   return true;
 }
 
-function newsText(a: HrAnnouncement, again: boolean): { title: string; body: string } {
+function newsText(a: HrAnnouncement, again: boolean, named: boolean): { title: string; body: string } {
+  const { title, body } = plainNews(a, again);
+  return { title, body: named ? `${body}${MENTIONED_TOO}` : body };
+}
+function plainNews(a: HrAnnouncement, again: boolean): { title: string; body: string } {
   if (again) return { title: `Changed: ${a.title}`, body: `HR changed "${a.title}". Open Announcements, read it again and confirm it.` };
   const ask = a.needsConfirm ? " HR asks you to confirm that you have read it." : "";
   return { title: `News from HR: ${a.title}`, body: `HR published "${a.title}". Open Announcements to read it.${ask}` };
@@ -60,12 +68,20 @@ async function tellNew(a: HrAnnouncement, people: readonly HrAudiencePerson[], n
     if (receipt?.toldAt) continue;
     if (!(await isCurrent(a, now))) return sent;
     if (!(await claimTold(a, person.id, now))) continue;
-    const text = newsText(a, a.confirmRound > 1 && Boolean(receipt?.confirmedRound));
-    if (await deliver(a, person, text, now)) sent += 1;
-    else await prisma.hrAnnouncementReceipt.updateMany({ where: { announcementId: a.id, userId: person.id, toldAt: now }, data: { toldAt: null } });
+    const named = await claimMention("ANNOUNCEMENT", [a.id], person.id);
+    if (await deliver(a, person, newsText(a, a.confirmRound > 1 && Boolean(receipt?.confirmedRound), named), now)) {
+      sent += 1;
+      continue;
+    }
+    await prisma.hrAnnouncementReceipt.updateMany({ where: { announcementId: a.id, userId: person.id, toldAt: now }, data: { toldAt: null } });
+    if (named) await giveMentionBack("ANNOUNCEMENT", [a.id], person.id);
   }
   return sent;
 }
+/** Whoever had the news before the text named them: in the app only. */
+const tellNamed = (a: HrAnnouncement, people: readonly HrAudiencePerson[], now: Date): Promise<number> =>
+  tellMentioned("ANNOUNCEMENT", [a.id], people, { category: "hr.announcement", title: `You are mentioned: ${a.title}`, body: `"${a.title}" from HR mentions you. Open Announcements to read it.`, link: linkOf(a.id) }, () => isCurrent(a, now));
+const tellAll = async (a: HrAnnouncement, people: readonly HrAudiencePerson[], now: Date): Promise<number> => (await tellNew(a, people, now)) + (await tellNamed(a, people, now));
 
 /** `after`: how long since the last message. `times` null: HR asked for it by hand, which counts as one, but is not held back by the limit. */
 async function remind(a: HrAnnouncement, people: readonly HrAudiencePerson[], now: Date, rule: { after: number; times: number | null }): Promise<number> {
@@ -93,7 +109,7 @@ const audienceOf = (a: HrAnnouncement, directory: HrAudienceDirectory) => direct
 /** Right after publishing, or after a change. */
 export async function tellAnnouncement(id: string, now: Date = new Date()): Promise<number> {
   const a = await prisma.hrAnnouncement.findFirst({ where: { AND: [{ id }, liveAnnouncements(now)] } });
-  return a ? tellNew(a, audienceOf(a, await loadHrAudience(prisma)), now) : 0;
+  return a ? tellAll(a, audienceOf(a, await loadHrAudience(prisma)), now) : 0;
 }
 
 /** HR's own reminder: at most once a day for each person. */
@@ -109,7 +125,7 @@ export async function runHrAnnouncements(now: Date = new Date()): Promise<number
   let sent = 0;
   for (const a of live) {
     const people = audienceOf(a, directory);
-    sent += await tellNew(a, people, now);
+    sent += await tellAll(a, people, now);
     if (a.needsConfirm && settings.remindTimes > 0) sent += await remind(a, people, now, { after: settings.remindAfterDays * DAY, times: settings.remindTimes });
   }
   return sent;

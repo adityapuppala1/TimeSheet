@@ -1,20 +1,26 @@
 /** What a reader sees: the announcements that are live and meant for them now. An account that is not an employee's has none. */
-import { hrAnnouncementConfirmSchema, type HrMyAnnouncement, type HrMyAnnouncements } from "@timesheet/shared";
+import { hrAnnouncementConfirmSchema, hrTagKey, hrTagQuerySchema, hrTagsOf, type HrMyAnnouncement, type HrMyAnnouncements } from "@timesheet/shared";
 import { prisma } from "../../config/prisma.js";
 import { AppError } from "../../middleware/error.js";
 import { hrAudienceOf, hrAudienceTest, loadHrAudiencePerson } from "../hr-audience.js";
+import { richTexts } from "../hr-media/text.js";
 import { announcementNotFound, liveAnnouncements } from "./core.js";
 
-async function liveFor(userId: string) {
+async function liveFor(userId: string, ids?: readonly string[]) {
   const [{ person, directory }, live] = await Promise.all([
     loadHrAudiencePerson(prisma, userId),
-    prisma.hrAnnouncement.findMany({ where: liveAnnouncements(new Date()), orderBy: [{ publishAt: "desc" }, { id: "desc" }] })
+    prisma.hrAnnouncement.findMany({ where: { AND: [liveAnnouncements(new Date()), ids ? { id: { in: [...ids] } } : {}] }, orderBy: [{ publishAt: "desc" }, { id: "desc" }] })
   ]);
   return person === null ? [] : live.filter((a) => hrAudienceTest(hrAudienceOf(a), directory)(person));
 }
 
-export async function getMyHrAnnouncements(userId: string): Promise<HrMyAnnouncements> {
+/** Whether one of these is there for them now: who may open its pictures and videos. Nothing is written. */
+export const maySeeAnnouncement = async (userId: string, ids: readonly string[]): Promise<boolean> => (await liveFor(userId, ids)).length > 0;
+
+export async function getMyHrAnnouncements(userId: string, query: unknown = {}): Promise<HrMyAnnouncements> {
+  const { tag } = hrTagQuerySchema.parse(query);
   const live = await liveFor(userId);
+  const rich = await richTexts("ANNOUNCEMENT", live.map((a) => ({ id: a.id, text: a.body })), "MINE");
   const receipts = await prisma.hrAnnouncementReceipt.findMany({ where: { userId, announcementId: { in: live.map((a) => a.id) } } });
   const of = new Map(receipts.map((r) => [r.announcementId, r]));
   const items = live.map((a): HrMyAnnouncement => {
@@ -24,6 +30,7 @@ export async function getMyHrAnnouncements(userId: string): Promise<HrMyAnnounce
       id: a.id,
       title: a.title,
       body: a.body,
+      ...rich.get(a.id)!,
       publishedAt: a.publishAt!.toISOString(),
       expiresAt: a.expiresAt?.toISOString() ?? null,
       needsConfirm: a.needsConfirm,
@@ -33,7 +40,8 @@ export async function getMyHrAnnouncements(userId: string): Promise<HrMyAnnounce
       changedSince: a.needsConfirm && !confirmed && Boolean(r?.confirmedRound)
     };
   });
-  return { items, unread: items.filter((i) => !i.read).length, toConfirm: items.filter((i) => i.needsConfirm && i.confirmedAt === null).length };
+  const shown = tag ? live.filter((a) => hrTagsOf(a.body).includes(hrTagKey(tag))).map((a) => a.id) : null;
+  return { items: shown ? items.filter((i) => shown.includes(i.id)) : items, unread: items.filter((i) => !i.read).length, toConfirm: items.filter((i) => i.needsConfirm && i.confirmedAt === null).length };
 }
 
 /** 404 for one that is not meant for them, so nobody learns that it exists. */

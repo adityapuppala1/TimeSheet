@@ -184,11 +184,12 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Move between the main places with the menu at the bottom. On a tablet, or with the phone on its side, it stands at the left.",
       "Press Me for everything about you: time, leave, pay, documents and settings.",
       "Press the magnifier at the top to search for a page, a person or a ticket.",
+      "Press + to start something new: the choices fly out of the button, such as a punch, a time entry or a leave request.",
       "Pull a page down to load it again.",
       "To change the look, open Profile → Account → Look and theme and choose Professional or Classic, and light or dark."
     ],
-    notes: "Both looks have the same pages and buttons. If you can't choose a look, your administrator has set one for everybody. Without a connection the app pauses, keeps what you typed and goes on by itself. Computers keep the design they have.",
-    keywords: ["phone", "tablet", "mobile", "new design", "look", "professional", "classic", "theme", "menu", "navigation", "dark mode", "offline"]
+    notes: "Both looks have the same pages and buttons. If you can't choose a look, your administrator has set one for everybody. Without a connection the app pauses, keeps what you typed and goes on by itself. Computers keep the design they have. At the bottom of Me you see which version of the app and of the workspace you use, and if the app is older than the workspace: copy it when you report a problem.",
+    keywords: ["app version", "build", "latest version", "phone", "tablet", "mobile", "new design", "look", "professional", "classic", "theme", "menu", "navigation", "dark mode", "offline"]
   },
   {
     id: "phone-design-setup",
@@ -208,31 +209,28 @@ export const HELP_ARTICLES: HelpArticle[] = [
   {
     id: "phone-weather",
     category: "Getting started",
-    title: "See the weather on your phone's Home",
-    where: "Home, on a phone or tablet",
-    when: "Your workspace shows the weather and you want it for where you are, for your office, or not at all.",
+    title: "See the weather on Home",
+    where: "Home, on a computer, phone or tablet",
+    when: "Your workspace shows the weather and you want it where you are, or not at all.",
     steps: [
-      "Without a choice you see the weather at your work site or office.",
-      "For your own area, press Show the weather where you are on Home and allow the location when your phone asks.",
-      "To change it, open Profile → Account → Look and theme and choose under Weather for: Where I am, My office or Off."
+      "Open Home. When your browser or phone asks whether the app may know your location, allow it.",
+      "You see the city, the weather and the position it is for. Press the weather for more: what it feels like, humidity, wind, rain, UV under a clear sky, sunrise and sunset, the next hours, and whose forecast it is.",
+      "If you refused before, press Use my location, and allow the location for this site in your browser's or phone's settings.",
+      "To switch the weather off, open Profile → Account → Look and theme and choose Off under Weather."
     ],
-    notes: "The app asks for your rough position when you choose Where I am, and after that only while Home is open, at most once an hour. Your phone rounds it to about 11 kilometres before it sends it. TimeSphere does not store it, shows it to nobody and never uses it for attendance. It goes to the Norwegian weather institute without your name. If you refuse, you see the office's weather and are not asked again. The same answer can count for punching in with your location, so allow it again in your phone's or the app's settings if you need it there. A line tells you when rain is expected as your shift ends, and about storms and great heat. The choice is kept on this phone.",
-    keywords: ["weather", "rain", "temperature", "location", "forecast", "phone", "home", "privacy", "met norway"]
+    notes: "The app asks for your position when Home opens and again when you come back after half an hour. Your device rounds it to about 1 kilometre before it sends it. Your server asks a weather service about the area around it (about 11 kilometres), without your name, and does not store it or use it for attendance. Without a position your server looks up a rough city from your internet address at GeoJS and marks it approx.; that can be another city. City names come from GeoNames and are looked up on your own server. A line tells you when rain is expected as your shift ends, and about storms and great heat. The choice is kept on this phone or computer.",
+    keywords: ["weather", "rain", "temperature", "location", "forecast", "phone", "home", "privacy", "credit", "met norway", "open-meteo"]
   },
   {
     id: "phone-weather-setup",
     category: "Workspace settings",
-    title: "Switch on the weather on the phone Home",
+    title: "Switch on the weather on Home",
     roles: SA,
-    where: "Workspace settings → Branding → Weather on the phone Home",
-    when: "People should see the weather on their phones, and when it rains as their shift ends.",
-    steps: [
-      "Switch on New phone design first.",
-      "Set where the office is: take it from a work site, or type the latitude and longitude.",
-      "Switch on Weather on the phone Home."
-    ],
-    notes: "People with a work site of their own see its weather, everybody else that of the office. The rounded position of the office or work site, and for people who choose it that of their phone, goes to the Norwegian weather institute, without a name. If the card says that the server has no contact, whoever runs the server has to set WEATHER_CONTACT first.",
-    keywords: ["weather", "phone design", "office position", "latitude", "longitude", "met norway", "switch on", "branding"]
+    where: "Workspace settings → Branding → Weather on Home",
+    when: "People should see the weather where they are at the top of Home, on phones and computers, and when it rains as their shift ends.",
+    steps: ["Switch on Weather on Home."],
+    notes: "Each person sees the weather where they are, never that of the office. Your server asks the Norwegian Meteorological Institute, whose forecast covers the whole world and is free for business use, about the area around their device (about 11 kilometres) without a name. Without a position, their internet address goes to GeoJS for a rough city. Nothing has to be set up; whoever runs the server should put a contact address into WEATHER_CONTACT. With a paid plan at Open-Meteo, put its key into WEATHER_API_KEY and that service is asked instead.",
+    keywords: ["weather", "phone design", "location", "met norway", "open-meteo", "switch on", "branding"]
   },
   {
     id: "device-notifications",
@@ -328,11 +326,12 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Set up a fingerprint or face in your phone's own settings, if you haven't yet.",
       "Open the TimeSphere app and sign in with your email and password. The app asks whether to use your fingerprint or face next time: choose Switch it on and answer your phone's question.",
       "Said Not now, or use two-factor? Open Profile → Fingerprint or face sign-in, enter your password (and a code from your authenticator app), and choose Switch it on for this phone.",
-      "Next time, choose Sign in with fingerprint or face on the sign-in page. Your password always works as well.",
+      "Next time, tap your account on the sign-in page and answer your phone's question. Your password always works as well: choose Use a password or another account if the form is not open.",
+      "Do several people use this phone, or do you have several accounts? Each one switches it on once (this needs the newest app; an older one keeps only the last). The sign-in page then asks Who is signing in? and shows each account with its name and email. Edit takes an account off the phone.",
       "Lost the phone? Open Profile in any browser, remove it under Fingerprint or face sign-in, and end its session under Signed-in devices. Your administrator can do it for you by resetting your password."
     ],
     notes:
-      "Only in the phone app, on Android 10 or newer, for people who sign in with a password. Your password is not saved, and your fingerprint or face never leaves the phone. It stops when you change your password or your two-factor sign-in, and when a fingerprint or face is added to the phone: sign in with your password once and switch it on again. You can have five phones, and get a mail when one is added or removed. If you close your phone's question twice, wait half a minute. A super admin can switch it off for everybody under Workspace Settings → Single sign-on.",
+      "Only in the phone app, on Android 10 or newer, for people who sign in with a password. Your password is not saved, and your fingerprint or face never leaves the phone. The phone can't tell whose fingerprint it was: everyone whose fingerprint or face is saved in the phone's settings can open every account listed there. A phone holds up to five accounts of a workspace. It stops when you change your password or your two-factor sign-in, and when a fingerprint or face is added to the phone: sign in with your password once and switch it on again. You can have five phones, and get a mail when one is added or removed. If you close your phone's question twice, wait half a minute. A super admin can switch it off for everybody under Workspace Settings → Single sign-on.",
     keywords: ["fingerprint", "face id", "touch id", "biometric", "face unlock", "phone app", "sign in without password", "passwordless", "lost phone", "remember password"]
   },
   {
@@ -789,14 +788,17 @@ export const HELP_ARTICLES: HelpArticle[] = [
     where: "Dashboard; Attendance → Team → Leave calendar; Profile → Birthday and work anniversary",
     when: "When your workspace shows birthdays and work anniversaries, and you want to add yours or stay out of it.",
     steps: [
-      "A super admin or an HR Admin switches it on under Workspace Settings → People (HR) → Birthdays and anniversaries. Admins set each person's join date on People → Edit.",
+      "A super admin or an HR Admin switches it on under Workspace Settings → People (HR) → Welcome moments on Home. Admins set each person's join date on People → Edit.",
       "On your Profile, add your birthday under Birthday and work anniversary and press Save birthday.",
       "To stay out of the strip, switch off Show me in Celebrations and the This week strip.",
-      "The Dashboard and the Team leave calendar show a This week strip with everyone in your workspace who has a day this week."
+      "The Dashboard and the Team leave calendar show a This week strip with everyone in your workspace who has a day this week.",
+      "On your own birthday or work anniversary, Home in the phone app greets you: candles, a card, your colleagues' wishes as balloons, or your name in the sky. It plays once that day; Play again shows it again, and Skip or Back ends it.",
+      "On a holiday of your own holiday calendar, the phone Home greets you with a picture of that day, often with one thing to touch.",
+      "Admins: under Welcome moments on Home, switch the own-day and holiday welcomes on or off, and preview, edit or switch off each holiday's design. Create with AI makes a draft that shows only after Use this design."
     ],
     notes:
       "Off by default. Only the day and month are shown, never the year or an age. Anniversaries show years of service from the first year. Only you and super admins can see your birth year.",
-    keywords: ["birthday", "work anniversary", "celebrations", "join date", "this week", "opt out"]
+    keywords: ["birthday", "work anniversary", "celebrations", "join date", "this week", "opt out", "holiday greeting", "welcome moments", "Diwali"]
   },
   {
     id: "celebrations-page",
@@ -1339,7 +1341,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     where: "Sidebar → Buddy Chat",
     when: "You want to write to a colleague, or to several at once.",
     steps: [
-      "Open Buddy Chat in the sidebar. The Buddy Chat window button in the top bar opens a small window over the page you are on.",
+      "Open Buddy Chat in the sidebar. The first time, read the rules and choose Accept and start chatting. The Buddy Chat window button in the top bar opens a small window over the page you are on.",
       "Choose New chat or group (the pencil; it reads New chat if you can't create groups).",
       "Under Find a colleague by name, type at least 2 letters and choose the person. For a group, choose several.",
       "For one person, choose Start chat.",
@@ -1347,7 +1349,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "For a group, type a Group name, choose Who can send messages and Who can add people, and choose Create group."
     ],
     notes: "A department, a project or New colleagues gives you the people of today: whoever comes later has to be added. You see only projects you can open, and New colleagues (joined in the last 30, 60 or 90 days) only if your role may see joining dates. Buddy Chat is for accounts of the type Employee. External accounts, system accounts and AI teammates can't use it. It shows only when your workspace has switched it on (Team and Enterprise plans) and your role has it. If the workspace allows Buddies only, send a buddy request and wait until it is accepted before you write.",
-    keywords: ["buddy chat", "chat", "message", "direct message", "group", "new chat", "colleague", "start chat", "department", "project", "new joiners"]
+    keywords: ["buddy chat", "chat", "message", "direct message", "group", "new chat", "colleague", "start chat", "department", "project", "new joiners", "chat rules", "accept rules"]
   },
   {
     id: "buddy-buddies",
@@ -2089,7 +2091,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "Someone who isn't on your payroll needs an account (an auditor, a client, a contractor you don't pay through TimeSphere), or you wonder why an account is missing from attendance or payroll.",
     steps: [
       "Every account has a type. Employee is the normal one. Only employees count in attendance, leave, work from home, the roster, payroll, HR lists, headcount and reports.",
-      "External is for people who sign in but aren't employees. They keep their role, tickets, projects and approvals, but can't punch in, ask for leave, use Buddy Chat, or claim comp-off, overtime or expenses.",
+      "External is for people who sign in but aren't employees. They keep their role, tickets, projects and approvals, but can't punch in, ask for leave, use Buddy Chat, or claim comp-off, overtime or expenses. With the Employee role they also don't see what is only for your own people: the org chart, celebrations, blueprints, AI agents, workflows, and ticket, cost and security reports. Goals and requirements documents they see only for projects they are a member of.",
       "System is for accounts the app itself uses, such as Email Intake or GitHub Integration, and for AI identities. The app sets it; nobody can choose or change it.",
       "To change a type, a super admin opens the person, picks Employee or External under Account type and presses Save. Before you save, a notice lists what is open for them, such as leave requests, roster days, an exit, claims and equipment, and names every payroll month they drop out of.",
       "To make an External person an employee, also enter the date under Employed from. Leave, attendance and payroll count from that day, and it is saved as their join date.",
@@ -4240,6 +4242,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     steps: [
       "Open Announcements. New ones are marked New; those that wait for you say Please confirm.",
       "Choose the title to read it. Opening it counts as read.",
+      "Choose a picture to see it large; swipe or use the arrows for the next one. A GIF can be paused, and a YouTube video loads only when you tap it. Choose a hashtag to see only what has it.",
       "If HR asks for it, choose I have read this."
     ],
     notes: "You see what is meant for you today: when you move to another department, site or role, you see the news for it. If HR changes a text that matters, it may ask you to confirm again. HR sees who has read and who has confirmed. The page shows only when announcements are part of the plan and switched on.",
@@ -4253,14 +4256,15 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "You want to tell everybody, or some departments, sites or roles, something.",
     steps: [
       "Choose New announcement and write the title and the text. Under Who is it for? choose the people; the form says how many that is today.",
+      "Under the text, add up to 6 with Photo or GIF, Video or YouTube, or drop files in and paste pictures. Describe each for people who can't see it, or mark it as decoration, and put them in order. Type @ to mention a colleague and # for a hashtag. Preview shows it as a reader will see it.",
       "Set Publish on to have it start later, and Hide after to have it end by itself.",
       "Switch on Ask people to confirm that they have read it for things that matter. Reminders go to those who have not.",
       "Save the draft, read it once more, then choose Publish.",
       "Open an announcement to see who has read and confirmed it. Remind now writes to those who have not; Withdraw takes it off the page and out of the notices."
     ],
     roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
-    notes: "Help with the wording offers another version from AI. It adds nothing new, and nothing changes until you choose Use this text; publishing is always yours. Only employees count: outside people and system accounts never get HR news. The email names the title and links to the page. Editing a published text shows the new one at once; Ask everybody to confirm again sends it out once more. A withdrawn announcement can't come back, and an email that is out can't be called back. Reminder days are under Workspace settings > People (HR) > Announcements.",
-    keywords: ["announcement", "publish", "withdraw", "audience", "schedule", "reminder", "read count", "wording"]
+    notes: "Help with the wording offers another version from AI. It adds nothing new, and nothing changes until you choose Use this text; publishing is always yours. Only employees count: outside people and system accounts never get HR news. The email names the title and links to the page. Editing a published text shows the new one at once; Ask everybody to confirm again sends it out once more. A withdrawn announcement can't come back, and an email that is out can't be called back. Reminder days are under Workspace settings > People (HR) > Announcements. Pictures (GIF, PNG, JPG, WebP) up to 10 MB, videos (MP4, WebM) up to 100 MB. The place where it was taken is removed from a picture; a video can contain the place where it was filmed. A mentioned colleague is told once, in the app, if they can see the announcement.",
+    keywords: ["announcement", "publish", "withdraw", "audience", "schedule", "reminder", "read count", "wording", "picture", "video", "gif", "youtube", "mention", "hashtag"]
   },
   {
     id: "hr-answer-survey",
@@ -4285,14 +4289,15 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "You want to ask people up to ten short questions.",
     steps: [
       "Choose New survey. Write the title and what you do with the answers.",
+      "The introduction can have pictures, videos and YouTube links. Add up to 6 with Photo or GIF, Video or YouTube, or drop files in and paste pictures. Describe each for people who can't see it, or mark it as decoration, and put them in order. Type @ to mention a colleague and # for a hashtag. Preview shows it as a reader will see it.",
       "Choose whether it is Anonymous. People read that promise first, and it can't be changed once the survey is open.",
       "Add questions: a rating from 1 to 5, a choice, or own words. Choose who it is for, how to split the results and when it closes.",
       "Save the draft, then choose Publish. Remind now writes to everybody who has not answered, without telling you who that is.",
       "After it closes, open it to read the results. Find the themes asks AI to group the answers in own words."
     ],
     roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
-    notes: "An anonymous survey needs at least 5 people. While it is open you see how many have answered in steps of 5, and its results show only after it has closed: looking earlier would show who said what. For the same reason a closed survey never opens again; an open one can only stay open longer. Groups under 5 answers are put together, and a question with fewer than 5 answers shows nothing. Answers in own words stand in a new order each time. AI reads at least 5 of them, without names, and nothing it writes is kept. Answers are encrypted until the survey closes; somebody with an old copy of the database and the HR encryption key, or who runs the server, could still link them to people. Without the Anonymous switch you see names, and people are told so before they answer.",
-    keywords: ["survey", "anonymous", "results", "themes", "small groups", "rating", "reminder", "close"]
+    notes: "An anonymous survey needs at least 5 people. While it is open you see how many have answered in steps of 5, and its results show only after it has closed: looking earlier would show who said what. For the same reason a closed survey never opens again; an open one can only stay open longer. Groups under 5 answers are put together, and a question with fewer than 5 answers shows nothing. Answers in own words stand in a new order each time. AI reads at least 5 of them, without names, and nothing it writes is kept. Answers are encrypted until the survey closes; somebody with an old copy of the database and the HR encryption key, or who runs the server, could still link them to people. Without the Anonymous switch you see names, and people are told so before they answer. Pictures (GIF, PNG, JPG, WebP) up to 10 MB, videos (MP4, WebM) up to 100 MB. The place where it was taken is removed from a picture; a video can contain the place where it was filmed.",
+    keywords: ["survey", "anonymous", "results", "themes", "small groups", "rating", "reminder", "close", "picture", "video", "youtube", "mention", "hashtag"]
   },
   {
     id: "hr-my-training",
@@ -4366,13 +4371,14 @@ export const HELP_ARTICLES: HelpArticle[] = [
     steps: [
       "Add the course in the Training register first. Then open Learning courses and choose it.",
       "Add sections, then lessons in them. Upload a video, a document or a package, or write text or give a link.",
+      "Every lesson can have up to 6 pictures, videos or YouTube links above it. A text lesson can also mention colleagues with @ and use # hashtags, which the catalogue can be filtered by.",
       "For a quiz, write questions under Questions and choose them in the quiz lesson. Set the percent to pass, the attempts and a time limit if you want one.",
       "Choose Publish. What is still missing is listed before you can.",
       "Under Paths, put courses in order and give the path to people, a department, a job title or every new joiner.",
       "Under Results, see who has done what. Open a course to see each person, allow one more attempt, or open the answers of an attempt."
     ],
     roles: ["HR", "HR_ADMIN", "SUPER_ADMIN"],
-    notes: "Opening somebody's answers or certificate is recorded. Whoever has ever changed a course or one of its questions can't finish it for themselves: somebody else in HR confirms it. AI drafts (when switched on in the AI settings) write a first outline or questions from a document; read and change them before taking them over. Files: video and package up to 25 MB, document up to 10 MB, and the virus scanner must be on. The quiz defaults and whether correct answers are shown are under Workspace settings > People (HR) > Learning courses.",
+    notes: "Opening somebody's answers or certificate is recorded. Whoever has ever changed a course or one of its questions can't finish it for themselves: somebody else in HR confirms it. AI drafts (when switched on in the AI settings) write a first outline or questions from a document; read and change them before taking them over. Files: the video of a video lesson and a package up to 25 MB, document up to 10 MB, and the virus scanner must be on. Media above a lesson: pictures (GIF, PNG, JPG, WebP) up to 10 MB, videos (MP4, WebM) up to 100 MB. The place where it was taken is removed from a picture; a video can contain the place where it was filmed. The quiz defaults and whether correct answers are shown are under Workspace settings > People (HR) > Learning courses.",
     keywords: ["learning courses", "lesson editor", "publish", "question bank", "quiz", "path", "results", "scorm", "ai draft"]
   },
   {

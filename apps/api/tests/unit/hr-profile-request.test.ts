@@ -207,7 +207,7 @@ describe("requestHrProfileChange", () => {
   });
 
   it("refuses a date of birth in the future with 422 HR_DOB_FUTURE", async () => {
-    const error = await refusedWith(ask(ASHA(), "asha", body("dateOfBirth", "2999-01-01")));
+    const error = await refusedWith(ask(ASHA(), "asha", body("dateOfBirth", "2199-01-01")));
     expect(error.statusCode).toBe(422);
     expect(error.code).toBe("HR_DOB_FUTURE");
     expect(world.hrChangeRequest).toHaveLength(0);

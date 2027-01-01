@@ -1,7 +1,7 @@
 /** Buddy Chat over HTTP against the throwaway test databases: a workspace with invented people, and one short call per route. */
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
-import { BUDDY_DEFAULT_SETTINGS, BUDDY_PLAN_COLUMNS, BUDDY_PRIVATE_LIMITS, PLAN_TIER_LIMITS, type BuddyChatList, type BuddyChatView, type BuddyMessagesPage, type BuddyMessageView, type BuddySettings } from "@timesheet/shared";
+import { BUDDY_DEFAULT_SETTINGS, BUDDY_PLAN_COLUMNS, BUDDY_PRIVATE_LIMITS, BUDDY_RULES_VERSION, PLAN_TIER_LIMITS, type BuddyChatList, type BuddyChatView, type BuddyMessagesPage, type BuddyMessageView, type BuddySettings } from "@timesheet/shared";
 import express from "express";
 import request from "supertest";
 import { controlPrisma } from "../../src/config/control-prisma.js";
@@ -27,7 +27,7 @@ import { runInTenant } from "./tenant-context.js";
 
 const RUN = Date.now().toString(36);
 /** A UUID: stored files lie in a folder of this name, and no other name is let near a path. */
-export const ORG = randomUUID();
+export const ORG: string = randomUUID();
 const OTHER_ORG = `${ORG}-other`;
 /** Changes what kind of account somebody has, as the Users screen does. */
 export const setAccount = (who: Who, accountType: "EMPLOYEE" | "EXTERNAL" | "SYSTEM") => tenant.user.update({ where: { id: ids[who] }, data: { accountType }, select: { id: true } });
@@ -103,8 +103,11 @@ export async function putInPlan(chat: boolean) {
 }
 export const setStatus = (who: Who, status: "ACTIVE" | "INACTIVE") => tenant.user.update({ where: { id: ids[who] }, data: { status }, select: { id: true } });
 
+/** Everybody in these tests accepted the rules, except where a test is about that. */
+export const acceptedBy = (...who: Who[]) => tenant.buddyRulesAccepted.createMany({ data: who.map((w) => ({ userId: ids[w], version: BUDDY_RULES_VERSION, acceptedAt: new Date() })), skipDuplicates: true });
+
 async function emptyTables() {
-  for (const table of ["buddyInvestigation", "buddyInvestigationApprover", "buddyInvestigationProposal", "buddyFile", "buddyReport", "buddyBlob", "buddyPendingSend", "buddyFileState", "buddyMention", "buddyPersonChoice", "buddySearchWord", "buddySaved", "buddyReaction", "buddyDraft", "buddyMessage", "buddyChatMember", "buddyChat", "buddyContact", "buddyEvent", "buddyDailyTotal", "buddyHealthMinute", "buddyDashboardState", "buddyAlert"] as const) {
+  for (const table of ["buddyInvestigation", "buddyInvestigationApprover", "buddyInvestigationProposal", "buddyFile", "buddyReport", "buddyBlob", "buddyPendingSend", "buddyFileState", "buddyMention", "buddyPersonChoice", "buddyRulesAccepted", "buddySearchWord", "buddySaved", "buddyReaction", "buddyDraft", "buddyMessage", "buddyChatMember", "buddyChat", "buddyContact", "buddyEvent", "buddyDailyTotal", "buddyHealthMinute", "buddyDashboardState", "buddyAlert"] as const) {
     await (tenant[table] as unknown as { deleteMany: (args: object) => Promise<unknown> }).deleteMany({});
   }
   await tenant.hrRateLimitCounter.deleteMany({});
@@ -142,6 +145,7 @@ export async function freshChats() {
     buddyPrivateReportsLimit.resetKey(`buddy-private-reports:${ORG}:${id}`);
   }
   await tenant.user.updateMany({ where: { id: { in: Object.values(ids) } }, data: { status: "ACTIVE", accountType: "EMPLOYEE" } });
+  await acceptedBy(...(Object.keys(ids) as Who[]));
   await settings();
   await denyRole(null);
   await putInPlan(true);

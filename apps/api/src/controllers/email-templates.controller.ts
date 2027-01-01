@@ -17,6 +17,7 @@ import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requireSuperAdmin } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { dayKeySchema } from "../utils/day-key.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
 import { analyzeEmailFailure } from "../services/ai.service.js";
@@ -65,8 +66,8 @@ emailTemplatesRouter.get("/analytics/failures", validate(failuresSchema), async 
 
 const domainsSchema = z.object({
   query: z.object({
-    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+    from: dayKeySchema().optional(),
+    to: dayKeySchema().optional()
   })
 });
 
@@ -85,8 +86,8 @@ function realDayKey(raw: unknown, field: string): string | undefined {
 
 const templatesRangeSchema = z.object({
   query: z.object({
-    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+    from: dayKeySchema().optional(),
+    to: dayKeySchema().optional()
   })
 });
 
@@ -99,7 +100,7 @@ emailTemplatesRouter.get("/analytics/templates", validate(templatesRangeSchema),
 });
 
 const hourlySchema = z.object({
-  query: z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })
+  query: z.object({ date: dayKeySchema() })
 });
 
 /** One day's sends by hour and template — the drill-in behind a bar on the daily chart. */

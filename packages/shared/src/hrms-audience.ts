@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { hrStrictObject } from "./hrms-documents.js";
 import { HR_HIDDEN_CHARACTERS_MESSAGE, hasHiddenFormatting } from "./hrms-policies.js";
+import { isRealDay } from "./days.js";
 
 export const hrAudienceKinds = ["ALL", "DEPARTMENT", "SITE", "ROLE"] as const;
 export type HrAudienceKind = (typeof hrAudienceKinds)[number];
@@ -45,14 +46,10 @@ export const hrAudienceCountSchema = hrStrictObject({ audience: hrAudienceSchema
 const visible = (text: string) => !hasHiddenFormatting(text);
 export const hrPlainText = (message: string, max: number) => z.string(message).trim().min(1, message).max(max, `Use ${max} characters or fewer.`).refine(visible, HR_HIDDEN_CHARACTERS_MESSAGE);
 export const hrOptionalPlainText = (max: number) => z.string("Write some text.").trim().max(max, `Use ${max} characters or fewer.`).refine(visible, HR_HIDDEN_CHARACTERS_MESSAGE);
-export const hrMoment = z.iso.datetime({ message: "Choose a date and a time." });
+export const hrMoment = z.iso.datetime({ message: "Choose a date and a time." }).refine((at) => isRealDay(at.slice(0, 10)), "Choose a date and a time.");
 export const hrSeenVersion = z.number().int().min(0);
 /** A body that says nothing but which version the person saw. */
 export const hrVersionSchema = hrStrictObject({ version: hrSeenVersion });
-const isRealDay = (text: string) => {
-  const at = new Date(`${text}T00:00:00.000Z`);
-  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === text;
-};
 export const hrDay = z
   .string("Choose a date.")
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.")

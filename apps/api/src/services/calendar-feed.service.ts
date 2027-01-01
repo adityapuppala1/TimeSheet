@@ -91,6 +91,9 @@ export interface FeedEvent {
   busy: boolean;
 }
 
+/** iCalendar ends are exclusive. One stored leave up to the last day there is must not take the whole feed down. */
+const dayAfter = (key: string) => (key >= "9999-12-31" ? key : addDaysKey(key, 1));
+
 /** Pure: an iCalendar document of all-day events. CRLF line ends and RFC 5545 folding. */
 export function buildFeedIcs(name: string, events: readonly FeedEvent[], now: Date = new Date()): string {
   const stamp = `${now.toISOString().replaceAll(/[-:]/g, "").slice(0, 15)}Z`;
@@ -101,7 +104,7 @@ export function buildFeedIcs(name: string, events: readonly FeedEvent[], now: Da
       `UID:${e.uid}@timesphere`,
       `DTSTAMP:${stamp}`,
       `DTSTART;VALUE=DATE:${compact(e.start)}`,
-      `DTEND;VALUE=DATE:${compact(addDaysKey(e.end, 1))}`,
+      `DTEND;VALUE=DATE:${compact(dayAfter(e.end))}`,
       `SUMMARY:${icsEscape(e.summary)}`,
       `TRANSP:${e.busy ? "OPAQUE" : "TRANSPARENT"}`,
       "END:VEVENT"

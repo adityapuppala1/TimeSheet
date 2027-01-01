@@ -4,6 +4,7 @@ import {
   hrAnnouncementListQuerySchema,
   hrAnnouncementPeopleQuerySchema,
   hrAnnouncementStateOf,
+  hrTagsOf,
   type HrAnnouncementList,
   type HrAnnouncementPeople,
   type HrAnnouncementPeopleFilter,
@@ -14,6 +15,7 @@ import {
 } from "@timesheet/shared";
 import { prisma } from "../../config/prisma.js";
 import { hrAudienceOf, hrAudienceTest, hrAudienceViews, loadHrAudience, type HrAudienceDirectory } from "../hr-audience.js";
+import { ownersWithTag, richTextEdits } from "../hr-media/text.js";
 import { hrAnnouncementWordingOn } from "../hr-organisation/ai-features.js";
 import { hrOrgPersonOf, loadHrOrgPeople } from "../hr-organisation/org-shared.js";
 import { announcementNotFound, announcementState, assertAnnouncementWriter, type HrNewsActor } from "./core.js";
@@ -51,17 +53,20 @@ async function rowsOf(list: readonly HrAnnouncement[]): Promise<HrAnnouncementRo
       needsConfirm: a.needsConfirm,
       publishAt: a.publishAt?.toISOString() ?? null,
       expiresAt: a.expiresAt?.toISOString() ?? null,
-      counts: countsOf(a, state, directory, receipts)
+      counts: countsOf(a, state, directory, receipts),
+      tags: hrTagsOf(a.body)
     };
   });
 }
 
 export async function listHrAnnouncements(actor: HrNewsActor, query: unknown): Promise<HrAnnouncementList> {
   assertAnnouncementWriter(actor);
-  const page = Number(hrAnnouncementListQuerySchema.parse(query).page ?? 1);
+  const { page: wanted, tag } = hrAnnouncementListQuerySchema.parse(query);
+  const page = Number(wanted ?? 1);
+  const where = tag ? { id: { in: await ownersWithTag("ANNOUNCEMENT", tag) } } : {};
   const [list, total, aiHelp] = await Promise.all([
-    prisma.hrAnnouncement.findMany({ orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * LIST_SIZE, take: LIST_SIZE }),
-    prisma.hrAnnouncement.count(),
+    prisma.hrAnnouncement.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * LIST_SIZE, take: LIST_SIZE }),
+    prisma.hrAnnouncement.count({ where }),
     hrAnnouncementWordingOn()
   ]);
   return { items: await rowsOf(list), total, page, pageSize: LIST_SIZE, aiHelp, can: { write: true } };
@@ -71,11 +76,14 @@ export async function getHrAnnouncement(actor: HrNewsActor, id: string): Promise
   assertAnnouncementWriter(actor);
   const a = await prisma.hrAnnouncement.findUnique({ where: { id } });
   if (!a) throw announcementNotFound();
-  const [[row], people] = await Promise.all([rowsOf([a]), loadHrOrgPeople(prisma, [a.publishedById ?? a.createdById])]);
+  const [[row], people, directory] = await Promise.all([rowsOf([a]), loadHrOrgPeople(prisma, [a.publishedById ?? a.createdById]), loadHrAudience(prisma)]);
+  const audience = new Set(directory.people.filter(hrAudienceTest(hrAudienceOf(a), directory)).map((p) => p.id));
+  const rich = await richTextEdits("ANNOUNCEMENT", [{ id, text: a.body }], (userId) => audience.has(userId));
   const { state } = row as HrAnnouncementRow;
   const running = state === "SCHEDULED" || state === "LIVE";
   return {
     ...(row as HrAnnouncementRow),
+    ...rich.get(id)!,
     body: a.body,
     sendEmail: a.sendEmail,
     author: hrOrgPersonOf(people, a.publishedById ?? a.createdById)?.name ?? "",

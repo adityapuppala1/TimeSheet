@@ -429,7 +429,7 @@ async function waitForApproval(walk: FlowWalk, step: FlowStep): Promise<void> {
     category: "workflow.approval",
     title: `${flow.emoji} ${flow.name} needs your approval`,
     body: `${subject.label} is waiting at step ${step.order}. Nothing after it happens until you decide.`,
-    link: "/app/studio",
+    link: "/app/workflow-approvals",
     email: {
       templateKey: "workflow.approval",
       vars,

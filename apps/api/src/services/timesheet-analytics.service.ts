@@ -16,6 +16,7 @@ import type { Prisma } from "@prisma/client";
 import { absenceByPerson, mergedTimeOffHours } from "./leave-capacity.service.js";
 import { prisma } from "../config/prisma.js";
 import { platformToday } from "../utils/date-window.js";
+import { assertDaysAtMost, MAX_REPORT_DAYS } from "../utils/day-key.js";
 import { COUNTED_PEOPLE, EXTERNAL_PEOPLE, resolveVisiblePeopleNames } from "./people-visibility.service.js";
 import { workingDaysBetween } from "./plan-schedule.service.js";
 import { bookedHoursInRange, capacityForBucket } from "./workload.service.js";
@@ -342,6 +343,8 @@ export async function buildTimesheetAnalytics(
 ): Promise<TimesheetAnalytics> {
   const from = new Date(`${filters.from}T00:00:00.000Z`);
   const to = new Date(`${filters.to}T00:00:00.000Z`);
+  // Capacity and time off are worked out per person per day.
+  assertDaysAtMost(from, to, MAX_REPORT_DAYS);
   // Capacity stops at today (platform calendar): a day that has not happened has nothing to use.
   const today = platformToday();
   const through = to < today ? to : today;

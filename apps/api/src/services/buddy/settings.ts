@@ -35,6 +35,7 @@ import { requireTenantContext, tenantContext } from "../../config/tenant-context
 import { AppError } from "../../middleware/error.js";
 import { BUDDY_KEYS_MESSAGE, buddyKeysConfigured } from "../../utils/buddy-crypto.js";
 import { isHrLockContention } from "../../utils/lock-contention.js";
+import { runInBackground } from "../../utils/run-in-background.js";
 import { isUniqueViolation } from "../../utils/unique-index.js";
 import { auditTx } from "../audit.service.js";
 import { ACTIVE_PERSON_WHERE } from "../people-visibility.service.js";
@@ -252,7 +253,8 @@ async function writeSettings(actor: { id: string; ip?: string; sessionId?: strin
     },
     { isolationLevel: "ReadCommitted" }
   );
-  for (const notice of tellOf ?? []) await mailInvestigationNotice(notice);
+  // Not waited for: the mail server takes only so many a minute, and a save must not wait for its turn.
+  for (const notice of tellOf ?? []) runInBackground(mailInvestigationNotice(notice), "buddy-investigations");
 }
 
 /** Why this AI switch can't be turned on now, or null: Buddy Chat itself is off, or the plan. For the AI tab (ai-capability-controls.service.ts). */

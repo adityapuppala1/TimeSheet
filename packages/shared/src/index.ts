@@ -1,6 +1,7 @@
 /* The in-app help articles — one source for the Help page AND Ask AI's help tool, so the two can
    never tell a person different steps. See help-articles.ts for the writing rules. */
 export * from "./help-articles.js";
+export * from "./days.js";
 /* The curated list of models this deployment will run on its own hardware, and the pure estimator
    that decides whether one of them fits this machine. Shared so the settings screen and the API
    give the operator the same answer — see native-fit.ts's header for why that matters. */
@@ -53,6 +54,7 @@ export * from "./hrms-insights.js";
 export * from "./hrms-roster.js";
 /** Announcements, short surveys and the training register. */
 export * from "./hrms-audience.js";
+export * from "./hrms-media.js";
 export * from "./hrms-announcements.js";
 export * from "./hrms-surveys.js";
 export * from "./hrms-training.js";
@@ -72,6 +74,7 @@ export * from "./buddy-dashboard.js";
 export * from "./buddy-search.js";
 export * from "./buddy-reports.js";
 export * from "./buddy-notices.js";
+export * from "./buddy-rules.js";
 export * from "./buddy-files.js";
 export * from "./buddy-stickers.js";
 export * from "./buddy-cards.js";
@@ -1149,6 +1152,8 @@ export interface GlobalAISettings {
   documentSearchEnabled: boolean;
   /** AI writes the messages on the Celebrations page; off, the built-in templates do. */
   celebrationMessagesEnabled: boolean;
+  /** AI may suggest the design of a holiday on the phone Home; an admin accepts it. */
+  holidayWelcomeDesignsEnabled: boolean;
   /** "HR data uses": the one provider HR data may go to (GET /settings/ai/providers). null: the same as the rest. */
   hrDataProviderId: string | null;
   /** The embeddings model document search asks the OpenAI-compatible provider for. One of
@@ -2424,3 +2429,6 @@ export const DEFAULT_DOCUMENT_SEARCH_EMBEDDING_MODEL: DocumentSearchEmbeddingMod
 export function isDocumentSearchEmbeddingModel(v: unknown): v is DocumentSearchEmbeddingModel {
   return typeof v === "string" && (DOCUMENT_SEARCH_EMBEDDING_MODELS as readonly string[]).includes(v);
 }
+
+export * from "./my-day.js";
+export * from "./welcome-moments.js";

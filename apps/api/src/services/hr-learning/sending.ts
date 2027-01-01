@@ -2,6 +2,7 @@
 import { prisma } from "../../config/prisma.js";
 import { loadHrAudience } from "../hr-audience.js";
 import { sweepLearningDrafts } from "./drafts.js";
+import { tellLessonMentions } from "./mentions.js";
 import { advancePaths, applyPathRules } from "./path-steps.js";
 import { settleOverdueAttempts } from "./quiz.js";
 
@@ -12,5 +13,5 @@ export async function runHrLearning(now: Date = new Date()): Promise<number> {
   await advancePaths({}, directory);
   const settled = await settleOverdueAttempts(now);
   await sweepLearningDrafts(now);
-  return settled;
+  return settled + (await tellLessonMentions());
 }

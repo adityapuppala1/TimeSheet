@@ -34,9 +34,11 @@ import { assertKnownScopeSites, deleteSiteAndScopes } from "../services/policy-s
 import { publicSite, siteBody } from "../services/attendance-site.service.js";
 import { deleteShiftOffRoster, rosterImpact } from "../services/attendance-roster/switch-off.js";
 import { attendanceSettingsFor, saveAttendanceSettings } from "../services/settings-save.service.js";
+import { welcomeMomentRoutes } from "./welcome-moments-routes.js";
 
 export const attendanceSettingsRouter = Router();
 attendanceSettingsRouter.use(requireAuth, requireAttendanceSettings);
+welcomeMomentRoutes(attendanceSettingsRouter);
 
 const idParams = z.object({ id: z.string().min(1).max(64) });
 

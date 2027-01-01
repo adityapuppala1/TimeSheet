@@ -4,6 +4,7 @@
  *   GET/PUT /settings                                          hr:config; a super admin or an HR Admin
  *   /mine                                                      everybody: their courses, the catalogue, lessons, quizzes, certificates
  *   /team                                                      a manager: how far their people are, and suggestions
+ *   /mine/media, /media, /mention-people                       pictures, videos and mentions in lessons (hr-media-routes.ts)
  *   everything else                                            HR: courses, questions, paths, results, drafts
  *
  * Each of the four is a sub-module in Roles & access. Files of lessons are not read here: a browser opens them without a sign-in header, so
@@ -22,7 +23,7 @@ import { openLearningCertificate, openMyLearningCertificate } from "../services/
 import { addLearningLesson, addLearningSection, getLearningContent, listLearningCourses, orderLearningContent, publishLearningContent, removeLearningLesson, removeLearningSection, saveLearningContent, saveLearningLesson, saveLearningSection, type LearningHost } from "../services/hr-learning/content.js";
 import { assertLearningWriter, learningNotFound, type HrLearningActor } from "../services/hr-learning/core.js";
 import { applyLearningDraft, createLearningDraft, discardLearningDraft, getLearningDraft, listLearningDrafts } from "../services/hr-learning/drafts.js";
-import { checkLearningCourse, finishLearningLesson, getLearningCatalogue, getLearningCoursePage, getMyLearning, openLearningLesson, previewLearningLesson, saveLearningPosition, startLearningCourse, ticketFile } from "../services/hr-learning/learn.js";
+import { checkLearningCourse, finishLearningLesson, getLearningCatalogue, getLearningCoursePage, getMyLearning, maySeeLesson, openLearningLesson, previewLearningLesson, saveLearningPosition, startLearningCourse, ticketFile } from "../services/hr-learning/learn.js";
 import { sendLearningFile, storeLearningFile } from "../services/hr-learning/learning-files.js";
 import { archiveLearningPath, assignLearningPath, createLearningPath, endLearningPathRule, getLearningPath, leaveLearningPath, listLearningPaths, saveLearningPath } from "../services/hr-learning/paths.js";
 import { archiveLearningQuestion, createLearningQuestion, listLearningQuestions, saveLearningQuestion } from "../services/hr-learning/questions.js";
@@ -34,6 +35,7 @@ import { readLearningTicket } from "../services/hr-learning/tickets.js";
 import { hrSupportPeopleOnly } from "../services/hr-support/people.js";
 import { hrActorOf, hrFormErrors, hrNoStore, hrRefuseHead, hrSignedIn, isHrRouteId, sendHrDocument } from "./hr-documents.controller.js";
 import { answerWithHrFiles, hrFormOf, oneHrFile, receiveHrFiles } from "./hr-support-upload.js";
+import { hrWriterOf, mountHrMedia } from "./hr-media-routes.js";
 
 const nothing = hrStrictObject({});
 const bodyOf = (req: Request): unknown => req.body ?? {};
@@ -60,6 +62,8 @@ hrLearningRouter.use(hrSupportPeopleOnly, moduleOn);
 hrLearningRouter.param("id", (_req, _res, next, id: unknown) => {
   next(isHrRouteId(id) ? undefined : learningNotFound());
 });
+
+mountHrMedia(hrLearningRouter, { area: "learning", assertWriter: hrWriterOf(assertLearningWriter), maySee: maySeeLesson });
 
 /* ---------- Ways to answer ---------- */
 

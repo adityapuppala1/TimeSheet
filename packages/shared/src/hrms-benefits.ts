@@ -12,6 +12,7 @@ import { hrDay, hrOptionalPlainText, hrPlainText, hrSeenVersion, hrWholeNumber, 
 import { hrStrictObject } from "./hrms-documents.js";
 import { hrCurrencyDigits } from "./hrms-expenses.js";
 import type { EmploymentTypeKey } from "./hrms.js";
+import { MONTH_PATTERN } from "./days.js";
 
 const id = z.string().min(1).max(191);
 const ids = (max: number) => z.array(id).max(max, `Choose ${max} or fewer.`).refine((all) => new Set(all).size === all.length, "Choose each one once.");
@@ -446,7 +447,7 @@ export interface HrBenefitPlans {
 
 /* ---------- The insurer file ---------- */
 
-export const hrBenefitMonth = z.string("Choose a month.").regex(/^\d{4}-(?:0[1-9]|1[0-2])$/, "Choose a month.");
+export const hrBenefitMonth = z.string("Choose a month.").regex(MONTH_PATTERN, "Choose a month.");
 export const hrBenefitMonthSchema = hrStrictObject({ month: hrBenefitMonth });
 export type HrBenefitLineChange = "ADDED" | "CHANGED" | "REMOVED";
 export const HR_BENEFIT_CHANGE_LABELS: Record<HrBenefitLineChange, string> = { ADDED: "Added", CHANGED: "Changed", REMOVED: "Removed" };

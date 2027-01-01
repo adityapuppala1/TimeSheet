@@ -1,6 +1,6 @@
 /**
  * Many openings at the same moment, with looks, stops and the minute's job in between (services/buddy/investigations/). Nothing of it may look like damage: "changed outside the
- * app" ends the access for good and tells the super admins. And what somebody really changed must still be found in the middle of it.
+ * app" ends the access for good and tells the super admins. And what somebody really changed must still be found in the middle of it. No mail can leave: nodemailer is a fake here.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +8,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
  *  `sayDamaged`: the first look at the log is wrong, once. */
 const steps = vi.hoisted(() => ({ between: null as null | (() => Promise<unknown>), slowMs: 0, sayDamaged: false }));
 vi.mock("../../src/utils/run-in-background.js", () => import("../helpers/background.js"));
+vi.hoisted(() => Object.assign(process.env, { SMTP_HOST: "mail.invalid", SMTP_PORT: "1", SMTP_USER: "nobody@example.test", SMTP_PASS: "none" }));
+vi.mock("nodemailer", () => {
+  const createTransport = () => ({ verify: async () => true, close: () => undefined, sendMail: async () => ({ messageId: "fake", response: "250 fake" }) });
+  return { default: { createTransport }, createTransport };
+});
 vi.mock("../../src/services/buddy/investigations/log.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/services/buddy/investigations/log.js")>();
   const between = async () => {

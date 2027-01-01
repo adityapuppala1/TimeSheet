@@ -2,6 +2,7 @@
  * News from HR, mounted at /api/hr/announcements by hrmsRouter before /people. People only, and only while the module is on.
  *
  *   GET  /mine; POST /mine/:id/read, /mine/:id/confirm                       everybody, what is meant for them
+ *   GET  /mine/media/:fileId; HR: GET /media/:fileId, /mention-people, POST /media     pictures, videos and mentions (hr-media-routes.ts)
  *   GET  /settings                                                           hr:config
  *   PUT  /settings                                                           a super admin or an HR Admin
  *   GET  / (page), /options, /:id, /:id/people; POST /count, /, /wording; PUT, DELETE /:id; POST /:id/publish, /withdraw, /remind      HR
@@ -13,7 +14,7 @@ import { hrCultureAiRateLimit, hrJoiningMailRateLimit, hrWriteRateLimit } from "
 import { hrModuleOnly } from "../middleware/hr-module-only.js";
 import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { announcementNotFound, assertAnnouncementWriter } from "../services/hr-announcements/core.js";
-import { confirmHrAnnouncement, getMyHrAnnouncements, readHrAnnouncement } from "../services/hr-announcements/mine.js";
+import { confirmHrAnnouncement, getMyHrAnnouncements, maySeeAnnouncement, readHrAnnouncement } from "../services/hr-announcements/mine.js";
 import { getHrAnnouncement, getHrAnnouncementPeople, listHrAnnouncements, remindHrAnnouncement } from "../services/hr-announcements/views.js";
 import { createHrAnnouncement, publishHrAnnouncement, removeHrAnnouncement, saveHrAnnouncement, withdrawHrAnnouncement } from "../services/hr-announcements/write.js";
 import { countHrAudience, getHrAudienceOptions } from "../services/hr-audience.js";
@@ -21,6 +22,7 @@ import { rewordHrAnnouncement } from "../services/hr-culture-ai.js";
 import { getHrModuleSettings, saveHrModuleSettings } from "../services/hr-module-settings.js";
 import { hrSupportPeopleOnly } from "../services/hr-support/people.js";
 import { hrActorOf, hrFormErrors, hrNoStore, hrSignedIn, isHrRouteId } from "./hr-documents.controller.js";
+import { hrWriterOf, mountHrMedia } from "./hr-media-routes.js";
 
 const nothing = hrStrictObject({});
 const bodyOf = (req: Request): unknown => req.body ?? {};
@@ -48,11 +50,12 @@ hrAnnouncementsRouter.param("id", (_req, _res, next, id: unknown) => {
   next(isHrRouteId(id) ? undefined : announcementNotFound());
 });
 
+mountHrMedia(hrAnnouncementsRouter, { area: "announcements", assertWriter: hrWriterOf(assertAnnouncementWriter), maySee: maySeeAnnouncement });
+
 /* ---------- Everybody ---------- */
 
 hrAnnouncementsRouter.get("/mine", async (req, res) => {
-  nothing.parse(req.query);
-  res.json(await getMyHrAnnouncements(meOf(req)));
+  res.json(await getMyHrAnnouncements(meOf(req), req.query));
 });
 hrAnnouncementsRouter.post("/mine/:id/read", write, async (req, res) => {
   nothing.parse(bodyOf(req));

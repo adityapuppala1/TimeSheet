@@ -21,7 +21,7 @@ import { loadRequestUser } from "../../principal.service.js";
 import { assertMayManage, lockChat, openChat } from "../access.js";
 import { viewChat } from "../chats.js";
 import { tell } from "../events.js";
-import { buddyWriter, type BuddyCaller } from "../gate.js";
+import { buddyPoster, type BuddyCaller } from "../gate.js";
 import { holdDay, isChatHeld, isHeld, lockUnlessHeld } from "../hold.js";
 import { chatCipher } from "../keys.js";
 import { appendNote } from "../message-write.js";
@@ -46,7 +46,7 @@ export async function putUp(fileId: string): Promise<void> {
   try {
     const user = await loadRequestUser(ownerId);
     if (!user) throw fileNotFound();
-    const caller = await buddyWriter(user);
+    const caller = await buddyPoster(user);
     assertMayFiles(user, caller);
     await chatTx(chatId, (tx) => putUpLocked(tx, caller, chatId, fileId));
     sweepSoon(caller.orgId);

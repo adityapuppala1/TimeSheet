@@ -9,15 +9,14 @@
  *     request for a Saturday or a holiday costs nothing and is refused when it costs nothing at all.
  */
 
+import { moveDayKey } from "../utils/day-key.js";
 import { isWorkday, type DayRules } from "./leave-calc.js";
 
 export type WorkModeValue = "OFFICE" | "REMOTE" | "HYBRID";
 export const WORK_MODES: readonly WorkModeValue[] = ["OFFICE", "REMOTE", "HYBRID"];
 
-const dayMs = 86_400_000;
-
 function addDays(dateKey: string, days: number): string {
-  return new Date(new Date(`${dateKey}T00:00:00Z`).getTime() + days * dayMs).toISOString().slice(0, 10);
+  return moveDayKey(dateKey, days);
 }
 
 /** "2026-Q4" for any day in October-December 2026. */

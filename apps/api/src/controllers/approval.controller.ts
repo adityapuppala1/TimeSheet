@@ -315,6 +315,10 @@ approvalRouter.delete(
   validate(z.object({ params: z.object({ id: z.string().uuid() }) })),
   async (req, res) => {
     await assertApprovalsEnabled();
+    // The same project scope as reading, asking for and re-sending an approval.
+    const request = await prisma.approvalRequest.findUnique({ where: { id: String(req.params.id) }, select: { ticket: { select: { projectId: true } } } });
+    if (!request) throw new AppError(404, "Approval not found");
+    await assertTicketVisible(req, request.ticket.projectId);
     await prisma.approvalRequest.delete({ where: { id: String(req.params.id) } });
     await audit(req.user!.id, "approval.cancelled", "ApprovalRequest", String(req.params.id));
     res.status(204).end();

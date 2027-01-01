@@ -1,11 +1,16 @@
 /** Reading for an investigation (services/buddy/investigations/read.ts): exactly the approved chats and dates, written down first, over in the same moment for whoever may not any
- *  more, and nothing at all when a row is not as it was approved. */
+ *  more, and nothing at all when a row is not as it was approved. No mail can leave: nodemailer is a fake here, without the limit of mails a minute that settled() would wait for. */
 import type { BuddyInvestigationPage } from "@timesheet/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** `behindMs`: how far back the clock of the database is while something is approved, so that access ends soon. */
 const steps = vi.hoisted(() => ({ afterCheck: null as null | (() => Promise<unknown>), behindMs: 0, noEntry: false, afterEntry: null as null | (() => Promise<unknown>), opened: 0, afterTexts: null as null | (() => Promise<unknown>) }));
 vi.mock("../../src/utils/run-in-background.js", () => import("../helpers/background.js"));
+vi.hoisted(() => Object.assign(process.env, { SMTP_HOST: "mail.invalid", SMTP_PORT: "1", SMTP_USER: "nobody@example.test", SMTP_PASS: "none" }));
+vi.mock("nodemailer", () => {
+  const createTransport = () => ({ verify: async () => true, close: () => undefined, sendMail: async () => ({ messageId: "fake", response: "250 fake" }) });
+  return { default: { createTransport }, createTransport };
+});
 vi.mock("../../src/services/buddy/investigations/log.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../src/services/buddy/investigations/log.js")>();
   return {

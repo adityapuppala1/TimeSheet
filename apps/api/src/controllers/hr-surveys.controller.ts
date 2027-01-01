@@ -3,6 +3,7 @@
  * /mine has no line in the access log and no telemetry (utils/log-redact.ts): its time would say who sent an anonymous answer.
  *
  *   GET  /mine; POST /mine/:id/answers                                       everybody, what is open for them
+ *   GET  /mine/media/:fileId; HR: GET /media/:fileId, /mention-people, POST /media     pictures, videos and mentions (hr-media-routes.ts)
  *   GET  /settings                                                           hr:config
  *   PUT  /settings                                                           a super admin or an HR Admin
  *   GET  /, /options, /:id, /:id/results; POST /count, /; PUT, DELETE /:id; POST /:id/publish, /extend, /close, /remind, /themes      HR
@@ -16,12 +17,13 @@ import { hrRouteErrors } from "../middleware/hr-route-errors.js";
 import { countHrAudience, getHrAudienceOptions } from "../services/hr-audience.js";
 import { getHrModuleSettings, saveHrModuleSettings } from "../services/hr-module-settings.js";
 import { hrSupportPeopleOnly } from "../services/hr-support/people.js";
-import { answerHrSurvey, getMyHrSurveys } from "../services/hr-surveys/answering.js";
+import { answerHrSurvey, getMyHrSurveys, maySeeSurvey } from "../services/hr-surveys/answering.js";
 import { assertSurveyWriter, surveyNotFound } from "../services/hr-surveys/core.js";
 import { getHrSurveyResults, getHrSurveyThemes } from "../services/hr-surveys/results.js";
 import { getHrSurvey, listHrSurveys, remindHrSurvey } from "../services/hr-surveys/views.js";
 import { closeHrSurvey, createHrSurvey, extendHrSurvey, publishHrSurvey, removeHrSurvey, saveHrSurvey } from "../services/hr-surveys/write.js";
 import { hrActorOf, hrFormErrors, hrNoStore, hrSignedIn, isHrRouteId } from "./hr-documents.controller.js";
+import { hrWriterOf, mountHrMedia } from "./hr-media-routes.js";
 
 const nothing = hrStrictObject({});
 const bodyOf = (req: Request): unknown => req.body ?? {};
@@ -49,11 +51,12 @@ hrSurveysRouter.param("id", (_req, _res, next, id: unknown) => {
   next(isHrRouteId(id) ? undefined : surveyNotFound());
 });
 
+mountHrMedia(hrSurveysRouter, { area: "surveys", assertWriter: hrWriterOf(assertSurveyWriter), maySee: maySeeSurvey });
+
 /* ---------- Everybody ---------- */
 
 hrSurveysRouter.get("/mine", async (req, res) => {
-  nothing.parse(req.query);
-  res.json(await getMyHrSurveys(meOf(req)));
+  res.json(await getMyHrSurveys(meOf(req), req.query));
 });
 hrSurveysRouter.post("/mine/:id/answers", write, async (req, res) => {
   res.json(await answerHrSurvey(meOf(req), idOf(req), bodyOf(req)));
@@ -62,8 +65,7 @@ hrSurveysRouter.post("/mine/:id/answers", write, async (req, res) => {
 /* ---------- HR ---------- */
 
 hrSurveysRouter.get("/", async (req, res) => {
-  nothing.parse(req.query);
-  res.json(await listHrSurveys(hrActorOf(req)));
+  res.json(await listHrSurveys(hrActorOf(req), req.query));
 });
 hrSurveysRouter.get("/options", async (req, res) => {
   nothing.parse(req.query);

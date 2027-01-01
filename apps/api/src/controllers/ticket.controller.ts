@@ -23,7 +23,6 @@
  */
 import type { TicketPriority } from "@prisma/client";
 import { Router } from "express";
-import PDFDocument from "pdfkit";
 import { z } from "zod";
 import { permissions, type TicketStatus } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
@@ -34,6 +33,7 @@ import { validate } from "../middleware/validate.js";
 import { processUpload } from "../services/attachment-storage.service.js";
 import { scheduleWorkspaceRecount } from "../services/storage-quota.service.js";
 import { audit } from "../services/audit.service.js";
+import { documentWhere } from "../services/project-only.js";
 import { resolveVisiblePeopleNames } from "../services/people-visibility.service.js";
 import { buildTicketMetricSeriesFor } from "../services/ticket-metrics.service.js";
 import { assertSprintsEnabled } from "../services/planning.service.js";
@@ -68,6 +68,7 @@ import {
 } from "../services/ticket.service.js";
 import { htmlToPlainText, sanitizeRichText } from "../utils/sanitize.js";
 import { hrAuditWhere } from "../utils/hr-audit-visibility.js";
+import { renderPdf } from "../utils/send-safely.js";
 import { bindVerificationToRecord, consumeVerification, isFaceVerificationRequired } from "../services/face.service.js";
 import { canBeAddressed, notifyCommentAssigned, postTicketComment } from "../services/ticket-comment.service.js";
 
@@ -535,7 +536,7 @@ ticketRouter.get("/:id", requirePermission(permissions.TICKETS_VIEW), async (req
       linksFrom: { include: { targetTicket: { select: TICKET_LINK_SUMMARY } } },
       linksTo: { include: { sourceTicket: { select: TICKET_LINK_SUMMARY } } },
       // V12 8.4: related requirements documents, shown on the Linked tab.
-      documentLinks: { include: { document: { select: { id: true, title: true, docType: true, status: true } } }, orderBy: { createdAt: "asc" } },
+      documentLinks: { where: { document: { is: await documentWhere(req.user!) } }, include: { document: { select: { id: true, title: true, docType: true, status: true } } }, orderBy: { createdAt: "asc" } },
       // Planning layer (V6). Included on the DETAIL only, never the list — the list is one query
       // by design, and hierarchy is a per-ticket question. `children` is capped because an epic
       // with hundreds of subtasks must not turn opening one ticket into a page-sized response;
@@ -1047,15 +1048,12 @@ ticketRouter.get("/:id/security-report.pdf", requirePermission(permissions.TICKE
 
   const report = await buildTicketSecurityReport(ticketId);
 
-  res.setHeader("Content-Type", "application/pdf");
-  res.setHeader("Content-Disposition", `attachment; filename="${ticket.key}-security-report.pdf"`);
-
   // Layout lives in security-report-pdf.service.ts (same controller-stays-a-router split as the
   // attestation PDF). bufferPages is what makes "Page N of M" possible.
-  const doc = new PDFDocument({ size: "A4", margin: 36, bufferPages: true });
-  doc.pipe(res);
-  renderSecurityReportPdf(doc, report);
-  doc.end();
+  const pdf = await renderPdf({ size: "A4", margin: 36, bufferPages: true }, (doc) => renderSecurityReportPdf(doc, report));
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="${ticket.key}-security-report.pdf"`);
+  res.send(pdf);
 });
 
 /* ---------- Watchers ---------- */
@@ -1263,8 +1261,7 @@ ticketRouter.delete("/:id/links/:linkId", requirePermission(permissions.TICKETS_
 
 /* ---------- V12 8.4: related requirements documents ---------- */
 // The source: "Relate a doc with a task, right from the task". A link is visible to whoever can
-// see the ticket; adding one needs tickets:write on a visible ticket. The document itself is the
-// Studio's (tickets:view) — the link never widens what either side shows.
+// see the ticket AND the document (project-only.ts); adding or removing one also needs tickets:write.
 const documentLinkSchema = z.object({
   params: z.object({ id: z.string().uuid() }),
   body: z.object({ documentId: z.string().uuid() })
@@ -1275,7 +1272,7 @@ ticketRouter.post("/:id/documents", requirePermission(permissions.TICKETS_WRITE)
   const ticket = await prisma.ticket.findFirst({ where: { id: ticketId, deletedAt: null }, select: { projectId: true } });
   if (!ticket) throw new AppError(404, "Ticket not found");
   await assertTicketVisible(req, ticket.projectId);
-  const document = await prisma.requirementsDocument.findFirst({ where: { id: req.body.documentId }, select: { id: true, title: true, docType: true, status: true } });
+  const document = await prisma.requirementsDocument.findFirst({ where: { AND: [{ id: req.body.documentId }, await documentWhere(req.user!)] }, select: { id: true, title: true, docType: true, status: true } });
   if (!document) throw new AppError(404, "Document not found");
   const existing = await prisma.ticketDocumentLink.findFirst({ where: { ticketId, documentId: document.id }, select: { id: true } });
   if (existing) throw new AppError(422, "Already related to that document");
@@ -1289,7 +1286,7 @@ ticketRouter.delete("/:id/documents/:linkId", requirePermission(permissions.TICK
   const ticket = await prisma.ticket.findFirst({ where: { id: ticketId, deletedAt: null }, select: { projectId: true } });
   if (!ticket) throw new AppError(404, "Ticket not found");
   await assertTicketVisible(req, ticket.projectId);
-  const link = await prisma.ticketDocumentLink.findFirst({ where: { id: String(req.params.linkId), ticketId } });
+  const link = await prisma.ticketDocumentLink.findFirst({ where: { id: String(req.params.linkId), ticketId, document: { is: await documentWhere(req.user!) } } });
   if (!link) throw new AppError(404, "Link not found");
   await prisma.ticketDocumentLink.delete({ where: { id: link.id } });
   await audit(req.user!.id, "ticket.document_unlinked", "Ticket", ticketId, { documentId: link.documentId });

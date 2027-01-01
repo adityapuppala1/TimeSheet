@@ -12,10 +12,10 @@
 import { getBalances, isLeaveOn, listMyRequests } from "./leave.service.js";
 import { weekOf, whoIsOff } from "./leave-who-is-off.service.js";
 import { clip } from "./ai-chat-clip.js";
+import { isRealDay } from "@timesheet/shared";
 import type { AiChatTool } from "./ai-chat-tools.js";
 
 const OFF = "Leave is off for this workspace, so there is no leave data. A super admin can switch it on in Workspace Settings → Attendance & Leave.";
-const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const STATUSES = new Set(["PENDING", "APPROVED", "REJECTED", "CANCELLED"]);
 
 const todayKey = () => new Date().toISOString().slice(0, 10);
@@ -30,7 +30,7 @@ const SCOPE_WORDS = { self: "you", team: "your reports", everyone: "the workspac
 
 /** Pure: the range a who_is_off call covers. A single `date` wins; else from/to; else this week. */
 export function offRange(args: Record<string, unknown>, today: string): { from: string; to: string } {
-  const pick = (v: unknown) => (typeof v === "string" && ISO.test(v) ? v : null);
+  const pick = (v: unknown) => (isRealDay(v) ? v : null);
   const date = pick(args.date);
   if (date) return { from: date, to: date };
   const from = pick(args.from);

@@ -15,10 +15,11 @@
 import { Router } from "express";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { calculateHours, permissions } from "@timesheet/shared";
+import { calculateHours, isRealDay, permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { dayKeySchema } from "../utils/day-key.js";
 import { preserveTenantContext, upload } from "../middleware/upload.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
@@ -434,7 +435,7 @@ async function respondWithEntry(res: any, entry: NonNullable<Awaited<ReturnType<
  */
 timesheetRouter.get("/week-draft", requirePermission(permissions.TIMESHEETS_WRITE), async (req, res) => {
   const raw = typeof req.query.weekStart === "string" ? req.query.weekStart : "";
-  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? new Date(`${raw}T00:00:00`) : new Date();
+  const parsed = isRealDay(raw) ? new Date(`${raw}T00:00:00`) : new Date();
   if (Number.isNaN(parsed.getTime())) throw new AppError(400, "weekStart must be YYYY-MM-DD.");
   res.json(await buildWeekDraft(req.user!.id, parsed));
 });
@@ -1351,7 +1352,7 @@ const patchSchema = z.object({
       ticketId: z.string().uuid().nullable().optional().or(z.literal("")),
       activityType: z.string().min(2).max(60).optional(),
       taskDescription: z.string().min(10).optional(),
-      workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      workDate: dayKeySchema().optional(),
       startTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
       endTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
       notes: z.string().optional()

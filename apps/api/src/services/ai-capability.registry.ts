@@ -1057,6 +1057,20 @@ const CAPABILITIES: ReadonlyArray<AiCapabilitySpec> = [
     actsOnUntrustedInput: false,
     tools: []
   },
+  {
+    id: "holiday_welcome_design",
+    title: "Holiday designs",
+    area: "people",
+    reads: "Reads the name of a holiday and the wish an admin typed. Nothing about people.",
+    description:
+      "Suggests how the phone Home greets people on a holiday: a picture, colours and a short greeting, all chosen from fixed lists and checked. Nobody sees a suggestion until an admin accepts it. Without AI, the designs that come with the app are used.",
+    featureToggle: "holidayWelcomeDesignsEnabled",
+    maxLevel: "SUGGEST",
+    ceilingReason: "A greeting for a holiday can hurt when it is wrong, so an admin looks at every design before anybody else does.",
+    // The name of a holiday can come from an imported file.
+    actsOnUntrustedInput: true,
+    tools: []
+  },
 
   // ── Buddy Chat: runs only when a person asks, on what that person can read, and keeps nothing (services/buddy/ai/).
   {

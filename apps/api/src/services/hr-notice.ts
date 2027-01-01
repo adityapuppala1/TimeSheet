@@ -10,10 +10,12 @@ export interface HrNotice {
   body: string;
   link: string;
   email: boolean;
+  /** One more line, for the email only. */
+  emailNote?: string;
 }
 
-export async function sendHrNotice(category: HrNoticeCategory, person: { id: string; name: string }, { title, body, link, email }: HrNotice): Promise<void> {
-  const vars = { name: person.name, subject: title, message: body };
+export async function sendHrNotice(category: HrNoticeCategory, person: { id: string; name: string }, { title, body, link, email, emailNote }: HrNotice): Promise<void> {
+  const vars = { name: person.name, subject: title, message: emailNote ? `${body}\n${emailNote}` : body };
   const mail = { templateKey: category, vars, fallback: { subject: title, html: templates.hrNotice({ ...vars, path: link }) } };
   await dispatchNotification({ userId: person.id, category, title, body, link, ...(email ? { email: mail } : {}) });
 }

@@ -22,6 +22,7 @@ import { describeStorageLayout, validateDirectory } from "../config/storage-path
 import { getWorkspaceStorageUsage, recountWorkspaceStorageNow } from "../services/storage-quota.service.js";
 import { requireAuth, requirePermission, requireSuperAdmin } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { reportMomentSchema } from "../utils/day-key.js";
 import { hrRateLimitKey } from "../middleware/hr-shared-rate-limit.js";
 import { validate } from "../middleware/validate.js";
 import { forgetMfaPolicy } from "../services/mfa.service.js";
@@ -442,8 +443,9 @@ settingsRouter.get("/ai", requireSuperAdmin, async (_req, res) => {
  *  "through Aug 25" must actually include every row written ON Aug 25. */
 function parseUsageRange(req: { query: Record<string, unknown> }): { from: Date; to: Date } {
   const now = new Date();
-  const from = req.query.from ? new Date(String(req.query.from)) : new Date(now.getFullYear(), now.getMonth(), 1);
-  const toParam = req.query.to ? new Date(String(req.query.to)) : now;
+  const moment = (raw: unknown) => reportMomentSchema.parse(raw);
+  const from = req.query.from ? moment(req.query.from) : new Date(now.getFullYear(), now.getMonth(), 1);
+  const toParam = req.query.to ? moment(req.query.to) : now;
   const to = new Date(toParam.getFullYear(), toParam.getMonth(), toParam.getDate() + 1);
   return { from, to };
 }
@@ -548,6 +550,7 @@ export const aiSettingsSchema = z.object({
       aiPrInlineReviewEnabled: z.boolean().optional(),
       emailFailureTriageEnabled: z.boolean().optional(),
       celebrationMessagesEnabled: z.boolean().optional(),
+      holidayWelcomeDesignsEnabled: z.boolean().optional(),
       // AI quality loop — see prisma AIInteraction. NOTE: this schema is `.strict()`, so a new
       // GlobalAISettings field MUST be listed here or the PATCH 400s with no obvious cause.
       aiCaptureEnabled: z.boolean().optional(),

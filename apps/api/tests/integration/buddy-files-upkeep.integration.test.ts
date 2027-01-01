@@ -246,7 +246,7 @@ describe("the end of the bytes", () => {
     await checked("ana", chatId, "Unsent.pdf", pdf());
     await start("ana", chatId, "Half.pdf", 10).expect(201);
     const own = await inOrg(() => buddyForExport("self", ids.ana));
-    expect(own.rows.map((r) => r.text)).toEqual(["Here [File: Mine.pdf]", "[File: Unsent.pdf]", "[File: Half.pdf]"]);
+    expect(own.rows.filter((r) => r.kind !== "Rules accepted").map((r) => r.text)).toEqual(["Here [File: Mine.pdf]", "[File: Unsent.pdf]", "[File: Half.pdf]"]);
     expect(JSON.stringify(await inOrg(() => buddyForExport("hr", ids.ana)))).not.toContain(".pdf");
     expect(await buddyEraseItems(tenant, ids.ana)).toEqual(["all"]);
     await hold("ben");

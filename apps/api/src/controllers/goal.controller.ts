@@ -3,7 +3,7 @@
  * makes a goal something other than a sentence somebody typed.
  *
  * WHY READING NEEDS NO PERMISSION: a goal nobody can see aligns nobody. Every signed-in user
- * reads the tree; `goals:manage` gates writing. That is the same split as the plan itself
+ * reads the tree (an external account only the goals of its projects, project-only.ts); `goals:manage` gates writing. That is the same split as the plan itself
  * (an employee reads the timeline, `plan:write` moves it).
  *
  * WHY PROGRESS IS NEVER STORED: see goal-progress.service.ts. Every number on this surface is
@@ -30,6 +30,8 @@ import { audit } from "../services/audit.service.js";
 import { measureGoal, SOURCE_DIRECTION, type GoalMeasurement } from "../services/goal-progress.service.js";
 import { getPlanningQuota } from "../services/plan-limits.service.js";
 import { assertGoalsEnabled } from "../services/planning.service.js";
+import { goalFor, goalsIn, visibleGoalIds } from "../services/project-only.js";
+import { dayKeySchema } from "../utils/day-key.js";
 
 export const goalRouter = Router();
 goalRouter.use(requireAuth);
@@ -70,8 +72,8 @@ const bodySchema = z.object({
       description: z.string().max(4000).nullish(),
       parentId: z.string().uuid().nullish(),
       ownerId: z.string().uuid().nullish(),
-      startDate: z.string().date().nullish(),
-      endDate: z.string().date().nullish(),
+      startDate: dayKeySchema().nullish(),
+      endDate: dayKeySchema().nullish(),
       progressSource: z.enum(progressSources).optional(),
       targetValue: z.number().min(0).max(99_999_999_999.99).nullish(),
       unit: z.string().max(20).nullish(),
@@ -159,10 +161,11 @@ async function decorate(goal: GoalRow, now: Date) {
   };
 }
 
-goalRouter.get("/", async (_req, res) => {
+goalRouter.get("/", async (req, res) => {
   await assertGoalsEnabled();
+  const visible = await visibleGoalIds(req.user!);
   const goals = await prisma.goal.findMany({
-    where: { deletedAt: null },
+    where: { deletedAt: null, ...goalsIn(visible) },
     include: GOAL_INCLUDE,
     orderBy: [{ status: "asc" }, { endDate: "asc" }, { createdAt: "desc" }]
   });
@@ -171,14 +174,15 @@ goalRouter.get("/", async (_req, res) => {
   // 7 queries x N goals at the tenant pool at once is how one page view exhausts the per-tenant
   // connection ceiling (see config/prisma.ts's withConnectionLimit).
   const decorated = [];
-  for (const goal of goals) decorated.push(await decorate(goal, now));
+  for (const goal of goals) decorated.push(goalFor(await decorate(goal, now), visible, goals.filter((g) => g.parentId === goal.id).length));
   res.json(decorated);
 });
 
 goalRouter.get("/:id", async (req, res) => {
   await assertGoalsEnabled();
+  const visible = await visibleGoalIds(req.user!);
   const goal = await prisma.goal.findFirst({
-    where: { id: String(req.params.id), deletedAt: null },
+    where: { AND: [{ id: String(req.params.id), deletedAt: null }, goalsIn(visible)] },
     include: {
       ...GOAL_INCLUDE,
       overrides: { orderBy: { createdAt: "desc" }, include: { createdBy: { select: OWNER_SUMMARY } } },
@@ -188,8 +192,9 @@ goalRouter.get("/:id", async (req, res) => {
   if (!goal) throw new AppError(404, "Goal not found.");
   const now = new Date();
   const children = [];
-  for (const child of goal.children) children.push(await decorate(child, now));
-  res.json({ ...(await decorate(goal as unknown as GoalRow, now)), children });
+  const shown = goal.children.filter((child) => !visible || visible.has(child.id));
+  for (const child of shown) children.push(goalFor(await decorate(child, now), visible, 0));
+  res.json({ ...goalFor(await decorate(goal as unknown as GoalRow, now), visible, shown.length), children });
 });
 
 goalRouter.post("/", requirePermission(permissions.GOALS_MANAGE), validate(bodySchema), async (req, res) => {

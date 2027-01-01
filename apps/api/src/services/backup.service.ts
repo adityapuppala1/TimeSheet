@@ -39,6 +39,7 @@ import { BACKUP_FREQUENCY_RANK, backupFrequencyAllowed, PLAN_TIER_LIMITS, type B
 import { controlPrisma } from "../config/control-prisma.js";
 import { env } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
+import { assertPublicEgressTarget, egressFetch } from "../utils/egress.js";
 import { decryptSecret } from "../utils/encryption.js";
 import { adapterFor, type BackupAdapter, type DestinationRecord } from "./backup-destination.service.js";
 import { backUpWorkspaceFiles, filesArchiveKey, filesOutcomeOf, verifyFilesArchive, type FilesOutcome } from "./backup-files.service.js";
@@ -46,6 +47,8 @@ import { platformAudit } from "./platform-audit.service.js";
 import { sendPlatformTemplate } from "./platform-mail.service.js";
 import { mysqlAdapter } from "../utils/prisma-adapter.js";
 
+/** As for the platform's other alert webhook (platform-alerts.service.ts). */
+const ALERT_WEBHOOK_TIMEOUT_MS = 5000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SAFE_DB_NAME = /^\w{1,64}$/;
 const mysqldumpBinary = () => process.env.MYSQLDUMP_PATH || "mysqldump";
@@ -319,13 +322,17 @@ async function alert(
   if (policy.encryptedAlertWebhook) {
     try {
       const url = decryptSecret(policy.encryptedAlertWebhook);
+      await assertPublicEgressTarget(url, "This alert webhook URL");
       // `text` is what Slack reads; the structured fields are for anything else, so one URL field
       // serves both without asking the operator which kind of endpoint they have.
-      await fetch(url, {
+      const response = await egressFetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: `*${subject}*\n${vars.workspace} (${vars.slug}) · ${vars.destination}\n${vars.detail}`, ...vars, organizationId: orgId })
+        body: JSON.stringify({ text: `*${subject}*\n${vars.workspace} (${vars.slug}) · ${vars.destination}\n${vars.detail}`, ...vars, organizationId: orgId }),
+        signal: AbortSignal.timeout(ALERT_WEBHOOK_TIMEOUT_MS)
       });
+      // Nobody reads it, and unread it would keep the connection open.
+      await response.body?.cancel().catch(() => undefined);
     } catch (error) {
       console.warn(`[backup] alert webhook failed: ${(error as Error).message}`);
     }

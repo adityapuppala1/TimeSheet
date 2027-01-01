@@ -21,6 +21,8 @@
  * A document produced in a billing dispute should be visibly the same product as the timesheet
  * report filed beside it.
  */
+import { z } from "zod";
+import { AppError } from "../middleware/error.js";
 import type { AttestationPayload } from "./attestation.service.js";
 import { BOLD, BRAND, DANGER, INK, MUTED, REGULAR, REPORT_GEOMETRY, RULE_LIGHT, SUCCESS, createPdfKit } from "./pdf-kit.js";
 
@@ -40,6 +42,25 @@ function money(value: number, currency: string): string {
 
 function truncate(input: string, max: number): string {
   return input.length > max ? `${input.slice(0, max - 1)}…` : input;
+}
+
+/** What the document can't be drawn without. Checked, because the payload is stored JSON and the database promises nothing about it. */
+const numbers = (...keys: string[]) => z.object(Object.fromEntries(keys.map((key) => [key, z.number()])));
+const NEEDED = z.object({
+  attestation: z.object({ reference: z.string(), currency: z.string().min(1), project: z.object({ code: z.string(), name: z.string() }), period: z.object({ start: z.string(), end: z.string() }) }),
+  summary: numbers("totalHours", "billableHours", "unratedHours", "totalAmount", "entryCount"),
+  workItems: z.array(z.object({ ticketTitle: z.string(), hours: z.number(), amount: z.number(), entries: z.array(z.object({ workDate: z.string(), person: z.string(), activityType: z.string(), hours: z.number() })) })),
+  contributors: z.array(z.object({ name: z.string(), hours: z.number() })),
+  approvals: z.array(z.object({ approver: z.string() })),
+  caveats: z.array(z.string())
+});
+
+/** A statement with parts missing is refused, not printed with gaps: a client would read an empty place as "nothing there". */
+export function completePayload(stored: unknown): AttestationPayload {
+  if (!NEEDED.safeParse(stored).success) {
+    throw new AppError(422, "Parts of this statement are missing, so no PDF can be made of it. Ask a super admin to void it, then issue a new one.", { code: "ATTESTATION_INCOMPLETE" });
+  }
+  return stored as AttestationPayload;
 }
 
 export function renderAttestationPdf(

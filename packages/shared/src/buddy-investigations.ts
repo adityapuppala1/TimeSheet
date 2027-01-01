@@ -15,6 +15,7 @@
 import { z } from "zod";
 import type { BuddyFileView } from "./buddy-files.js";
 import type { BuddyPersonView, BuddySystemNote } from "./buddy-messages.js";
+import { isRealDay } from "./days.js";
 
 /** Notices lead here. */
 export const BUDDY_INVESTIGATIONS_PAGE = "/app/chat/safety?tab=investigations";
@@ -68,7 +69,7 @@ const L = BUDDY_INVESTIGATION_LIMITS;
 const words = (max: number) => z.string().trim().max(max, `Use ${max} characters or fewer.`);
 const person = z.string().min(1, "Choose a person.").max(191);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const day = z.string().regex(DAY, "Choose a day.").refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), "Choose a day.");
+const day = z.string().regex(DAY, "Choose a day.").refine(isRealDay, "Choose a day.");
 const dayNumber = (d: string) => Date.parse(`${d}T00:00:00Z`) / 86_400_000;
 
 const namedChat = z.discriminatedUnion("kind", [

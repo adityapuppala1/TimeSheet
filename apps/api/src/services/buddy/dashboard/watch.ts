@@ -5,6 +5,7 @@
  *   3. every ten minutes one server counts the totals of the day (daily.ts);
  *   4. the server of step 2 also tells the reviewers of reports nobody was told of yet (reports/tell.ts), and sends the emails about missed mentions
  *      (notices/mention-mail.ts), and looks after requests for investigations (investigations/upkeep.ts). That goes on next to the looks, because a mail server can be slow.
+ *      The emails are a round of their own: it can take many minutes at the limit of mails a minute, and the reviewers must not wait for it.
  *
  * ONE SLOW WORKSPACE KEEPS NOBODY WAITING. A few are looked at together, and one that takes longer than LONGEST_LOOK_MS gives its place to the next; it is not
  * looked at a second time while the first look goes on. Counting is a queue of its own next to the looks.
@@ -57,8 +58,10 @@ async function tellAndKeep(now: Date): Promise<void> {
   }
 }
 
+/** NOTICES are quick. MAILS go one after the other, each when the mail server takes it. */
+type Afterwards = (work: () => Promise<void>, what: "NOTICES" | "MAILS") => void;
 /** Inside the workspace. True: this server may count its totals now. `afterwards` gets what the server with this minute's turn has to send. */
-export async function watchWorkspace(orgId: string, now = new Date(), afterwards: (sending: () => Promise<void>) => void = () => undefined): Promise<boolean> {
+export async function watchWorkspace(orgId: string, now = new Date(), afterwards: Afterwards = () => undefined): Promise<boolean> {
   const { settings } = await readBuddyStored();
   if (!settings.enabled) return off();
   const keys = await workspaceKeysState(orgId, now.getTime());
@@ -68,7 +71,7 @@ export async function watchWorkspace(orgId: string, now = new Date(), afterwards
   if (!(await takeTurn("checkedAt", now, new Date(now.getTime() - CHECK_EVERY_MS)))) return false;
   const plan = await getBuddyPlan(orgId);
   if (!plan.chat) {
-    afterwards(() => tellAndKeep(now));
+    afterwards(() => tellAndKeep(now), "NOTICES");
     return off();
   }
   if (before.onSince === null) await updateState({ onSince: now });
@@ -91,10 +94,10 @@ export async function watchWorkspace(orgId: string, now = new Date(), afterwards
     settings,
     now
   );
+  afterwards(() => tellAndKeep(now), "NOTICES");
   afterwards(async () => {
-    await tellAndKeep(now);
     await mailMissedMentions(settings, now);
-  });
+  }, "MAILS");
   return countIsDue(state, now);
 }
 
@@ -104,6 +107,8 @@ export async function watchWorkspace(orgId: string, now = new Date(), afterwards
 const looking = new Map<string, Promise<void>>();
 const counting = new Map<string, Promise<void>>();
 const sending = new Map<string, Promise<void>>();
+/** One round of emails at a time. Who already got one is decided in the database (mention-mail.ts), so another server's round sends none twice either. */
+const mailing = new Map<string, Promise<void>>();
 const lookTurns = inTurns(1, LOOKS_AT_ONCE);
 const countTurns = inTurns(1, COUNTS_AT_ONCE);
 
@@ -132,7 +137,10 @@ async function look(orgId: string, now: Date): Promise<void> {
   const began = Date.now();
   const workspace = await lookUpWorkspace(orgId);
   if (!workspace) return rememberSwitch(orgId, false);
-  const afterwards = (send: () => Promise<void>) => runInBackground(once(sending, orgId, "told about reports and mentions", () => inWorkspace(workspace, send)), "buddy-watch");
+  const afterwards: Afterwards = (work, what) => {
+    const [running, failed] = what === "MAILS" ? ([mailing, "mailed about mentions"] as const) : ([sending, "told about reports"] as const);
+    runInBackground(once(running, orgId, failed, () => inWorkspace(workspace, work)), "buddy-watch");
+  };
   if (!(await inWorkspace(workspace, () => watchWorkspace(orgId, now, afterwards)))) return;
   // It may have waited in the queue: the time is that of its beginning.
   const count = () => countTurns(orgId, () => inWorkspace(workspace, () => countIfDue(new Date(now.getTime() + Date.now() - began))));
@@ -159,4 +167,4 @@ export async function watchAll(now = new Date(), longestMs = LONGEST_LOOK_MS): P
 }
 
 /** Ends when nothing is being counted or sent. For tests, and only useful where nothing new begins. */
-export const countsFinished = (): Promise<unknown> => Promise.all([...counting.values(), ...sending.values()]);
+export const countsFinished = (): Promise<unknown> => Promise.all([...counting.values(), ...sending.values(), ...mailing.values()]);

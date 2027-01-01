@@ -24,6 +24,7 @@ import type { CelebrationKind } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
+import { dayKeySchema } from "../utils/day-key.js";
 import { audit } from "./audit.service.js";
 import { todayKeyFor } from "./attendance-day-status.js";
 import { generateCelebrationMessage, getGlobalAISettings } from "./ai.service.js";
@@ -265,7 +266,7 @@ export async function getCelebrationsMonthPage(actor: Actor, month: string, now 
  * The wishes wall
  * ------------------------------------------------------------------ */
 
-const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
+const isoDay = dayKeySchema("Use YYYY-MM-DD");
 const kindSchema = z.enum(["BIRTHDAY", "ANNIVERSARY"]);
 
 export const occasionQuery = z.object({ userId: z.string().min(1).max(64), kind: kindSchema, date: isoDay }).strict();

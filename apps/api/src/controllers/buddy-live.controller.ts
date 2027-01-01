@@ -17,7 +17,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { buddyAllowance } from "../middleware/buddy-live-allowance.js";
 import { inStep } from "../middleware/in-step.js";
 import { catchUp } from "../services/buddy/catch-up.js";
-import { buddyReader, buddyWriter } from "../services/buddy/gate.js";
+import { buddyPoster, buddyReader, buddyWriter } from "../services/buddy/gate.js";
 import { openConnection, sayTyping, setView } from "../services/buddy/live/hub.js";
 import { verifyAccessToken } from "../utils/security.js";
 
@@ -52,7 +52,7 @@ buddyLiveRouter.post("/stream/view", requireAuth, buddyLiveLimits.window, async 
 });
 
 buddyLiveRouter.post("/stream/typing", requireAuth, buddyLiveLimits.window, async (req, res) => {
-  await sayTyping(await buddyWriter(req.user!), req.body ?? {});
+  await sayTyping(await buddyPoster(req.user!), req.body ?? {});
   res.status(204).end();
 });
 

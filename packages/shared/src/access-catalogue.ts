@@ -915,6 +915,7 @@ export const ACCESS_OPEN_ROUTES: readonly AccessOpenRule[] = [
   { rule: "GET /hr/status", reason: "The menu needs to know what is switched on." },
   { rule: "GET /attendance/hr/status", reason: "The menu needs to know what is switched on." },
   { rule: "GET /attendance/roster/status", reason: "The menu needs to know what is switched on." },
+  { rule: "GET /attendance/celebrations/my-day", reason: "Filtered: today's holiday for everybody, the person's own day only with Celebrations." },
   { rule: "GET /leave/status", reason: "The menu needs to know what is switched on." },
   { rule: "GET /buddy/status", reason: "The menu needs to know what is switched on." },
   { rule: "GET /buddy/dashboard", reason: "Super admins only, checked by the route. What was counted stays readable when the plan or the switch ends." },
@@ -972,7 +973,7 @@ export const ACCESS_OPEN_ROUTES: readonly AccessOpenRule[] = [
   { rule: "GET /push/settings", reason: "Super admins only, checked by the route." },
   { rule: "PUT /push/settings", reason: "Super admins only, checked by the route." },
   { rule: "GET /branding/phone-design", reason: "Super admins only, checked by the route." },
-  { rule: "POST /weather", reason: "The weather on the phone Home, for whoever is signed in. It holds nothing about anybody." },
+  { rule: "POST /weather", reason: "The weather on Home where the person is now, for whoever is signed in. Nothing about anybody is stored." },
   { rule: "GET /weather/settings", reason: "Super admins only, checked by the route." },
   { rule: "PUT /weather/settings", reason: "Super admins only, checked by the route." },
   { rule: "GET /hr/performance/access", reason: "The menu needs to know what the person may open." },
@@ -994,7 +995,7 @@ export const ACCESS_OPEN_ROUTES: readonly AccessOpenRule[] = [
 ];
 
 /** Pages no role can lose. */
-export const ACCESS_OPEN_PAGES: readonly string[] = ["/app/inbox", "/app/intelligence", "/app/my-approvals"];
+export const ACCESS_OPEN_PAGES: readonly string[] = ["/app/inbox", "/app/intelligence", "/app/my-approvals", "/app/workflow-approvals"];
 
 /** Mail to candidates and new joiners. They are not colleagues, so a role choice never stops it, even when they also have an account. */
 export const ACCESS_OUTSIDE_EMAILS: readonly string[] = [

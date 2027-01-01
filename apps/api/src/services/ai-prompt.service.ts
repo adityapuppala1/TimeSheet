@@ -29,6 +29,7 @@ import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
 import { COMPANY_POLICY_DRAFT_DEFAULT_INSTRUCTIONS, COMPANY_POLICY_DRAFT_FEATURE } from "./company-policy-draft-prompt.js";
 import { HR_POLICY_DRAFT_DEFAULT_INSTRUCTIONS, HR_POLICY_DRAFT_FEATURE } from "./hr-policy-ai-draft-prompt.js";
+import { HOLIDAY_DESIGN_DEFAULT_INSTRUCTIONS, HOLIDAY_DESIGN_FEATURE } from "./welcome-moments/prompt.js";
 
 export interface PromptPlaceholder {
   name: string;
@@ -547,6 +548,17 @@ SPECS.push({
   placeholders: [],
   required: [],
   defaultTemplate: COMPANY_POLICY_DRAFT_DEFAULT_INSTRUCTIONS
+});
+
+SPECS.push({
+  feature: HOLIDAY_DESIGN_FEATURE,
+  label: "Holiday designs",
+  description:
+    "The instructions for suggesting how the phone Home greets people on a holiday. Only the instructions are editable: the lists to choose from, the holiday's name and the output format are added by the app after this text, and every answer is checked in code. An admin accepts each design.",
+  // No placeholders, for the same reason as the two drafts above (welcome-moments/prompt.ts#buildHolidayDesignPrompt).
+  placeholders: [],
+  required: [],
+  defaultTemplate: HOLIDAY_DESIGN_DEFAULT_INSTRUCTIONS
 });
 
 const SPEC_BY_FEATURE = new Map(SPECS.map((s) => [s.feature, s]));

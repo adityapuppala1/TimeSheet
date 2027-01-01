@@ -60,7 +60,8 @@ import { cleanAnswer as cleanAskAnswer } from "./ai-answer-format.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
 import { decryptSecret } from "../utils/encryption.js";
-import { assertPublicEgressTarget } from "../utils/egress.js";
+import { assertDaysAtMost, MAX_REPORT_DAYS } from "../utils/day-key.js";
+import { assertPublicEgressTarget, egressFetch } from "../utils/egress.js";
 import { resolvePrompt } from "./ai-prompt.service.js";
 import { COMPANY_POLICY_DRAFT_FEATURE, COMPANY_POLICY_DRAFT_JSON_SCHEMA, buildCompanyPolicyDraftPrompt } from "./company-policy-draft-prompt.js";
 import {
@@ -175,6 +176,7 @@ import { HR_RESUME_EVIDENCE_FEATURE, acceptHrResumeEvidence, buildHrResumeEviden
 import { HR_RESUME_FILL_FEATURE, HR_RESUME_FILL_JSON_SCHEMA, acceptHrResumeFill, buildHrResumeFillPrompt } from "./hr-resume-fill-prompt.js";
 import type { HrResumeLine } from "./hr-resume-text.js";
 import { openUiPromptBlock } from "./ai-openui.service.js";
+import { buildHolidayDesignPrompt, HOLIDAY_DESIGN_JSON_SCHEMA, type HolidayDesignRequest } from "./welcome-moments/prompt.js";
 import { buildAskSystemPrompt, buildAskUserTurn } from "./ai-ask-prompt.js";
 import { answerHasFigures, buildConversationMemory, CLARIFY_CALL, latestPriorLookups, memoryRefetchNudge, type PriorExchange } from "./ai-ask-context.js";
 import { getEffectiveAiBudgetCeiling } from "./plan-limits.service.js";
@@ -692,6 +694,11 @@ function openAiSystemMessages(system: string | undefined): OpenAI.Chat.ChatCompl
   return system ? [{ role: "system", content: system }] : [];
 }
 
+/** The client's own connections go through the egress gate too (redirects, a name that changes its address). Only the runtime this deployment starts itself is exempt. */
+function guardedFetch(isManagedNativeRuntime: boolean): { fetch?: typeof egressFetch } {
+  return isManagedNativeRuntime ? {} : { fetch: egressFetch };
+}
+
 /** Exported for the platform advisor — see the note on `callAnthropic` above. */
 export async function callOpenAICompatible(
   settings: { baseUrl: string | null; provider?: AIProvider },
@@ -727,7 +734,7 @@ export async function callOpenAICompatible(
     await assertPublicEgressTarget(settings.baseUrl, "The AI provider base URL");
   }
   // Local providers (Ollama, LM Studio) don't require a real key, but the SDK still wants a non-empty string.
-  const client = new OpenAI({ apiKey: apiKey || "not-needed", baseURL: settings.baseUrl, timeout: MODEL_CALL_TIMEOUT_MS, maxRetries: 0 });
+  const client = new OpenAI({ apiKey: apiKey || "not-needed", baseURL: settings.baseUrl, timeout: MODEL_CALL_TIMEOUT_MS, maxRetries: 0, ...guardedFetch(isManagedNativeRuntime) });
 
   // A smaller/local model reading "matching this shape: {schema}" sometimes echoes the SCHEMA
   // OBJECT itself back as its answer — a JSON Schema document and a real answer are both JSON
@@ -818,7 +825,7 @@ export async function listAvailableOpenAICompatibleModels(baseUrl: string, apiKe
   // read-capable probe of the deployment's internal network with a readable oracle, not a blind
   // one — worth the duplicated line.
   await assertPublicEgressTarget(baseUrl, "The AI provider base URL");
-  const client = new OpenAI({ apiKey: apiKey || "not-needed", baseURL: baseUrl });
+  const client = new OpenAI({ apiKey: apiKey || "not-needed", baseURL: baseUrl, fetch: egressFetch });
   const response = await client.models.list();
   return response.data.map((m) => m.id).sort();
 }
@@ -866,10 +873,11 @@ export async function testProviderConnectivity(config: {
       // derived native URL is not an admin-supplied one. Duplicated as a condition rather than
       // factored out because the two call sites guard different clients; the argument for it lives
       // in one place, on `callOpenAICompatible`, and this refers to it rather than restating it.
-      if (!(config.provider === "LLAMA_CPP" && isNativeProviderBaseUrl(config.baseUrl))) {
+      const isManagedNativeRuntime = config.provider === "LLAMA_CPP" && isNativeProviderBaseUrl(config.baseUrl);
+      if (!isManagedNativeRuntime) {
         await assertPublicEgressTarget(config.baseUrl, "The AI provider base URL");
       }
-      const client = new OpenAI({ apiKey: config.apiKey || "not-needed", baseURL: config.baseUrl, timeout: PROVIDER_TEST_TIMEOUT_MS, maxRetries: 0 });
+      const client = new OpenAI({ apiKey: config.apiKey || "not-needed", baseURL: config.baseUrl, timeout: PROVIDER_TEST_TIMEOUT_MS, maxRetries: 0, ...guardedFetch(isManagedNativeRuntime) });
       modelCount = (await client.models.list()).data.length;
       const completion = await client.chat.completions.create({ model: config.model, max_tokens: 5, messages: [{ role: "user", content: "Reply with OK." }] });
       if (!completion.choices?.[0]) throw new AppError(502, `The model answered with no content — free-tier models sometimes drop requests under load.`);
@@ -1177,7 +1185,8 @@ export type AIFeatureToggle =
   | "requirementsStudioEnabled"
   | "openUiEnabled"
   | "documentSearchEnabled"
-  | "celebrationMessagesEnabled";
+  | "celebrationMessagesEnabled"
+  | "holidayWelcomeDesignsEnabled";
 
 /** Throws a 403 unless AI is enabled workspace-wide AND the specific feature's toggle is on. */
 export async function assertAIFeatureEnabled(feature: AIFeatureToggle): Promise<Awaited<ReturnType<typeof getGlobalAISettings>>> {
@@ -2175,6 +2184,8 @@ export async function getAIFeatureUsage(days: number) {
  * `getAIFeatureUsage`'s daily pivot just above.
  */
 export async function getWeeklyAIUsageTrend({ from, to }: { from: Date; to: Date }) {
+  // The chart has an entry for every week of the range, also the empty ones.
+  assertDaysAtMost(from, to, MAX_REPORT_DAYS);
   const rangeStart = startOfWeek(from);
 
   const rows = await prisma.aIUsageLog.findMany({
@@ -4157,6 +4168,39 @@ export async function generateCelebrationMessage(params: {
     promptFallbackReason: p.fallbackReason
   });
   return { text: result.text ?? "", model: result.model };
+}
+
+/* ------------------------------- Holiday designs ----------------------------------------- */
+
+/** A design for one holiday on the phone Home, UNCHECKED (welcome-moments/prompt.ts#acceptHolidayDesign), or null when it is no JSON. It gets the
+ *  holiday's name and the admin's wish, nothing about people. Runs only when an admin asks. */
+export async function draftHolidayDesign(params: HolidayDesignRequest & { userId: string }): Promise<Record<string, unknown> | null> {
+  const { settings } = await preflight("holidayWelcomeDesignsEnabled", true);
+  const p = await resolvePrompt("holiday_welcome_design", {});
+  const startedAt = Date.now();
+  const result = await callChat(settings, {
+    feature: "holiday_welcome_design",
+    model: economyModelFor(settings),
+    tier: "economy",
+    maxTokens: 500,
+    prompt: buildHolidayDesignPrompt(p.text, params),
+    jsonSchema: { name: "holiday_welcome_design", schema: HOLIDAY_DESIGN_JSON_SCHEMA }
+  });
+  const raw = parseJsonResponse(result.text, z.record(z.string(), z.unknown()));
+  await logAIUsage({
+    feature: "holiday_welcome_design",
+    params: { holiday: params.name, wish: Boolean(params.wish) },
+    parseOk: raw !== null,
+    model: result.model,
+    provider: result.provider,
+    inputTokens: result.usage.inputTokens,
+    outputTokens: result.usage.outputTokens,
+    latencyMs: Date.now() - startedAt,
+    userId: params.userId,
+    promptVersionId: p.promptVersionId,
+    promptFallbackReason: p.fallbackReason
+  });
+  return raw;
 }
 
 /* ------------------------------- Weekly team attendance summary -------------------------- */

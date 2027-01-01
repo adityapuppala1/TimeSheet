@@ -28,6 +28,7 @@ import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { decryptSecret } from "../utils/encryption.js";
 import { errorCodeOf } from "../utils/error-code.js";
+import { runInBackground } from "../utils/run-in-background.js";
 import { AGENT_MAIL_DOMAIN } from "./agent-identity.js";
 import { isMailHeldBack } from "./module-access.service.js";
 import { isPrivateMail } from "./private-mail.js";
@@ -545,7 +546,42 @@ function failureCodeOf(error: unknown): string {
 }
 
 /**
- * Attempts ONE delivery of an EmailLog row and records the outcome.
+ * WHO HAS A MAIL NOW. One that is being sent can wait in the pool for many minutes, because the mail server takes only so many per window. Until it is through, the process that
+ * has it keeps `nextAttemptAt` a few minutes ahead, and the queue (workers/mail-queue.worker.ts) leaves it alone, in whichever process it runs. A process that dies stops doing so,
+ * and the mail is due again soon after.
+ */
+const HELD_FOR_MS = 5 * 60_000;
+const HOLD_AGAIN_MS = 60_000;
+export const heldUntil = (now = Date.now()): Date => new Date(now + HELD_FOR_MS);
+
+/** Holds it until the function that comes back is called. */
+function holdMail(row: { id: string; attempts: number }): () => void {
+  const { client } = requireTenantContext();
+  const timer = setInterval(() => {
+    // Only while this attempt goes on: what became of it is written with the next number, and must not be written over.
+    const again = client.emailLog.updateMany({ where: { id: row.id, status: "QUEUED", attempts: row.attempts }, data: { nextAttemptAt: heldUntil() } });
+    runInBackground(again.catch((error: unknown) => console.warn(`[mail] a waiting mail could not be held (emailLogId=${row.id}): ${errorCodeOf(error)}`)), "mail");
+  }, HOLD_AGAIN_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
+const SETTLE_AGAIN_MS = [250, 1_000, 5_000, 15_000];
+/** That a mail went out is written again after a short trouble of the database: a row that still says QUEUED is sent a second time. */
+async function settleSent(row: { id: string; template: string }, data: Prisma.EmailLogUpdateInput): Promise<void> {
+  for (const wait of [...SETTLE_AGAIN_MS, null]) {
+    try {
+      return await settleLog(row, data);
+    } catch (error) {
+      // P2025: the row was deleted meanwhile, so there is nothing that could send it again.
+      if (wait === null || errorCodeOf(error) === "P2025") return console.error(`[mail] a mail went out, but that could not be recorded (emailLogId=${row.id}): ${errorCodeOf(error)}`);
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
+/**
+ * Attempts ONE delivery of an EmailLog row and records the outcome. Whoever calls it has the row: its `nextAttemptAt` is `heldUntil()`.
  *
  * Shared verbatim by the first attempt (`sendMail`, below) and every retry
  * (`workers/mail-queue.worker.ts`), because two copies of "what happens when the SMTP server says
@@ -555,7 +591,16 @@ function failureCodeOf(error: unknown): string {
  * the message is still deliverable, so this table stays an audit trail rather than becoming a copy
  * of every email the workspace ever sent.
  */
-export async function attemptEmailDelivery(row: {
+export async function attemptEmailDelivery(row: MailToSend): Promise<SendResult> {
+  const letGo = holdMail(row);
+  try {
+    return await deliver(row);
+  } finally {
+    letGo();
+  }
+}
+
+interface MailToSend {
   id: string;
   to: string;
   subject: string;
@@ -566,7 +611,8 @@ export async function attemptEmailDelivery(row: {
   /** False for a message whose body is deliberately not persisted (see `SendArgs.sensitive`).
    *  A failure is then terminal, because there is nothing on the row to try again with. */
   retryable?: boolean;
-}): Promise<SendResult> {
+}
+async function deliver(row: MailToSend): Promise<SendResult> {
   const meta = (row.metadata ?? {}) as { bcc?: string[]; cc?: string[]; headers?: Record<string, string>; requestedMessageId?: string };
   const body = (row.payload ?? {}) as { html?: string; text?: string; attachments?: MailAttachment[] };
   const attempt = row.attempts + 1;
@@ -594,8 +640,8 @@ export async function attemptEmailDelivery(row: {
     return { ok: false, status: "FAILED", errorMessage, emailLogId: row.id };
   }
 
-  try {
-    const info = await transport.sendMail({
+  const handOver = () =>
+    transport.sendMail({
       from,
       to: row.to,
       cc: meta.cc?.length ? meta.cc : undefined,
@@ -607,19 +653,9 @@ export async function attemptEmailDelivery(row: {
       ...(body.attachments?.length ? { attachments: body.attachments } : {}),
       ...requestedHeaders(meta)
     });
-    const messageId = info.messageId;
-    logMail("info", row, `[mail] SENT on attempt ${attempt} (${mailRef(row)}, messageId=${messageId})`);
-    await settleLog(row, {
-      status: "SENT",
-      attempts: attempt,
-      lastAttemptAt: now,
-      nextAttemptAt: null,
-      // Cleared: the message is delivered, so the rendered body has no further job to do.
-      payload: Prisma.DbNull,
-      errorMessage: null,
-      metadata: { ...meta, messageId, response: info.response } as any
-    });
-    return { ok: true, status: "SENT", emailLogId: row.id, messageId };
+  let info: Awaited<ReturnType<typeof handOver>>;
+  try {
+    info = await handOver();
   } catch (error) {
     const classified = classifyFailure(error);
     const reason = classified.reason;
@@ -651,6 +687,20 @@ export async function attemptEmailDelivery(row: {
     });
     return { ok: false, status: "QUEUED", errorMessage: reason, emailLogId: row.id, nextAttemptAt };
   }
+  // Outside the try: the mail server has it. An error from here on is the database's, and must not send it again.
+  const messageId = info.messageId;
+  logMail("info", row, `[mail] SENT on attempt ${attempt} (${mailRef(row)}, messageId=${messageId})`);
+  await settleSent(row, {
+    status: "SENT",
+    attempts: attempt,
+    lastAttemptAt: now,
+    nextAttemptAt: null,
+    // Cleared: the message is delivered, so the rendered body has no further job to do.
+    payload: Prisma.DbNull,
+    errorMessage: null,
+    metadata: { ...meta, messageId, response: info.response } as any
+  });
+  return { ok: true, status: "SENT", emailLogId: row.id, messageId };
 }
 
 /**
@@ -759,6 +809,7 @@ export async function sendMail(
         ...(args.messageId ? { requestedMessageId: args.messageId } : {})
       } as any,
       status: "QUEUED",
+      nextAttemptAt: heldUntil(),
       payload: sensitive ? undefined : (payload as any)
     }
   });

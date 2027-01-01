@@ -7,6 +7,7 @@
  */
 import type { RequestHandler, Response } from "express";
 import { assertPrivateRuns, buddyPrivateCaller, type BuddyPrivateCaller } from "../services/buddy/gate.js";
+import { assertRulesAccepted } from "../services/buddy/rules.js";
 
 export const privateDoor: RequestHandler = async (req, res, next) => {
   res.locals.buddyPrivate = await buddyPrivateCaller({ ...req.user!, sessionId: req.sessionId });
@@ -22,6 +23,12 @@ export function privateReader(res: Response): BuddyPrivateCaller {
 export function privateWriter(res: Response): BuddyPrivateCaller {
   const caller = privateReader(res);
   assertPrivateRuns(caller);
+  return caller;
+}
+/** When it opens a chat or sends: they accepted the rules as well (services/buddy/rules.ts). */
+export async function privatePoster(res: Response): Promise<BuddyPrivateCaller> {
+  const caller = privateWriter(res);
+  await assertRulesAccepted(caller.id);
   return caller;
 }
 

@@ -7,29 +7,36 @@
  */
 import { randomUUID } from "node:crypto";
 import type { HrSurvey } from "@prisma/client";
-import { hrSurveyAnswersSchema, hrSurveyProblems, type HrMySurveys, type HrSurveyAnswerItem } from "@timesheet/shared";
+import { hrSurveyAnswersSchema, hrSurveyProblems, hrTagKey, hrTagQuerySchema, hrTagsOf, type HrMySurveys, type HrSurveyAnswerItem } from "@timesheet/shared";
 import { prisma } from "../../config/prisma.js";
 import { AppError } from "../../middleware/error.js";
 import { hrAudienceOf, hrAudienceTest, loadHrAudiencePerson, type HrAudiencePerson } from "../hr-audience.js";
+import { richTexts } from "../hr-media/text.js";
 import { hrOrgTransaction } from "../hr-organisation/org-shared.js";
 import { assertHrKeysReady, sealHrText } from "../hr-support/seal.js";
 import { HR_SURVEY_NO_GROUP, openSurveys, stateOf, surveyChanged, surveyNotFound, surveyQuestionsOf, surveyState } from "./core.js";
 import { sealedAnswerRows } from "./sealed.js";
 
-async function openFor(userId: string): Promise<{ person: HrAudiencePerson | null; surveys: HrSurvey[] }> {
+async function openFor(userId: string, ids?: readonly string[]): Promise<{ person: HrAudiencePerson | null; surveys: HrSurvey[] }> {
   const [{ person, directory }, open] = await Promise.all([
     loadHrAudiencePerson(prisma, userId),
-    prisma.hrSurvey.findMany({ where: openSurveys(new Date()), orderBy: [{ closesAt: "asc" }, { id: "asc" }] })
+    prisma.hrSurvey.findMany({ where: { AND: [openSurveys(new Date()), ids ? { id: { in: [...ids] } } : {}] }, orderBy: [{ closesAt: "asc" }, { id: "asc" }] })
   ]);
   return { person, surveys: person === null ? [] : open.filter((s) => hrAudienceTest(hrAudienceOf(s), directory)(person)) };
 }
 
-export async function getMyHrSurveys(userId: string): Promise<HrMySurveys> {
+/** Whether one of these is open for them now: who may open its pictures and videos. NOTHING IS WRITTEN: that somebody looked would be one more thing about them. */
+export const maySeeSurvey = async (userId: string, ids: readonly string[]): Promise<boolean> => (await openFor(userId, ids)).surveys.length > 0;
+
+export async function getMyHrSurveys(userId: string, query: unknown = {}): Promise<HrMySurveys> {
+  const { tag } = hrTagQuerySchema.parse(query);
   const { surveys } = await openFor(userId);
   const done = await prisma.hrSurveyInvite.findMany({ where: { userId, answered: true, surveyId: { in: surveys.map((s) => s.id) } }, select: { surveyId: true } });
   const answered = new Set(done.map((d) => d.surveyId));
-  const items = surveys.map((s) => ({ id: s.id, title: s.title, intro: s.intro, anonymous: s.anonymous, closesAt: s.closesAt!.toISOString(), questions: surveyQuestionsOf(s), answered: answered.has(s.id) }));
-  return { items, waiting: items.filter((i) => !i.answered).length };
+  const rich = await richTexts("SURVEY", surveys.map((s) => ({ id: s.id, text: s.intro })), "MINE");
+  const items = surveys.map((s) => ({ id: s.id, title: s.title, intro: s.intro, ...rich.get(s.id)!, anonymous: s.anonymous, closesAt: s.closesAt!.toISOString(), questions: surveyQuestionsOf(s), answered: answered.has(s.id) }));
+  const shown = tag ? surveys.filter((s) => hrTagsOf(s.intro).includes(hrTagKey(tag))).map((s) => s.id) : null;
+  return { items: shown ? items.filter((i) => shown.includes(i.id)) : items, waiting: items.filter((i) => !i.answered).length };
 }
 
 const said = (a: HrSurveyAnswerItem) => a.value !== null || a.text !== "";

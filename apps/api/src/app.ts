@@ -13,7 +13,6 @@
  * one is special.
  * WHO calls this: `server.ts` (`app.listen(...)`), and the Playwright suite's `webServer` config.
  */
-import zlib from "node:zlib";
 import compression from "compression";
 import cookieParser from "cookie-parser";
 import cors from "cors";
@@ -123,6 +122,7 @@ import { userRouter } from "./controllers/user.controller.js";
 import { joinRequestRouter } from "./controllers/join-request.controller.js";
 import { AppError, errorHandler, notFound } from "./middleware/error.js";
 import { buddyLiveAllowance } from "./middleware/buddy-live-allowance.js";
+import { privateAnswers } from "./middleware/private-answers.js";
 import { addressCeiling, allowanceEach, faceLimits, generalAllowance } from "./middleware/request-limits.js";
 import { recordApiRequest } from "./middleware/request-telemetry.js";
 import { resolveTenant } from "./middleware/tenant.js";
@@ -131,6 +131,7 @@ import { mountSignupRoutes } from "./middleware/signup-limits.js";
 import { HR_CAREERS_REQUESTS_PER_MINUTE } from "./middleware/hr-careers-rate-limit.js";
 import { mountDeviceKeyLimiter, mountMailRouteLimiters } from "./middleware/auth-limits.js";
 import { clearRefreshCookieUpFront } from "./utils/refresh-cookie.js";
+import { responseErrorsHandled, sendStream } from "./utils/send-safely.js";
 import { salesLeadRouter } from "./controllers/sales-lead.controller.js";
 
 export const app = express();
@@ -153,8 +154,10 @@ export const app = express();
  */
 app.set("trust proxy", env.TRUST_PROXY_HOPS);
 
+app.use(responseErrorsHandled);
+
 /**
- * First of all: the separate address of course packages (LEARNING_SCORM_ORIGIN) is answered here and nowhere else, so foreign program code on
+ * Before every route: the separate address of course packages (LEARNING_SCORM_ORIGIN) is answered here and nowhere else, so foreign program code on
  * it finds no page, API or cookie of the app. See services/hr-learning/scorm-host.ts.
  */
 app.use(scormHost);
@@ -243,6 +246,7 @@ app.use(
 // this mount point) — 120/min is generous enough for legitimate high-frequency bot traffic
 // from a single chat platform's egress IPs while still bounding abuse.
 const chatWebhookLimiter = rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true });
+app.use("/api", privateAnswers);
 app.use("/api/chat", chatWebhookLimiter, chatWebhookRouter);
 
 // GitHub repo push/PR webhooks — also needs express.raw() (see git-webhook.controller.ts's own
@@ -441,7 +445,7 @@ app.use("/uploads", async (req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     // No Content-Length: the decompressed size isn't known without reading the whole file, and a
     // wrong one truncates the download.
-    resolved.stream.on("error", next).pipe(zlib.createGunzip()).on("error", next).pipe(res);
+    await sendStream(resolved.stream, res, { gunzip: true });
   } catch (error) {
     next(error);
   }

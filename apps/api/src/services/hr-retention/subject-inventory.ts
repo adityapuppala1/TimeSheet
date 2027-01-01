@@ -147,6 +147,9 @@ export const HR_INVENTORY_NON_SUBJECT_MODELS: readonly string[] = Object.freeze(
   "HrLearningPathCourse",
   "HrLearningPathRule",
   "HrLearningDraft",
+  // Pictures, videos and hashtags beside what HR wrote. Whom a text names is below (HrTextMention).
+  "HrMediaItem",
+  "HrTextTag",
   // Salary and tax: who works with it and how long it is kept, and the runs. A run holds the company's own totals; what names a person in it is
   // a plain id. HrSalaryEntry is about the company too, but for the kind PERSON.
   "HrSalarySettings",
@@ -1481,6 +1484,14 @@ export const HR_SUBJECT_INVENTORY: readonly HrInventoryColumn[] = Object.freeze(
       subjectId: ROW_GONE,
       userId: ROW_GONE,
       createdAt: ROW_GONE
+    }),
+    // Whom an announcement, a survey or a lesson names. The id in the text goes with the row.
+    ...model("HrTextMention", "userId", "record", {
+      ownerKind: ROW_GONE,
+      ownerId: ROW_GONE,
+      userId: ROW_GONE,
+      current: ROW_GONE,
+      told: ROW_GONE
     }),
     ...model("HrLearningCertificate", "userId", "record", {
       id: ROW_GONE,

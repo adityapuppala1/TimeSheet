@@ -23,6 +23,7 @@ import { hrChecklistActions, type HrChecklistAction } from "./hrms-joining.js";
 import { hrStrictObject } from "./hrms-documents.js";
 import { HR_HIDDEN_CHARACTERS_MESSAGE, hasHiddenFormatting } from "./hrms-policies.js";
 import { HR_PAYROLL_MONTH_PATTERN } from "./hrms-payroll.js";
+import { isRealDay } from "./days.js";
 
 export const hrChecklistKinds = ["ONBOARDING", "OFFBOARDING", "PAYROLL"] as const;
 export type HrChecklistKind = (typeof hrChecklistKinds)[number];
@@ -132,12 +133,6 @@ const optionalText = (max: number, message: string) =>
 
 /** A person id: 1-191 characters, as given (the API resolves it to the canonical id). */
 const personId = z.string(PERSON_MESSAGE).min(1, PERSON_MESSAGE).max(PERSON_ID_MAX, PERSON_MESSAGE);
-
-const isRealDay = (s: string) => {
-  const [y, m, d] = s.split("-").map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
-};
 
 /** YYYY-MM-DD, a real calendar day. One check, so a refused date carries exactly one (fixed) message. */
 const calendarDay = z

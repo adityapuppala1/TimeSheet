@@ -20,10 +20,11 @@
  */
 import { Router } from "express";
 import { z } from "zod";
-import { permissions, planViewTypes, savedViewScopes, ticketLinkTypes } from "@timesheet/shared";
+import { isRealDay, permissions, planViewTypes, savedViewScopes, ticketLinkTypes } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { dayKeySchema } from "../utils/day-key.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
 import { computeMyWork } from "../services/my-work.service.js";
@@ -202,14 +203,17 @@ planRouter.get("/dependencies", requirePermission(permissions.TICKETS_VIEW), asy
 
 /* ---------- Editing the plan ---------- */
 
+/** A day, or a moment of which the day counts. */
+const planDay = z.string().datetime({ offset: true }).refine((at) => isRealDay(at.slice(0, 10)), "Use YYYY-MM-DD.").or(dayKeySchema());
+
 const planPatchSchema = z.object({
   params: z.object({ id: z.string().uuid() }),
   body: z
     .object({
       // `null` clears a date; omitting the key leaves it alone. The distinction matters —
       // a partial update must never wipe a field the caller never mentioned.
-      startDate: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).nullable().optional(),
-      endDate: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).nullable().optional(),
+      startDate: planDay.nullable().optional(),
+      endDate: planDay.nullable().optional(),
       parentId: z.string().uuid().nullable().optional(),
       isMilestone: z.boolean().optional(),
       progressPct: z.number().int().min(0).max(100).nullable().optional(),

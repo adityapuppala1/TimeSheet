@@ -1,19 +1,49 @@
-/** The weather service's answer as plain figures, and what they say for a person. Pure: no clock, no network, no database. */
-import type { WeatherCode, WeatherNote } from "@timesheet/shared";
+/** A forecast as plain figures, the same for both weather services (met.ts, open-meteo.ts), and what they say for a person. Pure: no clock, no network, no database. */
+import type { WeatherCode, WeatherNote, WeatherSource } from "@timesheet/shared";
 
+/** One hour of the forecast, or the moment it calls current. */
 export interface ForecastHour {
   /** Milliseconds. */
   at: number;
   temperature: number;
-  wind: number;
-  /** The coming hour. Only the first two or three days have it. */
-  next1: string | null;
-  next6: string | null;
+  /** null: a number this version does not know, or none. */
+  code: WeatherCode | null;
+  night: boolean;
+  feelsLike: number | null;
+  humidity: number | null;
+  /** Metres a second. */
+  wind: number | null;
+  windFrom: number | null;
+  /** Millimetres in the hour that ends at `at`. */
+  rain: number | null;
+  /** Percent. */
+  chance: number | null;
+  uv: number | null;
+}
+
+export interface ForecastDay {
+  /** Its midnight there. */
+  at: number;
+  high: number | null;
+  low: number | null;
+  uvMax: number | null;
+}
+
+export interface Forecast {
+  source: WeatherSource;
+  /** Figures of this very moment. null: the service has only hours. */
+  current: ForecastHour | null;
+  hours: ForecastHour[];
+  /** By the clock of the place. Empty: the service does not know that clock (readings.ts). */
+  days: ForecastDay[];
+  /** In order. */
+  sunrises: number[];
+  sunsets: number[];
 }
 
 const HOUR = 3_600_000;
 /** Nobody asks for more, and this is what stays in memory. */
-const HOURS_KEPT = 48;
+export const HOURS_KEPT = 72;
 /** Degrees Celsius from which the heat is worth a word. */
 export const HOT = 38;
 /** Metres a second: storm force. */
@@ -21,72 +51,49 @@ export const STORM_WIND = 24.5;
 /** How far ahead heat and storm are looked for. */
 const AHEAD_MS = 12 * HOUR;
 
-const asObject = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
-const numberIn = (value: unknown, low: number, high: number): number | null => (typeof value === "number" && value >= low && value <= high ? value : null);
+/** + 0 turns -0 into 0. */
+export const whole = (value: number): number => Math.round(value) + 0;
 
-function symbolOf(block: unknown): string | null {
-  const code = asObject(asObject(block).summary).symbol_code;
-  return typeof code === "string" && /^[a-z_]{3,60}$/.test(code) ? code : null;
-}
+export const asObject = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
+export const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+export const numberIn = (value: unknown, low: number, high: number): number | null => (typeof value === "number" && value >= low && value <= high ? value : null);
 
-function hourOf(entry: unknown): ForecastHour | null {
-  const { time, data } = asObject(entry);
-  const at = typeof time === "string" ? Date.parse(time) : Number.NaN;
-  const { instant, next_1_hours: next1, next_6_hours: next6 } = asObject(data);
-  const { air_temperature: air, wind_speed: wind } = asObject(asObject(instant).details);
-  const temperature = numberIn(air, -95, 70);
-  if (!Number.isFinite(at) || temperature === null) return null;
-  return { at, temperature, wind: numberIn(wind, 0, 150) ?? 0, next1: symbolOf(next1), next6: symbolOf(next6) };
-}
-
-/** null: not a forecast. One broken hour is left out, not trusted. */
-export function readForecast(body: unknown): ForecastHour[] | null {
-  const series = asObject(asObject(body).properties).timeseries;
-  if (!Array.isArray(series)) return null;
-  const hours = series.slice(0, HOURS_KEPT).flatMap((entry) => hourOf(entry) ?? []);
-  return hours.length > 0 ? hours.sort((a, b) => a.at - b.at) : null;
-}
-
-/** null: a word this version does not know. */
-export function codeOf(symbol: string): WeatherCode | null {
-  if (symbol.includes("thunder")) return "storm";
-  if (symbol.includes("snow")) return "snow";
-  if (symbol.includes("rain") || symbol.includes("sleet")) return "rain";
-  if (symbol.startsWith("fog")) return "fog";
-  if (/^(?:clearsky|fair)/.test(symbol)) return "clear";
-  return /^(?:partly)?cloudy/.test(symbol) ? "cloud" : null;
+/** Wind and heat say more than the sky does. */
+export function skyOf(code: WeatherCode | null, temperature: number, wind: number | null): WeatherCode | null {
+  if (code !== null && (wind ?? 0) >= STORM_WIND) return "storm";
+  return temperature >= HOT && (code === "clear" || code === "cloud") ? "heat" : code;
 }
 
 /** The entry `at` falls into. */
-function entryAt(hours: readonly ForecastHour[], at: number): ForecastHour | null {
+export function entryAt(hours: readonly ForecastHour[], at: number): ForecastHour | null {
   return hours.find((hour) => hour.at <= at && at - hour.at < HOUR) ?? null;
 }
 
-function skyOf(hour: ForecastHour): WeatherCode | null {
-  const symbol = hour.next1 ?? hour.next6;
-  const code = symbol === null ? null : codeOf(symbol);
-  if (code !== null && hour.wind >= STORM_WIND) return "storm";
-  return hour.temperature >= HOT && (code === "clear" || code === "cloud") ? "heat" : code;
+/** Whether the sun is down at `now`, to the minute. Near the poles it may do neither for weeks, from one day to the next: then as the hour says. */
+function nightNow({ sunrises, sunsets }: Forecast, hour: ForecastHour, now: number): boolean {
+  const last = (times: readonly number[]) => times.filter((time) => time <= now).at(-1) ?? 0;
+  const [rise, set] = [last(sunrises), last(sunsets)];
+  const night = set > rise;
+  const ends = (night ? sunrises : sunsets).some((time) => time > now && time - now < 24 * HOUR);
+  return rise === set || !ends ? hour.night : night;
 }
 
-export interface Now {
-  code: WeatherCode;
-  temperature: number;
-  night: boolean;
-  at: string;
-}
-
-export function weatherNow(hours: readonly ForecastHour[], now: number): Now | null {
-  const hour = entryAt(hours, now);
-  const code = hour ? skyOf(hour) : null;
-  if (!hour || !code) return null;
-  return { code, temperature: Math.round(hour.temperature) + 0, night: (hour.next1 ?? hour.next6 ?? "").endsWith("_night"), at: new Date(hour.at).toISOString() };
+/**
+ * What is there at `now`: their current figures while they are fresh, else the sky of the hour that runs with the figures of the nearer
+ * hour. null: nothing to say.
+ */
+export function weatherNow(forecast: Forecast, now: number): (ForecastHour & { code: WeatherCode }) | null {
+  const { current, hours } = forecast;
+  if (current?.code && Math.abs(now - current.at) < HOUR) return { ...current, code: current.code };
+  const running = entryAt(hours, now);
+  if (!running?.code) return null;
+  return { ...(entryAt(hours, now + HOUR / 2) ?? running), code: running.code, night: nightNow(forecast, running, now) };
 }
 
 const soon = (hours: readonly ForecastHour[], now: number) => hours.filter((hour) => hour.at > now - HOUR && hour.at <= now + AHEAD_MS);
 
 export function stormNote(hours: readonly ForecastHour[], now: number): WeatherNote | null {
-  const first = soon(hours, now).find((hour) => skyOf(hour) === "storm" && hour.next1 !== null);
+  const first = soon(hours, now).find((hour) => hour.code === "storm");
   return first ? { kind: "STORM", at: new Date(first.at).toISOString() } : null;
 }
 
@@ -99,15 +106,14 @@ export function heatNote(hours: readonly ForecastHour[], now: number): WeatherNo
   return { kind: "HEAT", at: new Date(until).toISOString() };
 }
 
+const WET: readonly (WeatherCode | null)[] = ["rain", "snow", "storm"];
 /** Whether it is worth asking when the person's shift ends. */
-export const wetAhead = (hours: readonly ForecastHour[], now: number): boolean =>
-  hours.some((hour) => hour.at > now - HOUR && hour.next1 !== null && ["rain", "snow", "storm"].includes(codeOf(hour.next1) ?? ""));
+export const wetAhead = (hours: readonly ForecastHour[], now: number): boolean => hours.some((hour) => hour.at > now - HOUR && WET.includes(hour.code));
 
-/** Rain or snow in the hour the shift ends, and only from an hourly forecast. */
+/** Rain or snow in the hour the shift ends. */
 export function endNote(hours: readonly ForecastHour[], now: number, end: number | null): WeatherNote | null {
   if (end === null || end <= now) return null;
-  const symbol = entryAt(hours, end)?.next1;
-  const code = symbol ? codeOf(symbol) : null;
+  const code = entryAt(hours, end)?.code;
   if (code !== "rain" && code !== "snow") return null;
   return { kind: code === "rain" ? "RAIN_AT_END" : "SNOW_AT_END", at: new Date(end).toISOString() };
 }

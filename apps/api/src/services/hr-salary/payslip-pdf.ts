@@ -5,6 +5,7 @@ import { payrollMonthLabel } from "../payroll-month-guard.service.js";
 import { BOLD, BRAND, createPdfKit, DANGER, DOCUMENT_GEOMETRY, INK, MUTED, REGULAR } from "../pdf-kit.js";
 import { isHrPdfText } from "../hr-offers/terms.js";
 import { dayInWords, salaryState } from "./core.js";
+import { pdfTurn } from "../../utils/pdf-turn.js";
 
 export interface Payslip {
   company: string;
@@ -93,7 +94,7 @@ export function renderPayslip(p: Payslip, opts: { compress?: boolean } = {}): Pr
   const parts = payslipParts(p);
   assertShown(p, parts);
   const company = isHrPdfText(p.company) ? p.company : "";
-  return new Promise((resolve, reject) => {
+  return pdfTurn(() => new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: "A4", margin: 48, bufferPages: true, compress: opts.compress ?? true, info: { Title: `Payslip ${p.number}`, Author: company || "TimeSphere" } });
     const chunks: Buffer[] = [];
     doc.on("data", (b: Buffer) => chunks.push(b));
@@ -120,5 +121,5 @@ export function renderPayslip(p: Payslip, opts: { compress?: boolean } = {}): Pr
     }
     kit.decoratePages(doc, { watermark: false, headerText: company || undefined, footer: (page, total) => [{ left: `Payslip ${p.number}`, right: `${p.notChecked ?? "Made by TimeSphere"}  Page ${page} of ${total}` }] });
     doc.end();
-  });
+  }));
 }

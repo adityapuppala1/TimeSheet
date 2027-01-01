@@ -21,6 +21,7 @@ import { permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { dayKeySchema } from "../utils/day-key.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
 import { computeEffortVariance, computeProjectBudgets } from "../services/budget.service.js";
@@ -41,7 +42,7 @@ resourceRouter.use(requireAuth);
 const USER_SUMMARY = { id: true, name: true, email: true, avatarUrl: true } as const;
 
 
-const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.");
+const DATE = dayKeySchema();
 
 /** Default window when none is given: the current week plus seven more. Long enough to plan
  *  against, short enough that the grid stays readable without horizontal scrolling on a laptop.

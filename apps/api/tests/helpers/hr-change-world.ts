@@ -200,6 +200,9 @@ export interface HrChangeWorld {
   hrLearningCertificate: Row[];
   hrLearningSuggestion: Row[];
   hrLearningAuthor: Row[];
+  hrMediaItem: Row[];
+  hrTextTag: Row[];
+  hrTextMention: Row[];
   hrSalarySettings: Row[];
   hrSalaryEntry: Row[];
   hrSalaryItem: Row[];
@@ -1082,6 +1085,9 @@ export function emptyHrWorld(): HrChangeWorld {
     hrLearningCertificate: [],
     hrLearningSuggestion: [],
     hrLearningAuthor: [],
+    hrMediaItem: [],
+    hrTextTag: [],
+    hrTextMention: [],
     hrSalarySettings: [],
     hrSalaryEntry: [],
     hrSalaryItem: [],
@@ -1437,7 +1443,7 @@ export function hrWorldClient(world: HrChangeWorld): HrWorldClient {
   const client: Record<string, any> = Object.fromEntries(tables.map((t) => [t, model(world, t, calls)]));
   // Nobody here has ever chatted: the export and the erase of Buddy Chat are tested on a real database (tests/integration/buddy-upkeep).
   const noRows = { findMany: async () => [], findFirst: async () => null, findUnique: async () => null, count: async () => 0 };
-  for (const table of ["buddyChat", "buddyChatMember", "buddyMessage", "buddyReaction", "buddyDraft", "buddySaved", "buddyContact", "buddyMention", "buddyPersonChoice", "buddyReport", "buddyReportCopy", "buddyReportEvent", "buddyFile", "buddyBlob", "buddyPendingSend", "buddyPin", "buddyReportFile", "buddyInvestigation", "buddyInvestigationPerson", "buddyInvestigationApproval", "buddyInvestigationApprover", "buddyInvestigationProposal", "buddyPrivatePerson", "buddyPrivateDevice", "buddyPrivateEvent", "buddyPrivateChat", "buddyPrivateMessage"]) client[table] = noRows;
+  for (const table of ["buddyChat", "buddyChatMember", "buddyMessage", "buddyReaction", "buddyDraft", "buddySaved", "buddyContact", "buddyMention", "buddyPersonChoice", "buddyRulesAccepted", "buddyReport", "buddyReportCopy", "buddyReportEvent", "buddyFile", "buddyBlob", "buddyPendingSend", "buddyPin", "buddyReportFile", "buddyInvestigation", "buddyInvestigationPerson", "buddyInvestigationApproval", "buddyInvestigationApprover", "buddyInvestigationProposal", "buddyPrivatePerson", "buddyPrivateDevice", "buddyPrivateEvent", "buddyPrivateChat", "buddyPrivateMessage"]) client[table] = noRows;
   // Nor has a device that gets notifications, unless a test brings one.
   for (const table of ["pushDevice", "pushPersonChoice", "deviceKey"]) client[table] ??= noRows;
   // Row locks (SELECT ... FOR UPDATE / FOR SHARE) are what the serialised $transaction already

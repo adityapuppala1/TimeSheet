@@ -10,6 +10,7 @@ import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
+import { isRealDay } from "@timesheet/shared";
 import { lazyCreateSettings } from "../utils/lazy-create-settings.js";
 import { getPlanningEntitlements, isPlanningCapabilityAllowed } from "./plan-limits.service.js";
 import { tileUrlProblem } from "../utils/tile-url.js";
@@ -138,6 +139,9 @@ export const attendanceSettingsBody = z
     kioskEnabled: z.boolean(),
     // 7.0.0 birthday / work-anniversary strip (celebrations.service.ts). OFF by default.
     celebrationsEnabled: z.boolean(),
+    // Welcome moments on the phone Home: the own day (also needs celebrationsEnabled) and the holidays. ON by default.
+    ownDayWelcomeEnabled: z.boolean(),
+    holidayWelcomeEnabled: z.boolean(),
     // 7.0.0 overtime (attendance-overtime.service.ts). OFF by default.
     overtimeEnabled: z.boolean(),
     overtimeDailyThresholdHours: z.number().min(0).max(24),
@@ -265,10 +269,7 @@ export const AI_INSIGHT_KEYS = ["aiInsightsSelf", "aiInsightsManager", "aiInsigh
 export const isoDate = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
-  .refine((s) => {
-    const d = new Date(`${s}T00:00:00Z`);
-    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
-  }, "Not a real date");
+  .refine(isRealDay, "Not a real date");
 
 export const calendarBody = z
   .object({

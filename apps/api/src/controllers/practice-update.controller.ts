@@ -21,6 +21,7 @@ import { requireAuth, requireSuperAdmin } from "../middleware/auth.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { isPlanningCapabilityAllowed } from "./../services/plan-limits.service.js";
 import { AppError } from "../middleware/error.js";
+import { isRealDay } from "@timesheet/shared";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
 import { generatePracticeUpdate, type PracticeUpdateNarrative } from "../services/ai.service.js";
@@ -62,13 +63,11 @@ function storedRecipients(raw: unknown): string[] {
   return raw.filter((value): value is string => typeof value === "string" && EMAIL_RE.test(value.trim())).map((v) => v.trim());
 }
 
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-
 /** The period to report on: an explicit range, or last complete Monday-to-Sunday week. */
 function resolvePeriod(query: { from?: unknown; to?: unknown }): { from: Date; to: Date; label: string } {
-  const from = typeof query.from === "string" && ISO_DAY.test(query.from) ? new Date(`${query.from}T00:00:00`) : null;
-  const to = typeof query.to === "string" && ISO_DAY.test(query.to) ? new Date(`${query.to}T00:00:00`) : null;
-  if (!from || !to || Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) return lastCompleteWeek(new Date());
+  const from = isRealDay(query.from) ? new Date(`${query.from}T00:00:00`) : null;
+  const to = isRealDay(query.to) ? new Date(`${query.to}T00:00:00`) : null;
+  if (!from || !to || from > to) return lastCompleteWeek(new Date());
   const fmt = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   return { from, to, label: `${fmt(from)} – ${fmt(to)} ${to.getFullYear()}` };
 }

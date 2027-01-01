@@ -94,7 +94,7 @@ import {
 import { prisma } from "../config/prisma.js";
 import { nativeEngineDirectory, nativeEngineReleaseTag, nativeEngineRoot } from "../config/native-ai.js";
 import { AppError } from "../middleware/error.js";
-import { assertPublicEgressTarget } from "../utils/egress.js";
+import { assertPublicEgressTarget, egressFetch } from "../utils/egress.js";
 import { detectLibcFlavour } from "./hardware-probe.service.js";
 import { PROGRESS_WRITE_INTERVAL_MS, assertAllowedFetchUrl, hashAndInspect, openAllowlistedStream } from "./native-model-store.service.js";
 
@@ -128,7 +128,7 @@ export interface NativeEngineIo {
 }
 
 export const defaultNativeEngineIo: NativeEngineIo = {
-  fetch: (url, init) => fetch(url, init),
+  fetch: egressFetch,
   assertEgress: async (url, label) => {
     await assertPublicEgressTarget(url, label);
   },

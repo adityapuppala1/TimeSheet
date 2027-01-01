@@ -56,7 +56,7 @@ async function memberNames(caller: BuddyCaller, access: BuddyAccess): Promise<st
 async function askerNow(id: string): Promise<AiAsker> {
   const user = await prisma.user.findUnique({ where: { id }, select: { status: true, deletedAt: true, accountType: true, isAgent: true, role: { select: { name: true, permissions: { select: { permission: { select: { key: true } } } } } } } });
   if (!user || user.deletedAt || user.status !== "ACTIVE") throw new AppError(401, "Invalid session");
-  const access = await accessOf(user.role.name, user.role.permissions.map((row) => row.permission.key));
+  const access = await accessOf(user.role.name, user.role.permissions.map((row) => row.permission.key), false, user.accountType);
   return { id, role: user.role.name, accountType: user.accountType, isAgent: user.isAgent, permissions: access.permissions, deniedModules: access.deniedModules };
 }
 function assertMayMakeTickets(user: AiAsker): void {

@@ -722,7 +722,7 @@ userRouter.post(
       body: z.object({
         name: z.string().min(2),
         email: z.string().email(),
-        role: z.string(),
+        role: z.enum(roles),
         // Every role this account may hold/switch into — SUPER_ADMIN-only (checked in the
         // handler, since USERS_MANAGE alone also covers ADMIN). Omitted (the common case): the
         // account gets exactly the one `role` above, matching this route's pre-multi-role
@@ -1125,7 +1125,7 @@ const patchSchema = z.object({
     status: z.enum(["ACTIVE", "INACTIVE", "PENDING_VERIFICATION"]).optional(),
     // Super admins only, EMPLOYEE <-> EXTERNAL only (account-type.service.ts). Re-sending the stored value is no change.
     accountType: z.enum(accountTypes).optional(),
-    role: z.string().optional(),
+    role: z.enum(roles).optional(),
     // SUPER_ADMIN-only (checked in the handler) — every role this account may hold/switch into.
     // Omitted: the plain `role` field above means "exactly this one role", same as before this
     // existed — only this array can produce more than one held role.

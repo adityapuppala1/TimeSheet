@@ -39,6 +39,7 @@ import { workDayOf, workHoursRulesOf, workTotals, workWeeks, type WorkDay, type 
 import { findLeaveInRange } from "./attendance-punch.service.js";
 import { halfLabel } from "./leave-calc.js";
 import { getAttendanceSettings } from "./attendance-settings.service.js";
+import { moveDayKey } from "../utils/day-key.js";
 import {
   groupOf,
   ORG_SELECT,
@@ -117,8 +118,8 @@ function dayStart(dateKey: string): Date {
   return new Date(`${dateKey}T00:00:00Z`);
 }
 
-function addDays(dateKey: string, days: number): string {
-  return new Date(dayStart(dateKey).getTime() + days * DAY_MS).toISOString().slice(0, 10);
+export function addDays(dateKey: string, days: number): string {
+  return moveDayKey(dateKey, days);
 }
 
 /**

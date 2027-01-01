@@ -100,6 +100,7 @@
  */
 import { Router } from "express";
 import { canViewHrms, permissions, type HrmsStatusView } from "@timesheet/shared";
+import { mediaSession } from "../services/hr-media/session.js";
 import { requireAuth } from "../middleware/auth.js";
 import { requireHrAccess, requireHrSettings } from "../middleware/hr-access.js";
 import { hasVisibleHrChangeRequests } from "../services/hr-change/hr-change.service.js";
@@ -155,6 +156,8 @@ export { requireHrAccess } from "../middleware/hr-access.js";
 export const hrmsRouter = Router();
 // Plan 8 R6: every /api/hr response is no-store, set BEFORE the auth gate, so its 401 and an unknown route's 404 carry it too.
 hrmsRouter.use(hrNoStore);
+// A picture or video in a page sends no sign-in header: whose session asks is in a cookie.
+hrmsRouter.use(mediaSession);
 hrmsRouter.use(requireAuth);
 
 hrmsRouter.get("/status", async (req, res) => {

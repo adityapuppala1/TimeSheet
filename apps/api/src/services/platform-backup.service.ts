@@ -218,7 +218,8 @@ export async function noteRestoredSignIn(dsn: string): Promise<void> {
   try {
     for (const what of ["SSO_GOOGLE", "SSO_MICROSOFT", "SSO_SAML", "SSO_LDAP"] as const) await noteSignIn(db, NOBODY_KNOWN, what);
   } catch (error) {
-    if (!/SignInChange/.test(String((error as Error).message))) throw error;
+    // Some servers keep and report table names in lower case.
+    if (!/SignInChange/i.test(String((error as Error).message))) throw error;
   } finally {
     await db.$disconnect();
   }

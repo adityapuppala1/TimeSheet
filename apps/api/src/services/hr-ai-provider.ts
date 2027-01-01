@@ -19,7 +19,7 @@ const SETTINGS_ID = "global";
 const HR_AI_PROVIDER = "HR_AI_PROVIDER";
 
 /** Every other HR feature's name starts with "hr_". */
-const NAMED_HR_FEATURES: ReadonlySet<string> = new Set(["attendance_insights", "attendance_weekly_summary", "celebration_messages", "company_policy_draft", "face_review_summary", "face_policy_copilot"]);
+const NAMED_HR_FEATURES: ReadonlySet<string> = new Set(["attendance_insights", "attendance_weekly_summary", "celebration_messages", "holiday_welcome_design", "company_policy_draft", "face_review_summary", "face_policy_copilot"]);
 /** Text from Buddy Chat goes to the provider chosen for HR data as well: people write about themselves and each other there. */
 export const isBuddyAiFeature = (feature: string): boolean => feature.startsWith("buddy_");
 export const isHrDataFeature = (feature: string): boolean => feature.startsWith("hr_") || isBuddyAiFeature(feature) || NAMED_HR_FEATURES.has(feature);

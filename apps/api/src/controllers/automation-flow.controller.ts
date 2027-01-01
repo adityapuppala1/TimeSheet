@@ -33,6 +33,7 @@ import {
   simulateFlow,
   updateFlow
 } from "../services/automation-flow.service.js";
+import { isOutsider } from "../services/external-access.js";
 import { resumeFlowRun, startFlowRun } from "../services/automation-dispatch.service.js";
 import { listCapabilityCatalogue } from "../services/agent-profile.service.js";
 import { DOMAIN_EVENTS } from "../services/domain-events.js";
@@ -191,6 +192,18 @@ automationFlowRouter.get("/runs", requirePermission(permissions.TICKETS_VIEW), v
   res.json(runs);
 });
 
+/** The steps waiting for the person who asks, with what the decision needs and no more. For whoever was named, so no permission key. */
+automationFlowRouter.get("/waiting", async (req, res) => {
+  await assertStudioAllowed();
+  const runs = await prisma.automationFlowRun.findMany({
+    where: { status: "WAITING", awaitingUserId: req.user!.id },
+    orderBy: { startedAt: "asc" },
+    take: 50,
+    select: { id: true, subjectLabel: true, startedAt: true, awaitingOrder: true, flow: { select: { name: true, emoji: true } } }
+  });
+  res.json(runs);
+});
+
 /**
  * Approve or decline at a gate.
  *
@@ -203,6 +216,10 @@ const decisionSchema = z.object({ body: z.object({ approved: z.boolean() }).stri
 automationFlowRouter.post("/runs/:runId/decision", validate(decisionSchema), async (req, res) => {
   await assertStudioAllowed();
   const { approved } = req.body as z.infer<typeof decisionSchema>["body"];
+  const { id: me, role, accountType } = req.user!;
+  // A step without a name is for the company's own people to clear.
+  const named = !isOutsider(role, accountType) || (await prisma.automationFlowRun.count({ where: { id: String(req.params.runId), awaitingUserId: me } })) > 0;
+  if (!named) throw new AppError(403, "Somebody else was asked to approve this.");
   await resumeFlowRun(String(req.params.runId), req.user!.id, approved);
   res.status(204).end();
 });

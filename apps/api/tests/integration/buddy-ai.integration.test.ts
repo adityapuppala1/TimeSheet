@@ -543,6 +543,8 @@ describe("how much", () => {
 });
 
 /** Every column of the workspace's database that can hold text, looked through for a word. */
+/** Some servers keep the names of tables in lower case. */
+const lower = (names: string[]) => names.map((name) => name.toLowerCase());
 async function rowsHolding(word: string): Promise<string[]> {
   const columns = await tenant.$queryRaw<{ t: string; c: string }[]>`
     SELECT TABLE_NAME AS t, COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND DATA_TYPE IN ('char','varchar','text','tinytext','mediumtext','longtext','json','blob','mediumblob','longblob','varbinary','binary')`;
@@ -577,7 +579,7 @@ describe("nothing of it is kept", () => {
 
     // The looking itself works: a word that is there is found.
     expect(await rowsHolding("ana-nowhere-else")).toEqual([]);
-    expect(await rowsHolding("buddy_translate")).toEqual(expect.arrayContaining(["AIUsageLog.feature", "AIInteraction.feature"]));
+    expect(lower(await rowsHolding("buddy_translate"))).toEqual(expect.arrayContaining(["aiusagelog.feature", "aiinteraction.feature"]));
     expect(await rowsHolding(MARKER)).toEqual([]);
     for (const { messages } of asked()) expect(await rowsHolding(createHash("sha256").update(messages[0].content).digest("hex"))).toEqual([]);
     expect(lines.join("\n")).not.toContain(MARKER);
@@ -592,7 +594,7 @@ describe("nothing of it is kept", () => {
   it("the looking finds what is there: the text of another feature, in the table and in a log line", async () => {
     const OTHER = "marker-otterlamp";
     await inOrg(() => logAIUsage({ feature: "triage", model: "m", provider: "Anthropic", inputTokens: 1, outputTokens: 1, prompt: `Ask ${OTHER}`, output: `Say ${OTHER}`, params: { text: OTHER } }));
-    expect((await rowsHolding(OTHER)).sort()).toEqual(["AIInteraction.outputText", "AIInteraction.paramsJson", "AIInteraction.promptText"]);
+    expect(lower(await rowsHolding(OTHER)).sort()).toEqual(["aiinteraction.outputtext", "aiinteraction.paramsjson", "aiinteraction.prompttext"]);
     console.warn("a line", new Error(OTHER), { deep: { text: OTHER } });
     expect(lines.join("\n")).toContain(OTHER);
     expect(lines.join("\n")).not.toContain(MARKER);

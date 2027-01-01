@@ -248,11 +248,12 @@ describe("a person's own data", () => {
     await call("ana", "post", `/chats/${team}/leave`, { newOwnerId: ids.ben }).expect(200);
     const file = await inOrg(() => buddyForExport("self", ids.ana));
     expect(file.note).toBeNull();
-    expect(file.rows.map((r) => [r.chat, r.kind, r.text])).toEqual([[`Group ${team}`, "Message", "Mine in the group"], [`Chat with one person ${pair}`, "Draft, not sent", "Half a thought"]]);
+    expect(file.rows.map((r) => [r.chat, r.kind, r.text])).toEqual([[`Group ${team}`, "Message", "Mine in the group"], [`Chat with one person ${pair}`, "Draft, not sent", "Half a thought"], [null, "Rules accepted", "The rules of Buddy Chat, version 1"]]);
     expect(JSON.stringify(file)).not.toMatch(/Not mine|Secret name|Ben/);
     const hr = await inOrg(() => buddyForExport("hr", ids.ana));
     expect(hr.rows).toEqual([]);
     expect(hr.note).toContain("never included");
+    await tenant.buddyRulesAccepted.deleteMany({ where: { userId: ids.zed } });
     expect(await inOrg(() => buddyForExport("self", ids.zed))).toEqual({ rows: [], note: null });
   });
 

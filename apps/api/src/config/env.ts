@@ -23,7 +23,7 @@ import { fileStorageConfigProblem } from "./file-storage-config.js";
 import { buddyKeyRingProblem } from "./buddy-key-ring.js";
 import { privateTrialProblem } from "./buddy-private-trial.js";
 import { pushContactProblem, pushKeyBootProblem } from "./push-key.js";
-import { weatherContactProblem, weatherUrlProblem } from "./weather.js";
+import { weatherKeyProblem, weatherPairProblem, weatherUrlProblem } from "./weather.js";
 import { hrKeyRingProblem } from "./hr-key-ring.js";
 import { zonedParts } from "../utils/recipient-time.js";
 
@@ -223,10 +223,16 @@ const schema = z.object({
   WEB_PUSH_CONTACT: z.string().default(""),
   /** For a trial with a push service of one's own, such as http://127.0.0.1:9999. Ignored in production. */
   WEB_PUSH_TEST_ORIGIN: z.string().default(""),
-  /** Whom the weather service writes to about this server: an email address or an https:// website, and a real one. Empty: no weather anywhere. */
+  /** Whom the weather service can write to about this server: an e-mail address or a website. Empty: APP_BASE_URL (config/weather.ts). */
   WEATHER_CONTACT: z.string().default(""),
-  /** Another address of the same forecast, such as a cache of one's own. Empty: MET Norway (config/weather.ts). */
+  /** The key of a paid plan at Open-Meteo, which is asked then. Empty: the Norwegian Meteorological Institute, free for business use too. */
+  WEATHER_API_KEY: z.string().default(""),
+  /** Another address of the same forecast, such as a server of one's own. Empty: the service's. */
   WEATHER_API_URL: z.string().default(""),
+  /** "false" or "0": no rough place from the internet address for people whose device gives no position. true, false, 1, 0 or empty. */
+  WEATHER_IP_LOOKUP: z.string().default("true"),
+  /** Another address of the same lookup, for a trial or a test. Empty: GeoJS. */
+  WEATHER_IP_URL: z.string().default(""),
   /** "false" removes the service worker from every browser that comes by, and with it the offline page and pushes. Only for an emergency. */
   SERVICE_WORKER_ENABLED: z
     .string()
@@ -623,7 +629,12 @@ const schema = z.object({
   if (pushProblem) ctx.addIssue({ code: "custom", path: ["WEB_PUSH_PRIVATE_KEY"], message: pushProblem });
   const contactProblem = pushContactProblem(value.WEB_PUSH_CONTACT);
   if (contactProblem) ctx.addIssue({ code: "custom", path: ["WEB_PUSH_CONTACT"], message: contactProblem });
-  const weatherProblems = { WEATHER_CONTACT: weatherContactProblem(value.WEATHER_CONTACT), WEATHER_API_URL: weatherUrlProblem(value.WEATHER_API_URL) };
+  const weatherProblems = {
+    WEATHER_API_KEY: weatherKeyProblem(value.WEATHER_API_KEY),
+    WEATHER_API_URL: weatherUrlProblem(value.WEATHER_API_URL) ?? weatherPairProblem(value.WEATHER_API_URL, value.WEATHER_API_KEY),
+    WEATHER_IP_URL: weatherUrlProblem(value.WEATHER_IP_URL, "WEATHER_IP_URL")
+  };
+  if (!["", "true", "false", "1", "0"].includes(value.WEATHER_IP_LOOKUP.trim().toLowerCase())) ctx.addIssue({ code: "custom", path: ["WEATHER_IP_LOOKUP"], message: "WEATHER_IP_LOOKUP is true, false, 1 or 0." });
   for (const [name, message] of Object.entries(weatherProblems)) if (message) ctx.addIssue({ code: "custom", path: [name], message });
   // Storage phase C: a remote driver without its bucket/container or credentials refuses to boot
   // rather than failing on the first upload. The message names variables, never values.

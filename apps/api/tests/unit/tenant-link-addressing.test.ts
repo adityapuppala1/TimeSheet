@@ -40,6 +40,7 @@ const ALLOWED: Record<string, string> = {
   "config/origins.ts": "the CORS allow-list is about the deployment's own origin",
   "server.ts": "prints the boot-time configuration report",
   "services/push/keys.ts": "whom a push service writes to about this server, once for the whole deployment; no link for a person",
+  "services/weather/met.ts": "whom the weather service writes to about this server, in the User-Agent; no link for a person",
 
   "services/workspace-directory.service.ts": "defines workspaceUrlForSlug and tenantBaseUrl — the fallback lives here",
 

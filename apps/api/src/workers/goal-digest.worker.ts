@@ -20,6 +20,7 @@
 import cron from "node-cron";
 import { prisma } from "../config/prisma.js";
 import { measureGoal, type GoalMeasurement } from "../services/goal-progress.service.js";
+import { visibleGoalIds } from "../services/project-only.js";
 import { templates } from "../services/mail-templates.js";
 import { dispatchNotification } from "../services/notify.service.js";
 import { isPlanningCapabilityAllowed } from "../services/plan-limits.service.js";
@@ -64,6 +65,25 @@ function describe(goal: { title: string; endDate: Date | null }, measurement: Go
   return null;
 }
 
+interface GoalOwner {
+  id: string;
+  accountType: string;
+  role: { name: string };
+  userRoles: { role: { name: string } }[];
+}
+
+/** Whether an owner can open the goal in a role they hold: an external account only those of its projects. Read once per owner. */
+function goalReaders() {
+  const known = new Map<string, Promise<Set<string> | null>>();
+  return async (owner: GoalOwner, goalId: string): Promise<boolean> => {
+    const roles = [owner.role.name, ...owner.userRoles.map((r) => r.role.name)];
+    const role = roles.find((name) => name !== "EMPLOYEE") ?? "EMPLOYEE";
+    const visible = known.get(owner.id) ?? visibleGoalIds({ id: owner.id, role, accountType: owner.accountType });
+    known.set(owner.id, visible);
+    return (await visible)?.has(goalId) ?? true;
+  };
+}
+
 /** One workspace's digest. Exported for its own test — the interesting part is WHICH goals earn a line,
  *  and that is decidable without a scheduler. */
 export async function sendGoalDigests(now: Date = new Date()): Promise<number> {
@@ -83,14 +103,16 @@ export async function sendGoalDigests(now: Date = new Date()): Promise<number> {
       endDate: true,
       targetValue: true,
       manualProgressPct: true,
-      owner: { select: { id: true, name: true, status: true, deletedAt: true, isAgent: true } }
+      owner: { select: { id: true, name: true, status: true, deletedAt: true, isAgent: true, accountType: true, role: { select: { name: true } }, userRoles: { select: { role: { select: { name: true } } } } } }
     }
   });
 
   const byOwner = new Map<string, GoalLine[]>();
+  const canOpen = goalReaders();
   for (const goal of goals) {
     // An owner who has left, or an agent identity that cannot read mail, is not somebody to write to.
     if (!goal.owner || goal.owner.deletedAt || goal.owner.status !== "ACTIVE" || goal.owner.isAgent) continue;
+    if (!(await canOpen(goal.owner, goal.id))) continue;
 
     const measurement = await measureGoal(goal, now);
     const text = describe(goal, measurement, now);

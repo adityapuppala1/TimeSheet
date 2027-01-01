@@ -14,6 +14,7 @@ import { optInHoliday, optOutHoliday } from "../services/holiday-opt-in.service.
 import { Router } from "express";
 import { calendarMonth, getMyCelebrationProfile, listCelebrations, myCelebrationsBody, updateMyCelebrationProfile } from "../services/celebrations.service.js";
 import { deleteWish, getCelebrationsMonthPage, getCelebrationsPage, listWishes, occasionQuery, postWish, wishBody } from "../services/celebrations-page.service.js";
+import { getMyDay } from "../services/my-day.service.js";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { aiRateLimit } from "../middleware/ai-rate-limit.js";
@@ -89,6 +90,12 @@ attendanceRouter.get("/celebrations", requireAuth, async (req, res) => {
     return;
   }
   res.json(await listCelebrations(actorOf(req), new Date(), "week"));
+});
+
+// The phone Home (my-day.service.ts): the person's own birthday or work anniversary, nobody else's, and today's holiday. Open to every role:
+// one without Celebrations gets the holiday only, so the service needs what the role has lost.
+attendanceRouter.get("/celebrations/my-day", requireAuth, async (req, res) => {
+  res.json(await getMyDay({ ...actorOf(req), deniedModules: req.user!.deniedModules }, new Date()));
 });
 
 // The Celebrations calendar: one month (YYYY-MM, 12 months either way). Same people and fields; no notes are written.

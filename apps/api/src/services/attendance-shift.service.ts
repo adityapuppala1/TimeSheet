@@ -16,6 +16,7 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../config/prisma.js";
+import { dayKeySchema } from "../utils/day-key.js";
 import { zonedWallTimeToUtc } from "../utils/recipient-time.js";
 import { shiftExpectedMinutes, weekdayOfDateKey, workDateKeyFor, type ShiftWindow } from "./attendance-day-status.js";
 import { loadPublishedDays, ROSTER_SHIFT_ID, type PublishedDay, type RosterRead, type RosterSettings } from "./attendance-roster/published-days.js";
@@ -48,7 +49,7 @@ export const shiftBody = z
   .strict()
   .refine((s) => s.startMinute !== s.endMinute, { message: "A shift must not start and end at the same minute." });
 
-const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const dateKey = dayKeySchema();
 
 export const shiftAssignmentBody = z
   .object({

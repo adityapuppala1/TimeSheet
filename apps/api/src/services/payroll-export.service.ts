@@ -62,7 +62,7 @@
  * name, email, department, designation and joining date are the only personal columns.
  */
 import type { Prisma } from "@prisma/client";
-import type { HrPayrollPersonStatus } from "@timesheet/shared";
+import { isRealMonth, type HrPayrollPersonStatus } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
@@ -263,7 +263,7 @@ export interface PayrollRegister {
 
 /** Pure: "2026-11" → first and last day. */
 export function monthRange(month: string): { from: string; to: string } {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new AppError(422, "Pass month as YYYY-MM.");
+  if (!isRealMonth(month)) throw new AppError(422, "Pass month as YYYY-MM.");
   const [y, m] = month.split("-").map(Number);
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return { from: `${month}-01`, to: `${month}-${String(last).padStart(2, "0")}` };

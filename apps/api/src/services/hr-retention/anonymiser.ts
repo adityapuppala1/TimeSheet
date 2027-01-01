@@ -235,6 +235,7 @@ export const HR_ANONYMISER_HANDLES: Readonly<Record<string, string>> = Object.fr
   "HrLearningCertificate.*": "row deleted by eraseLearningTx",
   "HrLearningSuggestion.*": "row deleted by eraseLearningTx",
   "HrLearningAuthor.*": "row deleted by eraseLearningTx",
+  "HrTextMention.*": "row deleted by eraseMentionTx, and the id in the text replaced",
   "HrSalaryEntry.*": "row deleted by eraseSalaryTx",
   "HrSalaryItem.detailsEnc": "nulled by eraseSalaryTx",
   "HrSalaryMovement.amountsEnc": "nulled by eraseSalaryTx",

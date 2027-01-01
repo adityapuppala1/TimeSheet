@@ -21,6 +21,7 @@ import { env } from "../config/env.js";
 import { verifyAccessToken } from "../utils/security.js";
 import { ADDRESS_TIMES_THE_GENERAL_ONE, isBuddyLivePath } from "./buddy-live-allowance.js";
 import { AppError } from "./error.js";
+import { asksForMediaFile } from "../services/hr-media/core.js";
 
 const MINUTE = 60_000;
 
@@ -59,7 +60,12 @@ export function personOrAddress(req: Request): string {
 
 /** For everything that Buddy Chat's own allowance does not count. */
 export const addressCeiling = rateLimit({ windowMs: MINUTE, limit: env.RATE_LIMIT_PER_MINUTE * ADDRESS_TIMES_THE_GENERAL_ONE, standardHeaders: true, skip: (req) => isBuddyLivePath(req.path), keyGenerator: byAddress });
-export const generalAllowance = rateLimit({ windowMs: MINUTE, limit: env.RATE_LIMIT_PER_MINUTE, standardHeaders: true, skip: (req) => isBuddyLivePath(req.path), keyGenerator: personOrAddress });
+/**
+ * Not for the pictures and videos of hr-media: an <img> sends no token, so an office that opens one announcement would use up what it needs to sign in. They
+ * count in addressCeiling, and for each person in the route itself (controllers/hr-media-routes.ts).
+ */
+const notInGeneral = (req: Request): boolean => isBuddyLivePath(req.path) || asksForMediaFile(req.method, req.path);
+export const generalAllowance = rateLimit({ windowMs: MINUTE, limit: env.RATE_LIMIT_PER_MINUTE, standardHeaders: true, skip: notInGeneral, keyGenerator: personOrAddress });
 
 /** One allowance of its own for each person, or for the address when nobody is signed in. */
 export const allowanceEach = (limit: number): RequestHandler => rateLimit({ windowMs: MINUTE, limit, standardHeaders: true, keyGenerator: personOrAddress });

@@ -90,6 +90,7 @@ import {
   hrStrictObject,
   permissions
 } from "@timesheet/shared";
+import { dayKeySchema } from "../utils/day-key.js";
 import { AppError } from "../middleware/error.js";
 import { requireHrAccess } from "../middleware/hr-access.js";
 import {
@@ -160,7 +161,7 @@ const typesQuery = hrStrictObject({ includeArchived: z.enum(["true", "false"], "
 const personListQuery = hrStrictObject({ includeDeleted: z.enum(["true", "false"], "Choose whether to include deleted documents.").optional() });
 /** A new version's fields: the upload's, minus the type (the document's own is used). */
 const versionFieldsSchema = hrStrictObject({
-  expiresOn: z.string("Enter a valid date (YYYY-MM-DD).").regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a valid date (YYYY-MM-DD).").optional(),
+  expiresOn: dayKeySchema("Enter a valid date (YYYY-MM-DD).").optional(),
   maskedCopyConfirmed: z.literal("true", "Confirm that the copy is masked.").optional()
 });
 const archiveBody = hrStrictObject({ archived: z.boolean("Choose whether the type is archived.") });

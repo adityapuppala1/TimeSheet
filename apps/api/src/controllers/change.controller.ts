@@ -78,7 +78,7 @@ import {
 } from "../services/change-transition.service.js";
 import { assertTicketVisible, computeTicketDueDate, getGlobalTicketSettings, issueTicketKey, ticketProjectScope } from "../services/ticket.service.js";
 import { CSV_EOL, UTF8_BOM, csvCell } from "../utils/csv.js";
-import PDFDocument from "pdfkit";
+import { renderPdf } from "../utils/send-safely.js";
 import { buildChangeWorkbook, renderChangeRegisterPdf } from "../services/change-export.service.js";
 import { buildChangeContext } from "../services/change-context.service.js";
 import {
@@ -471,19 +471,13 @@ changeRouter.get("/export.xlsx", async (req, res) => {
 changeRouter.get("/export.pdf", async (req, res) => {
   await assertChangeManagementEnabled();
   const rows = await loadExportRows(req);
-  setExportHeaders(res, rows, `changes-${exportStamp()}.pdf`, "application/pdf");
 
   // Landscape: ten columns of register do not fit portrait, and a register that wraps is one nobody
   // reads. `bufferPages` is what makes "Page N of M" possible.
-  const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 36, bufferPages: true });
-  doc.pipe(res);
-  renderChangeRegisterPdf(doc, rows, {
-    generatedBy: req.user!.name,
-    workspace: requireTenantContext().orgSlug,
-    truncated: rows.length >= EXPORT_ROW_CAP,
-    rowCap: EXPORT_ROW_CAP
-  });
-  doc.end();
+  const about = { generatedBy: req.user!.name, workspace: requireTenantContext().orgSlug, truncated: rows.length >= EXPORT_ROW_CAP, rowCap: EXPORT_ROW_CAP };
+  const pdf = await renderPdf({ size: "A4", layout: "landscape", margin: 36, bufferPages: true }, (doc) => renderChangeRegisterPdf(doc, rows, about));
+  setExportHeaders(res, rows, `changes-${exportStamp()}.pdf`, "application/pdf");
+  res.send(pdf);
 });
 
 changeRouter.get("/:id", async (req, res) => {

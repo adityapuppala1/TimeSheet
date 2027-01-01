@@ -8,16 +8,13 @@ import { z } from "zod";
 import type { HrOrgPerson } from "./hrms-organisation.js";
 import { hrSalaryAccountsSchema } from "./hrms-salary-outputs.js";
 import type { HrSalarySettlementPart } from "./hrms-salary-settlement.js";
+import { isRealDay } from "./days.js";
 
 const id = z.string().min(1).max(191);
 const seen = z.number().int().min(1);
 const seenOrNew = z.number().int().min(0);
 const required = (message: string, max: number) => z.string().trim().min(1, message).max(max, `Keep this to ${max} characters or fewer.`);
 const optional = (max: number) => z.string().trim().max(max, `Keep this to ${max} characters or fewer.`);
-const isRealDay = (text: string) => {
-  const at = new Date(`${text}T00:00:00.000Z`);
-  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === text;
-};
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.").refine(isRealDay, "Choose a date.");
 const month = z.string().regex(/^2\d{3}-(0[1-9]|1[0-2])$/, "Choose a month.");
 const amount = z.string().regex(/^\d{1,11}(\.\d{1,2})?$/, "Enter an amount like 25000 or 1250.50.");

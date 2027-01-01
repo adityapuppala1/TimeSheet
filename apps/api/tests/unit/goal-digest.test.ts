@@ -24,7 +24,7 @@ vi.mock("../../src/services/plan-limits.service.js", () => ({
 const { sendGoalDigests } = await import("../../src/workers/goal-digest.worker.js");
 
 const NOW = new Date("2026-08-18T08:00:00.000Z");
-const owner = { id: "u-1", name: "Priya Raman", status: "ACTIVE", deletedAt: null, isAgent: false };
+const owner = { id: "u-1", name: "Priya Raman", status: "ACTIVE", deletedAt: null, isAgent: false, accountType: "EMPLOYEE", role: { name: "EMPLOYEE" }, userRoles: [] };
 
 const goal = (over: Record<string, unknown> = {}) => ({
   id: "g-1",

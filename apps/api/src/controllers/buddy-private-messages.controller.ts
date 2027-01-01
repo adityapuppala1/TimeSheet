@@ -11,7 +11,7 @@
  */
 import { BUDDY_PRIVATE_LIMITS } from "@timesheet/shared";
 import { Router } from "express";
-import { answerPrivate, privateReader, privateWriter } from "../middleware/buddy-private-door.js";
+import { answerPrivate, privatePoster, privateReader } from "../middleware/buddy-private-door.js";
 import { buddyAllowance, buddyBrowserAllowance } from "../middleware/buddy-live-allowance.js";
 import { listPrivateChats, openPrivateChat, privateChatId } from "../services/buddy/private/chats.js";
 import { confirmReceived, readInbox } from "../services/buddy/private/inbox.js";
@@ -24,9 +24,9 @@ const inboxLimit = buddyBrowserAllowance("buddy-private-inbox", BUDDY_PRIVATE_LI
 const receivedLimit = buddyBrowserAllowance("buddy-private-received", BUDDY_PRIVATE_LIMITS.inboxPerMinute);
 
 buddyPrivateMessagesRouter.get("/chats", buddyPrivateChatsLimit, async (_req, res) => answerPrivate(res, await listPrivateChats(privateReader(res))));
-buddyPrivateMessagesRouter.post("/chats", buddyPrivateChatsLimit, async (req, res) => answerPrivate(res, await openPrivateChat(privateWriter(res), req.body ?? {})));
+buddyPrivateMessagesRouter.post("/chats", buddyPrivateChatsLimit, async (req, res) => answerPrivate(res, await openPrivateChat(await privatePoster(res), req.body ?? {})));
 // 201 for a repeated one as well: it is the first answer.
-buddyPrivateMessagesRouter.post("/chats/:chatId/messages", async (req, res) => answerPrivate(res, await sendPrivate(privateWriter(res), privateChatId(String(req.params.chatId)), req.body ?? {}), 201));
+buddyPrivateMessagesRouter.post("/chats/:chatId/messages", async (req, res) => answerPrivate(res, await sendPrivate(await privatePoster(res), privateChatId(String(req.params.chatId)), req.body ?? {}), 201));
 buddyPrivateMessagesRouter.get("/inbox", inboxLimit, async (req, res) => answerPrivate(res, await readInbox(privateReader(res), req.query)));
 buddyPrivateMessagesRouter.post("/inbox/received", receivedLimit, async (req, res) => {
   await confirmReceived(privateReader(res), req.body ?? {});

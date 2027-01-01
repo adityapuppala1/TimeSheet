@@ -42,6 +42,11 @@ export const BUDDY_EXPORT_HR_NOTE = "Chat messages are never included in this fi
 const NOT_READABLE = "Some messages could not be opened on this server and are left out.";
 const OUTSIDE_HOURS_WORDS: Record<BuddyOutsideHours, string> = { WORKSPACE: "as the workspace says", HOLD: "no", SEND: "yes" };
 
+async function rulesForExport(userId: string): Promise<ExportRow[]> {
+  const row = await prisma.buddyRulesAccepted.findUnique({ where: { userId } });
+  return row ? [{ chat: null, kind: "Rules accepted", sentAt: row.acceptedAt.toISOString(), editedAt: null, text: `The rules of Buddy Chat, version ${row.version}` }] : [];
+}
+
 /** What the person chose, in one row. Nothing when they never changed anything. */
 async function choicesForExport(userId: string): Promise<ExportRow[]> {
   const row = await prisma.buddyPersonChoice.findUnique({ where: { userId } });
@@ -60,7 +65,7 @@ export async function buddyForExport(edition: "self" | "hr", userId: string): Pr
     const investigations = ended === 1 ? "investigation" : "investigations";
     return { rows: [], note: ended === 0 ? BUDDY_EXPORT_HR_NOTE : `${BUDDY_EXPORT_HR_NOTE} Named in ${ended} ended ${investigations}.` };
   }
-  const [privately, chats, chosen] = await Promise.all([privateForExport(userId), prisma.buddyChat.findMany({ where: { members: { some: { userId } }, wrappedKey: { not: null } }, select: { id: true, kind: true, wrappedKey: true } }), choicesForExport(userId)]);
+  const [privately, chats, chosen] = await Promise.all([privateForExport(userId), prisma.buddyChat.findMany({ where: { members: { some: { userId } }, wrappedKey: { not: null } }, select: { id: true, kind: true, wrappedKey: true } }), Promise.all([rulesForExport(userId), choicesForExport(userId)]).then((rows) => rows.flat())]);
   const chatId = { in: chats.map((c) => c.id) };
   const [messages, drafts, pending, uploads] = await Promise.all([
     prisma.buddyMessage.findMany({ where: { chatId, senderId: userId, deletedAt: null }, orderBy: [{ sentAt: "desc" }, { chatId: "asc" }, { seq: "desc" }], take: EXPORT_MESSAGES + 1, select: { chatId: true, seq: true, id: true, threadSeq: true, sentAt: true, editedAt: true, bodyEnc: true } }),
@@ -120,13 +125,14 @@ const EVERYTHING = "all";
 
 export async function buddyEraseItems(db: Prisma.TransactionClient, userId: string): Promise<string[]> {
   const chatId = { in: await chatsOf(db, userId) };
-  const [message, reaction, draft, saved, contact, choice, mention, file, pending, pin, reports, investigations, privately] = await Promise.all([
+  const [message, reaction, draft, saved, contact, choice, rules, mention, file, pending, pin, reports, investigations, privately] = await Promise.all([
     db.buddyMessage.findFirst({ where: { chatId, senderId: userId, bodyEnc: { not: null } }, select: { seq: true } }),
     db.buddyReaction.findFirst({ where: { chatId, userId }, select: { seq: true } }),
     db.buddyDraft.findFirst({ where: { userId }, select: { chatId: true } }),
     db.buddySaved.findFirst({ where: { userId }, select: { seq: true } }),
     db.buddyContact.findFirst({ where: { OR: [{ userId }, { otherId: userId }] }, select: { userId: true } }),
     db.buddyPersonChoice.findUnique({ where: { userId }, select: { userId: true } }),
+    db.buddyRulesAccepted.findUnique({ where: { userId }, select: { userId: true } }),
     db.buddyMention.findFirst({ where: { userId }, select: { seq: true } }),
     db.buddyFile.findFirst({ where: { ownerId: userId }, select: { id: true } }),
     db.buddyPendingSend.findFirst({ where: { senderId: userId }, select: { id: true } }),
@@ -135,7 +141,7 @@ export async function buddyEraseItems(db: Prisma.TransactionClient, userId: stri
     hasInvestigationTraces(db, userId),
     hasPrivateTraces(db, userId)
   ]);
-  return message || reaction || draft || saved || contact || choice || mention || file || pending || pin || reports || investigations || privately ? [EVERYTHING] : [];
+  return message || reaction || draft || saved || contact || choice || rules || mention || file || pending || pin || reports || investigations || privately ? [EVERYTHING] : [];
 }
 
 const chatsOf = async (db: Prisma.TransactionClient, userId: string): Promise<number[]> => (await db.buddyChatMember.findMany({ where: { userId }, orderBy: { chatId: "asc" }, select: { chatId: true } })).map((m) => m.chatId);
@@ -199,6 +205,7 @@ export async function eraseBuddyTx(tx: Prisma.TransactionClient, userId: string,
   await tx.buddyContact.deleteMany({ where: { OR: [{ userId }, { otherId: userId }] } });
   await tx.buddyMention.deleteMany({ where: { userId } });
   await tx.buddyPersonChoice.deleteMany({ where: { userId } });
+  await tx.buddyRulesAccepted.deleteMany({ where: { userId } });
   // Their private chats come after all other chats, by id.
   const told = await erasePrivate(tx, userId, now);
   // After all chats: whoever reports a message holds its chat, so no report about them, and none of theirs, is stored behind this.

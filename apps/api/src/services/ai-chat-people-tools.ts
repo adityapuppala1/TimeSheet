@@ -15,7 +15,7 @@
  * leave reasons, decision notes, documents, regularization reasons or missed-day notes. Module off
  * (or a role the page refuses) answers as DATA, never a throw.
  */
-import { permissions } from "@timesheet/shared";
+import { isRealDay, permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../middleware/error.js";
 import { clip } from "./ai-chat-clip.js";
@@ -35,7 +35,6 @@ import { LOGGED_HOURS_WHERE } from "./workspace-metrics.js";
 import { platformWeekStart } from "../utils/date-window.js";
 import { hasModule } from "./module-access.service.js";
 
-const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
 const NL = "\n";
 
@@ -76,11 +75,11 @@ const mondayOf = (key: string) => addDays(key, -((new Date(`${key}T00:00:00Z`).g
 export function attendanceRange(args: Record<string, unknown>, today: string): { from: string; to: string } | string {
   const to = typeof args.to === "string" && args.to ? args.to : today;
   if (typeof args.from === "string" && args.from) return checkedRange(args.from, to);
-  return checkedRange(ISO.test(to) ? mondayOf(to) : to, to);
+  return checkedRange(isRealDay(to) ? mondayOf(to) : to, to);
 }
 
 function checkedRange(from: string, to: string): { from: string; to: string } | string {
-  if (!ISO.test(from) || !ISO.test(to) || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) return "Invalid dates — use YYYY-MM-DD.";
+  if (!isRealDay(from) || !isRealDay(to)) return "Invalid dates — use YYYY-MM-DD.";
   if (from > to) return "The from date is after the to date — swap them and ask again.";
   if ((Date.parse(to) - Date.parse(from)) / DAY_MS + 1 > MAX_GRID_DAYS) return `Ask for at most ${MAX_GRID_DAYS} days at a time.`;
   return { from, to };
@@ -203,7 +202,7 @@ export const AI_CHAT_PEOPLE_TOOLS: ReadonlyArray<AiChatTool> = [
     args: '{ "date"?: "YYYY-MM-DD" }',
     run: async (args, ctx) => {
       const date = typeof args.date === "string" && args.date ? args.date : await todayFor(ctx);
-      if (!ISO.test(date) || Number.isNaN(Date.parse(date))) return "Invalid date — use YYYY-MM-DD.";
+      if (!isRealDay(date)) return "Invalid date — use YYYY-MM-DD.";
       const on = await gated(assertAttendanceOn);
       if (isRefused(on)) return `Attendance is not available: ${on.refused}`;
       // No managerId from the model: the scope is the actor's, exactly as the page applies it.

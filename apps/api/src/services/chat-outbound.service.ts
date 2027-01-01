@@ -10,9 +10,12 @@
  * same caveat as this app's existing Google/Microsoft SSO integrations.
  */
 import { decryptSecret } from "../utils/encryption.js";
-import { assertPublicEgressTarget } from "../utils/egress.js";
+import { assertPublicEgressTarget, egressFetch } from "../utils/egress.js";
 import type { ChatIntegration } from "@prisma/client";
 import type { ParsedInboundChatMessage } from "./chat-intake.service.js";
+
+/** As for the other outgoing webhooks. */
+const SEND_TIMEOUT_MS = 5000;
 
 /**
  * The only hosts a Bot Framework reply may be sent to.
@@ -100,11 +103,14 @@ async function sendGoogleChatMessage(integration: ChatIntegration, text: string)
   // utils/egress.ts. A stored value whose DNS record has since moved to a private address is
   // caught here, which validating only in the settings schema could never do.
   await assertPublicEgressTarget(integration.googleChatWebhookUrl, "The Google Chat webhook URL");
-  const res = await fetch(integration.googleChatWebhookUrl, {
+  const res = await egressFetch(integration.googleChatWebhookUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=UTF-8" },
-    body: JSON.stringify({ text })
+    body: JSON.stringify({ text }),
+    signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
   });
+  // Nobody reads it, and unread it would keep the connection open.
+  await res.body?.cancel().catch(() => undefined);
   if (!res.ok) throw new Error(`Google Chat webhook post failed: HTTP ${res.status}`);
 }
 
@@ -139,11 +145,13 @@ async function sendTeamsMessage(integration: ChatIntegration, message: ParsedInb
   const token = await getTeamsAppToken(integration.teamsAppId, appPassword);
 
   const url = `${serviceUrl.toString().replace(/\/$/, "")}/v3/conversations/${encodeURIComponent(message.channelId)}/activities`;
-  const res = await fetch(url, {
+  const res = await egressFetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ type: "message", text })
+    body: JSON.stringify({ type: "message", text }),
+    signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
   });
+  await res.body?.cancel().catch(() => undefined);
   if (!res.ok) throw new Error(`Bot Framework activity post failed: HTTP ${res.status}`);
 }
 

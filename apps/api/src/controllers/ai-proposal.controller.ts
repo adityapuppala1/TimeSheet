@@ -20,6 +20,7 @@ import { prisma } from "../config/prisma.js";
 import { aiRateLimit } from "../middleware/ai-rate-limit.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { dayKeySchema, reportMomentSchema } from "../utils/day-key.js";
 import { validate } from "../middleware/validate.js";
 import { applyProposal, createProposal, undoProposal, type DraftChange } from "../services/ai-proposal.service.js";
 import { proposeAssignmentRebalance } from "../services/ai-rebalance.service.js";
@@ -370,8 +371,8 @@ aiProposalRouter.post(
       body: z
         .object({
           projectId: z.string().uuid(),
-          from: z.coerce.date(),
-          to: z.coerce.date()
+          from: reportMomentSchema,
+          to: reportMomentSchema
         })
         .strict()
         .refine((b) => b.to > b.from, { message: "The window must end after it starts." })
@@ -383,8 +384,9 @@ aiProposalRouter.post(
 
     const outcome = await proposeAssignmentRebalance({
       projectId: String(req.body.projectId),
-      from: req.body.from as Date,
-      to: req.body.to as Date,
+      // validate() keeps only the verdict: these are still the text that was sent.
+      from: new Date(req.body.from),
+      to: new Date(req.body.to),
       requestedById: req.user!.id
     });
 
@@ -455,7 +457,7 @@ aiProposalRouter.post(
         .object({
           blueprintId: z.string().uuid(),
           projectId: z.string().uuid(),
-          startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "startDate must be YYYY-MM-DD")
+          startDate: dayKeySchema("startDate must be YYYY-MM-DD")
         })
         .strict()
     })

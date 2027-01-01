@@ -520,7 +520,7 @@ describe("a sticker", () => {
     const report: BuddyReportView = (await call("dev", "get", `/reports/${id}`).expect(200)).body;
     expect(JSON.stringify(report.message)).toContain("Sticker: High five");
     const { rows } = await inOrg(() => buddyForExport("self", ids.ana));
-    expect(rows.map((row) => row.text)).toEqual(["Sticker: High five"]);
+    expect(rows.filter((row) => row.kind !== "Rules accepted").map((row) => row.text)).toEqual(["Sticker: High five"]);
   });
   it("says 'Sent a sticker' in a notice, where text may be shown", async () => {
     const chatId = await direct("ana", "ben");
@@ -538,7 +538,7 @@ describe("what somebody chose about themselves", () => {
   it("is in their own download, also without a chat, not in HR's, and goes when they are erased", async () => {
     await choose("zed", { hideReads: true, hideStatus: true });
     const { rows } = await inOrg(() => buddyForExport("self", ids.zed));
-    expect(rows).toEqual([{ chat: null, kind: "Your choices", sentAt: null, editedAt: expect.any(String), text: "Notices about messages: yes; Text in notices: no; Notices outside working hours: as the workspace says; Email about missed mentions: yes; Hide what I have read: yes; Hide my status: yes" }]);
+    expect(rows.filter((row) => row.kind !== "Rules accepted")).toEqual([{ chat: null, kind: "Your choices", sentAt: null, editedAt: expect.any(String), text: "Notices about messages: yes; Text in notices: no; Notices outside working hours: as the workspace says; Email about missed mentions: yes; Hide what I have read: yes; Hide my status: yes" }]);
     expect((await inOrg(() => buddyForExport("hr", ids.zed))).rows).toEqual([]);
     expect(await tenant.$transaction((tx) => buddyEraseItems(tx, ids.zed))).toHaveLength(1);
     await inOrg(() => tenant.$transaction((tx) => eraseBuddyTx(tx, ids.zed, new Date())));

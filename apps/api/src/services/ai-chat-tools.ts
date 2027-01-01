@@ -23,11 +23,12 @@
  *
  * WHO CALLS THIS: `ai.service.ts#askWorkspaceChat`, one tool per loop step.
  */
-import { permissions, searchHelpArticles, type RoleName } from "@timesheet/shared";
+import { isRealDay, permissions, searchHelpArticles, type RoleName } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { PERSON_WHERE } from "./people-visibility.service.js";
 import { ticketProjectScope } from "./ticket.service.js";
 import { assertGoalsEnabled } from "./planning.service.js";
+import { goalWhere } from "./project-only.js";
 import { clip } from "./ai-chat-clip.js";
 import { AI_CHAT_ADMIN_TOOLS } from "./ai-chat-admin-tools.js";
 import { AI_CHAT_ENTITY_TOOLS } from "./ai-chat-entity-tools.js";
@@ -78,14 +79,13 @@ export interface AiChatToolResult {
 
 /** The request-shaped context every executor needs — who is asking, with which permissions. */
 export interface AiChatToolContext {
-  req: { user: { id: string; role: string; permissions: string[]; deniedModules?: readonly string[] } };
+  req: { user: { id: string; role: string; accountType?: string; permissions: string[]; deniedModules?: readonly string[] } };
   /** HR data is in the conversation: what a tool sends to a model must follow hr-ai-provider.ts. */
   hrData?: boolean;
 }
 
 const CLOSED_TICKET = new Set(["RESOLVED", "CLOSED"]);
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const monthKey = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 /** Monday of the ISO week containing a UTC calendar day, as YYYY-MM-DD. */
 const weekKey = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7))).toISOString().slice(0, 10);
@@ -95,7 +95,7 @@ const chartArrays = (labels: string[], values: number[]) => `labels=${JSON.strin
 function breakdownRange(args: Record<string, unknown>): { from: string; to: string } | string {
   const from = typeof args.from === "string" ? args.from : "";
   const to = typeof args.to === "string" ? args.to : "";
-  if (!ISO_DATE.test(from) || !ISO_DATE.test(to) || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) return "Invalid dates — use YYYY-MM-DD for both from and to.";
+  if (!isRealDay(from) || !isRealDay(to)) return "Invalid dates — use YYYY-MM-DD for both from and to.";
   if (from > to) return "The from date is after the to date — swap them and ask again.";
   return { from, to };
 }
@@ -549,7 +549,7 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
     description: "Goals and OKRs with their status and progress. The tool for 'how are our goals tracking'.",
     args: "{}",
     group: "Goals",
-    run: async () => {
+    run: async (_args, ctx) => {
       // The same gate as the Goals pages (goal.controller.ts): switched off or not in the plan means
       // no goals data, answered as DATA so the model relays it rather than the step failing.
       try {
@@ -558,7 +558,7 @@ const EVERYDAY_TOOLS: ReadonlyArray<AiChatTool> = [
         return `Goals are not available: ${(error as Error).message}`;
       }
       const rows = await prisma.goal.findMany({
-        where: { deletedAt: null },
+        where: { deletedAt: null, ...(await goalWhere(ctx.req.user)) },
         select: { title: true, status: true, targetValue: true, unit: true, manualProgressPct: true, owner: { select: { name: true } }, endDate: true },
         orderBy: { createdAt: "desc" },
         take: 25

@@ -39,6 +39,8 @@ const prisma = {
   },
   globalAISettings: { findUnique: async () => (db.aiEnabled === null ? null : { aiEnabled: db.aiEnabled }) },
   buddyChatMember: { findFirst: async () => db.chat },
+  // Everybody here accepted the rules (buddy-rules.integration.test.ts has those who did not).
+  buddyRulesAccepted: { findUnique: async () => ({ version: 1 }) },
   buddyWorkspaceKey: {
     findFirst: async () => {
       db.keyReads += 1;

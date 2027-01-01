@@ -45,6 +45,7 @@ import { expectedMinutesOn, isLatePunch } from "./attendance-work-window.js";
 import { workDayOf, workHoursRulesOf, type WorkDay, type WorkHoursRules } from "./attendance-work-hours.js";
 import { dayPortions } from "./leave-calc.js";
 import { isPlanningCapabilityAllowed } from "./plan-limits.service.js";
+import { moveDayKey } from "../utils/day-key.js";
 
 export type AnalyticsAudience = "me" | "team" | "org";
 
@@ -340,7 +341,7 @@ function dayStart(dateKey: string): Date {
 }
 
 export function addDays(dateKey: string, days: number): string {
-  return new Date(dayStart(dateKey).getTime() + days * DAY_MS).toISOString().slice(0, 10);
+  return moveDayKey(dateKey, days);
 }
 
 const TEAM_META_SELECT = { avatarUrl: true, designation: true, ...ORG_SELECT } as const;

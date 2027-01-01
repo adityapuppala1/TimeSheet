@@ -627,6 +627,7 @@ export async function dispatchNotification(args: DispatchArgs) {
       email: true,
       status: true,
       deletedAt: true,
+      accountType: true,
       role: { select: { name: true } },
       userRoles: { select: { role: { select: { name: true } } } }
     }
@@ -639,7 +640,7 @@ export async function dispatchNotification(args: DispatchArgs) {
     recipient.role.name as RoleName,
     recipient.userRoles.map((ur) => ur.role.name as RoleName)
   );
-  if (await isNoticeHeldBack(heldRoleNames, { templateKey: args.email?.templateKey ?? args.category, link: args.link })) return;
+  if (await isNoticeHeldBack(heldRoleNames, { templateKey: args.email?.templateKey ?? args.category, link: args.link, accountType: recipient.accountType })) return;
 
   if (!args.emailOnly) await tellInApp(args);
 

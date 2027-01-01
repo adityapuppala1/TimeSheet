@@ -23,6 +23,7 @@ import {
 } from "../middleware/platform-admin-auth.js";
 import { validate } from "../middleware/validate.js";
 import { encryptSecret } from "../utils/encryption.js";
+import { dayKeySchema } from "../utils/day-key.js";
 import { generateTempPassword, hashPassword } from "../utils/security.js";
 import { sanitizeEmailHtml } from "../utils/sanitize.js";
 import { platformAudit, platformAuditFor } from "../services/platform-audit.service.js";
@@ -60,6 +61,7 @@ import { applyBackfill, assignClaim, listClaims, planBackfill, releaseClaim } fr
 import { getSignupAnalytics, overviewSignups } from "../services/signup-analytics.service.js";
 import { runSignupDigest } from "../services/signup-digest.service.js";
 import { DISPOSABLE_MAIL_DOMAINS, FREE_MAIL_DOMAINS } from "../utils/free-mail-domains.js";
+import { sendStream } from "../utils/send-safely.js";
 import { resolveSalesInbox, SALES_LEAD_STATUSES } from "../services/sales-lead.service.js";
 import { captureOrgUsageSnapshots, getPlatformAnalytics } from "../services/platform-admin-analytics.service.js";
 import { getBilledRevenueReconciliation, getFleetAccountHealth, getFleetUsageTrend, getOrgUsageProfile, getRevenueOverview } from "../services/platform-revenue.service.js";
@@ -418,7 +420,7 @@ platformAdminConsoleRouter.post("/email-log/:id/resend", support, requirePlatfor
  */
 platformAdminConsoleRouter.get(
   "/email-analytics",
-  validate(z.object({ query: z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).partial() })),
+  validate(z.object({ query: z.object({ from: dayKeySchema().optional(), to: dayKeySchema().optional() }).partial() })),
   async (req, res) => {
     const from = typeof req.query.from === "string" ? req.query.from : undefined;
     const to = typeof req.query.to === "string" ? req.query.to : undefined;
@@ -1705,7 +1707,7 @@ platformAdminConsoleRouter.get("/backups/:id/download", operate, requirePlatform
   // The id is validated against the directory listing before it reaches here, so it cannot carry a
   // path — but it is still quoted, because a filename is attacker-adjacent input by definition.
   res.setHeader("Content-Disposition", `attachment; filename="${id.replace(/"/g, "")}"`);
-  createReadStream(full).pipe(res);
+  await sendStream(createReadStream(full), res);
 });
 
 /**

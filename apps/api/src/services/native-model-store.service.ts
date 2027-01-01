@@ -76,7 +76,7 @@ import {
 import { prisma } from "../config/prisma.js";
 import { nativeModelDirectory } from "../config/native-ai.js";
 import { AppError } from "../middleware/error.js";
-import { assertPublicEgressTarget } from "../utils/egress.js";
+import { assertPublicEgressTarget, egressFetch } from "../utils/egress.js";
 
 /* ── the seam ───────────────────────────────────────────────────────────────────────────────── */
 
@@ -98,7 +98,7 @@ export interface NativeStoreIo {
 }
 
 export const defaultNativeStoreIo: NativeStoreIo = {
-  fetch: (url, init) => fetch(url, init),
+  fetch: egressFetch,
   async freeDiskBytes(directory) {
     try {
       const info = await statfs(directory);
@@ -518,6 +518,8 @@ export async function openAllowlistedStream(options: {
     const response = await options.fetch(url, { headers, signal: options.signal, redirect: "manual" });
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
+      // Nobody reads it, and unread it would keep the connection open.
+      await response.body?.cancel();
       if (!location) throw new AppError(502, `The download server answered ${response.status} with no destination.`);
       url = new URL(location, url).toString();
       continue;

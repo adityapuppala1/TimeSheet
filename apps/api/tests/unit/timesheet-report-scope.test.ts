@@ -40,7 +40,7 @@ vi.mock("../../src/middleware/auth.js", () => ({
   requirePermission: () => (_req: unknown, _res: unknown, next: () => void) => next()
 }));
 vi.mock("../../src/services/timesheet-report-xlsx.service.js", () => ({
-  buildTimesheetReportWorkbook: vi.fn(() => ({ xlsx: { write: async () => undefined } }))
+  buildTimesheetReportWorkbook: vi.fn(() => ({ xlsx: { writeBuffer: async () => Buffer.from("xlsx") } }))
 }));
 
 const { reportRouter } = await import("../../src/controllers/report.controller.js");

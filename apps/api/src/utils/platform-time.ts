@@ -13,6 +13,7 @@
  * implementation of "what day is it there" in the codebase, not two.
  */
 import { env } from "../config/env.js";
+import { moveDayKey } from "./day-key.js";
 import { dateKeyToUtc, startOfZonedDayUtc, zonedParts } from "./recipient-time.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -55,7 +56,7 @@ export function platformDate(instant: Date): Date {
 
 /** `YYYY-MM-DD` shifted by whole days. Date-only arithmetic, so no zone and no DST cliff. */
 export function shiftDayKey(dayKey: string, days: number): string {
-  return new Date(dateKeyToUtc(dayKey).getTime() + days * DAY_MS).toISOString().slice(0, 10);
+  return moveDayKey(dayKey, days);
 }
 
 /**

@@ -112,7 +112,11 @@ const sendPlatformTemplate = vi.fn().mockResolvedValue({ ok: true, status: "SENT
 vi.mock("../../src/services/platform-mail.service.js", () => ({ sendPlatformTemplate }));
 vi.mock("../../src/services/platform-audit.service.js", () => ({ platformAudit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../src/utils/encryption.js", () => ({ encryptSecret: (v: string) => `enc:${v}`, decryptSecret: (v: string) => v.replace(/^enc:/, "") }));
-vi.mock("../../src/utils/egress.js", () => ({ assertPublicEgressTarget: vi.fn().mockResolvedValue(new URL("https://hooks.example.test/x")) }));
+vi.mock("../../src/utils/egress.js", () => ({
+  assertPublicEgressTarget: vi.fn().mockResolvedValue(new URL("https://hooks.example.test/x")),
+  // The tests below stub the global one.
+  egressFetch: (url: string, init: RequestInit) => fetch(url, init)
+}));
 
 const getFleetHealth = vi.fn();
 vi.mock("../../src/services/platform-tenant-health.service.js", () => ({ getFleetHealth }));

@@ -126,17 +126,18 @@ describe("the migration of the tables", () => {
   const investigations = code("apps/api/prisma/migrations/20270320100000_buddy_chat_investigations/migration.sql");
   const gaps = code("apps/api/prisma/migrations/20270310100000_buddy_chat_gaps/migration.sql");
   const secret = code("apps/api/prisma/migrations/20270325100000_buddy_chat_private/migration.sql");
+  const rules = code("apps/api/prisma/migrations/20270415100000_buddy_chat_rules/migration.sql");
   const schema = read("apps/api/prisma/schema.prisma");
   const models = [...schema.matchAll(/^model (Buddy\w+) \{\n([\s\S]*?)\n\}/gm)];
   const scalar = /^ {2}(\w+) +(Int|BigInt|String|Boolean|DateTime|Json|Bytes)\b/gm;
 
   it("creates exactly the tables and columns of the schema, each only when missing", () => {
-    const created = `${sql}${dashboard}${reports}${notices}${files}${investigations}${secret}`;
+    const created = `${sql}${dashboard}${reports}${notices}${files}${investigations}${secret}${rules}`;
     expect([...created.matchAll(/CREATE TABLE IF NOT EXISTS `(\w+)`/g)].map((m) => m[1]).filter((name) => !name.startsWith("SignIn")).sort()).toEqual(models.map((m) => m[1]).sort());
     for (const [, name, body] of models) {
       const table = created.split(`CREATE TABLE IF NOT EXISTS \`${name}\` (`)[1].split("\n)")[0];
       const later = [...`${room}${groups}${former}${index}${trust}${gaps}${secret}`.matchAll(/ALTER TABLE `(\w+)` ADD COLUMN `(\w+)`/g)].filter((m) => m[1] === name).map((m) => m[2]);
-      expect([...[...table.matchAll(/^ {4}`(\w+)` /gm)].map((m) => m[1]), ...later].sort(), name).toEqual([...body.matchAll(scalar)].map((m) => m[1]).sort());
+      expect([...[...table.matchAll(/^ {2,4}`(\w+)` /gm)].map((m) => m[1]), ...later].sort(), name).toEqual([...body.matchAll(scalar)].map((m) => m[1]).sort());
     }
   });
   it("touches nothing else, and can run twice", () => {
@@ -198,6 +199,8 @@ describe("the migration of the tables", () => {
     const tables = (file: string) => [...file.matchAll(/CREATE TABLE IF NOT EXISTS `(\w+)`/g)].map((m) => m[1]);
     expect(tables(reports)).toEqual(["BuddyReport", "BuddyReportCopy", "BuddyReportEvent"]);
     expect(tables(notices)).toEqual(["BuddyMention", "BuddyPersonChoice"]);
+    expect(tables(rules)).toEqual(["BuddyRulesAccepted"]);
+    expect(isRerunnable(migrationsAt("migrations"), "20270415100000_buddy_chat_rules")).toBe(true);
     for (const file of [index, reports, notices]) expect(file).not.toMatch(/\b(DROP|INSERT|UPDATE [^C]|DELETE [^C]|MODIFY|TRUNCATE)\b/);
     for (const name of ["20270117100000_buddy_chat_search_index", "20270118100000_buddy_chat_reports", "20270119100000_buddy_chat_notices"]) expect(isRerunnable(migrationsAt("migrations"), name), name).toBe(true);
   });

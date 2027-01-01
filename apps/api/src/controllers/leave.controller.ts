@@ -20,6 +20,7 @@ import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requireSuperAdmin } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { MONTH_PATTERN } from "@timesheet/shared";
 import { requireAttendanceSettings } from "../middleware/hr-access.js";
 import { preserveTenantContext, upload } from "../middleware/upload.js";
 import { validate } from "../middleware/validate.js";
@@ -92,7 +93,8 @@ export const leaveRouter = Router();
 
 
 const STATUS = z.enum(["PENDING", "APPROVED", "REJECTED", "CANCELLED"]);
-const yearQuery = z.object({ year: z.string().regex(/^\d{4}$/).optional() }).passthrough();
+const YEAR = z.string().regex(/^(?:19|2[01])\d{2}$/, "Use a year like 2027");
+const yearQuery = z.object({ year: YEAR.optional() }).passthrough();
 
 function rangeQuery(query: unknown, maxDays: number) {
   const { from, to } = z.object({ from: isoDate, to: isoDate }).passthrough().parse(query);
@@ -137,7 +139,7 @@ leaveRouter.get("/me/ledger", requireAuth, async (req, res) => {
 
 leaveRouter.get("/me/requests", requireAuth, async (req, res) => {
   await assertLeaveOn();
-  const q = z.object({ status: STATUS.optional(), year: z.string().regex(/^\d{4}$/).optional() }).passthrough().parse(req.query);
+  const q = z.object({ status: STATUS.optional(), year: YEAR.optional() }).passthrough().parse(req.query);
   res.json({ items: await listMyRequests(req.user!.id, { status: q.status, year: q.year ? Number(q.year) : undefined }) });
 });
 
@@ -597,8 +599,8 @@ leaveRouter.get("/payroll/lock", requireAuth, async (req, res) => {
   res.json(await getLockState(month));
 });
 
-const payrollLockBody = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use YYYY-MM"), force: z.boolean().optional() }).strict();
-const payrollUnlockBody = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use YYYY-MM"), reason: z.string().max(2000) }).strict();
+const payrollLockBody = z.object({ month: z.string().regex(MONTH_PATTERN, "Use YYYY-MM"), force: z.boolean().optional() }).strict();
+const payrollUnlockBody = z.object({ month: z.string().regex(MONTH_PATTERN, "Use YYYY-MM"), reason: z.string().max(2000) }).strict();
 
 /** Lock a reviewed month. 409 PAYROLL_PENDING_ITEMS lists what is waiting unless `force` ("lock anyway"). */
 leaveRouter.post("/payroll/lock", requireAuth, validate(z.object({ body: payrollLockBody })), async (req, res) => {

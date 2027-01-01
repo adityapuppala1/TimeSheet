@@ -1,12 +1,13 @@
 /**
- * The files of lessons: videos, documents and packages. THE ONE PLACE that knows how they get in and out, so that the large upload Buddy
+ * The files of lessons: videos, documents and packages. Pictures and videos beside a text lie here too, but come in through hr-media/files.ts. THE ONE PLACE that knows how they get in and out, so that the large upload Buddy
  * Chat brings can take over by changing only this file: storeLearningFile (in), readLearningBytes and sendLearningFile (out), and
  * sweepLearningFiles.
  *
  * TODAY: one request of at most 25 MB, whole in memory, scanned as a whole, then stored in the HR file store as sealed blocks of 4 MB. So a
  * part of a video opens only its blocks. Backup, the move to another storage and the recount know that area already.
  *
- * NO SCANNER, NO FILE: assertUploadIsClean lets a file through when scanning is switched off. Here that is a refusal.
+ * NO SCANNER, NO FILE: assertUploadIsClean lets a file through when scanning is switched off. Here that is a refusal. Pictures and videos beside a text
+ * (hr-media/files.ts) follow the rule of every other HR upload instead: with the scanner off they are taken unchecked.
  */
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
@@ -56,7 +57,7 @@ async function checked(kind: HrLearningFileKind, { buffer, originalName }: HrSup
 }
 export async function scanLearningUpload(bytes: Buffer): Promise<void> {
   const verdict = await assertUploadIsClean(bytes, SCAN_LABEL);
-  if (!verdict?.scanned) throw new AppError(409, "Files can't be added while the virus scanner is off. An administrator switches it on in Workspace settings, Security.", { code: "HR_LEARNING_NO_SCANNER" });
+  if (!verdict?.scanned) throw new AppError(409, "The video, document or package of a lesson can't be added while the virus scanner is off. An administrator switches it on in Workspace settings. Pictures and videos beside the text of a lesson can be added.", { code: "HR_LEARNING_NO_SCANNER" });
 }
 
 async function removeParts(parts: readonly { id: string; storageKey: string }[]): Promise<void> {
@@ -128,15 +129,24 @@ const dispositionOf = (how: "inline" | "attachment", name: string): string => {
   const encoded = encodeURIComponent(name).replaceAll(/['()*]/g, (c) => `%${c.codePointAt(0)!.toString(16).toUpperCase()}`);
   return `${how}; filename="${name.replaceAll(/[^\w .-]/g, "_")}"; filename*=UTF-8''${encoded}`;
 };
-/** Whoever calls has checked who asks. Fixed type, never sniffed, never cached by anybody else. */
-export async function sendLearningFile(req: Request, res: Response, file: Pick<HrLearningFile, "id" | "name" | "mime" | "sizeBytes">): Promise<void> {
+/** The browser has these very bytes already. */
+function keptCopy(req: Request, res: Response, etag: string | undefined, range: ReturnType<typeof rangeOf>): boolean {
+  if (etag === undefined) return false;
+  res.setHeader("ETag", etag);
+  if (range !== null || !req.headers["if-none-match"]?.includes(etag)) return false;
+  res.status(304).end();
+  return true;
+}
+/** Whoever calls has checked who asks. Fixed type, never sniffed, never cached by anybody else. With an `etag` the browser may keep it, and asks each time whether it still may show it. */
+export async function sendLearningFile(req: Request, res: Response, file: Pick<HrLearningFile, "id" | "name" | "mime" | "sizeBytes">, { etag }: { etag?: string } = {}): Promise<void> {
   const range = rangeOf(req.headers.range, file.sizeBytes);
   res.setHeader("Accept-Ranges", "bytes");
   // Not compressed on the way: a part of a file must be the bytes that were asked for.
-  res.setHeader("Cache-Control", "private, no-store, no-transform");
+  res.setHeader("Cache-Control", etag ? "private, no-cache, no-transform" : "private, no-store, no-transform");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
   res.setHeader("Referrer-Policy", "no-referrer");
+  if (keptCopy(req, res, etag, range)) return;
   if (range === "BAD") {
     res.setHeader("Content-Range", `bytes */${file.sizeBytes}`);
     res.status(416).end();
@@ -148,7 +158,7 @@ export async function sendLearningFile(req: Request, res: Response, file: Pick<H
   res.setHeader("Content-Type", file.mime);
   res.setHeader("Content-Length", String(end - start));
   // A document goes to the app's own viewer or to disk, never to a page of its own.
-  res.setHeader("Content-Disposition", dispositionOf(file.mime.startsWith("video/") ? "inline" : "attachment", file.name));
+  res.setHeader("Content-Disposition", dispositionOf(/^(?:video|image)\//.test(file.mime) ? "inline" : "attachment", file.name));
   if (req.method === "HEAD") {
     res.end();
     return;
@@ -169,10 +179,11 @@ export async function sendLearningFile(req: Request, res: Response, file: Pick<H
 /* ---------- Away ---------- */
 
 const UNUSED_AFTER_MS = 24 * 3_600_000;
-/** Files no lesson uses, a day after they came. By the worker, also while the module is off. The row is claimed under its lock, as when a lesson takes it. */
+/** Files no lesson and no media list uses, a day after they came. By the worker, also while the module is off. The row is claimed under its lock, as when a lesson takes it. */
 export async function sweepLearningFiles(now: Date = new Date()): Promise<number> {
   const old = await prisma.hrLearningFile.findMany({ where: { createdAt: { lt: new Date(now.getTime() - UNUSED_AFTER_MS) } }, select: { id: true, removedAt: true } });
-  const used = new Set((await prisma.hrLearningLesson.findMany({ where: { fileId: { not: null } }, select: { fileId: true } })).map((l) => l.fileId));
+  const using = { where: { fileId: { not: null } }, select: { fileId: true } } as const;
+  const used = new Set([...(await prisma.hrLearningLesson.findMany(using)), ...(await prisma.hrMediaItem.findMany(using))].map((u) => u.fileId));
   let removed = 0;
   for (const { id, removedAt } of old.filter((f) => !used.has(f.id))) {
     if (removedAt === null && !(await claimUnused(id, now))) continue;
@@ -196,7 +207,7 @@ export async function sweepLearningFiles(now: Date = new Date()): Promise<number
 const claimUnused = (id: string, now: Date): Promise<boolean> =>
   prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM \`HrLearningFile\` WHERE id = ${id} FOR UPDATE`;
-    if ((await tx.hrLearningLesson.count({ where: { fileId: id } })) > 0) return false;
+    if ((await tx.hrLearningLesson.count({ where: { fileId: id } })) + (await tx.hrMediaItem.count({ where: { fileId: id } })) > 0) return false;
     await tx.hrLearningFile.update({ where: { id }, data: { removedAt: now }, select: { id: true } });
     return true;
   });

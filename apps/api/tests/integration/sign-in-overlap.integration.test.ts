@@ -208,7 +208,7 @@ describe("a sign-in with a password", () => {
     const second = (await enter().expect(200)).body.accessToken;
     // The first tab goes on.
     expect([await liveSessions("via"), await alive(first), await alive(second)]).toEqual([1, true, true]);
-    const { body } = await browser.post("/api/auth/refresh").set("Origin", process.env.WEB_ORIGIN ?? "http://localhost:5173").expect(200);
+    const { body } = await browser.post("/api/auth/refresh").set("Origin", (process.env.WEB_ORIGIN ?? "http://localhost:5173").split(",")[0]).expect(200);
     expect(await alive(body.accessToken)).toBe(true);
     const [{ id, deviceId }] = await live("via");
     // The directory signs them in on the same browser.

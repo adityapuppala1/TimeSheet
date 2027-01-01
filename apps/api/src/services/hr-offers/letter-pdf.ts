@@ -3,6 +3,7 @@ import PDFDocument from "pdfkit";
 import { formatHrPay, hrPayTotal, type HrLetterPart, type HrOfferPay } from "@timesheet/shared";
 import { createPdfKit, DOCUMENT_GEOMETRY, INK, REGULAR } from "../pdf-kit.js";
 import { isHrPdfText } from "./terms.js";
+import { pdfTurn } from "../../utils/pdf-turn.js";
 
 const kit = createPdfKit(DOCUMENT_GEOMETRY);
 
@@ -40,7 +41,7 @@ function paragraphsOf(block: string): string[] {
  *  read the text back. */
 export function renderHrOfferLetter(letter: { company: string; code: string; parts: readonly HrLetterPart[]; pay: HrOfferPay | null; what?: string }, opts: { compress?: boolean } = {}): Promise<Buffer> {
   const title = letter.what ?? "Offer letter";
-  return new Promise((resolve, reject) => {
+  return pdfTurn(() => new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: "A4", margin: 48, bufferPages: true, compress: opts.compress ?? true, info: { Title: `${title} ${letter.code}`, Author: letter.company } });
     const chunks: Buffer[] = [];
     doc.on("data", (c: Buffer) => chunks.push(c));
@@ -61,7 +62,7 @@ export function renderHrOfferLetter(letter: { company: string; code: string; par
     }
     kit.decoratePages(doc, { watermark: false, headerText: isHrPdfText(letter.company) ? letter.company : undefined, footer: (page, total) => [{ left: `${letter.what ?? "Offer"} ${letter.code}`, right: `Page ${page} of ${total}` }] });
     doc.end();
-  });
+  }));
 }
 
 export const hrOfferLetterFileName = (code: string) => `Offer letter ${code}.pdf`;

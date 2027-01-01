@@ -13,6 +13,7 @@
  */
 import crypto from "node:crypto";
 import type { AttendanceMatchField } from "@prisma/client";
+import { isRealDay } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
@@ -80,14 +81,8 @@ export interface CsvRow {
   punchOutAt: string | null;
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 
-function realDate(s: string): boolean {
-  if (!DATE_RE.test(s)) return false;
-  const d = new Date(`${s}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
-}
 
 /** "09:05" on `date` in the person's zone, or an ISO instant with a zone. */
 export function csvTimeToInstant(value: string, date: string, timeZone: string | null): Date | null {
@@ -121,7 +116,7 @@ function validateRow(line: number, f: RawRow, person: CsvRow["person"]): CsvRow 
   const errors: string[] = [];
   if (!f.identifier) errors.push("identifier is empty");
   else if (!person) errors.push("no active employee matches this identifier");
-  const dateOk = realDate(f.date);
+  const dateOk = isRealDay(f.date);
   if (!dateOk) errors.push("date must be YYYY-MM-DD");
   if (!f.punchIn) errors.push("punch_in is empty");
   const zone = person?.timezone ?? null;

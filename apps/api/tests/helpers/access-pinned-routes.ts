@@ -282,6 +282,8 @@ export const OPEN_ROUTES: string[] = [
   "GET /api/hr/insights/me",
   "GET /api/attendance/hr/status",
   "GET /api/attendance/roster/status",
+  // The holiday of the phone Home. my-day.service.ts leaves out the own day of a role without Celebrations.
+  "GET /api/attendance/celebrations/my-day",
   "GET /api/leave/status",
   "GET /api/buddy/status",
   "GET /api/buddy/dashboard",

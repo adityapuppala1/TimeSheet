@@ -7,13 +7,10 @@ import { z } from "zod";
 import type { EmploymentTypeKey } from "./hrms.js";
 import type { HrApprovalChainKind, HrChainApprover, HrChainOutcome, HrChainTestResult, HrOrgPerson } from "./hrms-organisation.js";
 import { hrPayRangeSchema, type HrPayCurrency, type HrPayRange } from "./hrms-interviews-offers.js";
+import { isRealDay } from "./days.js";
 
 const id = z.string().min(1).max(191);
 /** A real calendar day: 2026-02-31 is refused, not moved to March. */
-const isRealDay = (text: string) => {
-  const at = new Date(`${text}T00:00:00.000Z`);
-  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === text;
-};
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.").refine(isRealDay, "Choose a date.");
 const required = (message: string, max: number) => z.string().trim().min(1, message).max(max, `Keep this to ${max} characters or fewer.`);
 const employmentType = z.enum(["FULL_TIME", "PART_TIME", "CONTRACT", "INTERN"] as const satisfies readonly EmploymentTypeKey[], "Choose an employment type.");

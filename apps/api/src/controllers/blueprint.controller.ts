@@ -16,6 +16,7 @@ import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { dayKeySchema } from "../utils/day-key.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
 import { deriveBlueprint, expandBlueprint, validateBlueprint, type BlueprintPayload } from "../services/blueprint.service.js";
@@ -28,7 +29,7 @@ import { readWorkingDays, toDay } from "../services/plan-schedule.service.js";
 export const blueprintRouter = Router();
 blueprintRouter.use(requireAuth);
 
-const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.");
+const DATE = dayKeySchema();
 
 const itemSchema: z.ZodType<any> = z.object({
   title: z.string().min(1).max(255),

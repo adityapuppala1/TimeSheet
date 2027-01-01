@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { hrAudienceSchema, hrMoment, hrOptionalPlainText, hrPlainText, hrSeenVersion, hrWholeNumber, type HrAudienceView } from "./hrms-audience.js";
 import { hrStrictObject } from "./hrms-documents.js";
+import { hrMediaListSchema, type HrRichText, type HrRichTextEdit } from "./hrms-media.js";
 
 export const HR_SURVEY_MAX_QUESTIONS = 10;
 export const HR_SURVEY_MAX_OPTIONS = 10;
@@ -42,6 +43,8 @@ export const HR_SURVEY_BREAKDOWN_LABELS: Record<HrSurveyBreakdown, string> = { N
 export const hrSurveyInputSchema = hrStrictObject({
   title: hrPlainText("Write a title.", 150),
   intro: hrOptionalPlainText(2000),
+  /** Beside the introduction. Left out: it stays as it is. */
+  media: hrMediaListSchema.optional(),
   questions: z
     .array(hrSurveyQuestionSchema)
     .min(1, "Add at least one question.")
@@ -104,7 +107,8 @@ export function hrSurveyProblems(questions: readonly HrSurveyQuestion[], answers
   });
 }
 
-export interface HrMySurvey {
+/** Media, hashtags and people are those of the introduction. */
+export interface HrMySurvey extends HrRichText {
   id: string;
   title: string;
   intro: string;
@@ -114,7 +118,7 @@ export interface HrMySurvey {
   answered: boolean;
 }
 export interface HrMySurveys {
-  /** Open ones only: a closed survey can't be answered any more. */
+  /** Open ones only: a closed survey can't be answered any more. With a hashtag asked for: only those, but `waiting` is over all. */
   items: HrMySurvey[];
   waiting: number;
 }
@@ -144,8 +148,9 @@ export interface HrSurveyRow {
   questions: number;
   /** null while nobody can answer yet. */
   counts: HrSurveyCounts | null;
+  tags: string[];
 }
-export interface HrSurveyView extends Omit<HrSurveyRow, "questions"> {
+export interface HrSurveyView extends Omit<HrSurveyRow, "questions">, HrRichTextEdit {
   intro: string;
   questions: HrSurveyQuestion[];
   breakdown: HrSurveyBreakdown;

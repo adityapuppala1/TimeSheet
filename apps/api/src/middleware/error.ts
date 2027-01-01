@@ -51,7 +51,14 @@ export function messageFor(error: { name?: unknown; message?: string }): string 
   return error.message || "Unexpected server error";
 }
 
-export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
+  // Part of an answer is already out, so no other can follow. Express closes the connection, and a second answer on top of a
+  // stream that is still writing is what used to end the server.
+  if (res.headersSent) {
+    console.error(`[error] after the answer began: ${errorCodeOf(error)}`);
+    return next(error);
+  }
+
   if (error instanceof ZodError) {
     // The message NAMES the fields. The bare "Validation failed" this used to send made every
     // form's error toast useless — a 501-character project description produced a rejection

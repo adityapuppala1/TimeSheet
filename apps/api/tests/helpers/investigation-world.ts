@@ -107,5 +107,8 @@ export async function writtenAt(chatId: number, times: Date[]): Promise<void> {
   const rows = await tenant.buddyMessage.findMany({ where: { chatId }, orderBy: { seq: "asc" }, select: { seq: true } });
   for (const [n, { seq }] of rows.entries()) if (times[n]) await tenant.buddyMessage.update({ where: { chatId_seq: { chatId, seq } }, data: { sentAt: times[n] } });
 }
-/** What somebody was told. */
-export const notices = (who: Anyone) => tenant.notification.findMany({ where: { userId: idOf(who), category: "buddy.investigation" }, orderBy: { createdAt: "asc" }, select: { title: true, body: true, link: true } });
+/** What somebody was told. Where background.ts is mocked the mails have gone by then too, so a test may count them next. */
+export async function notices(who: Anyone) {
+  await backgroundDone();
+  return tenant.notification.findMany({ where: { userId: idOf(who), category: "buddy.investigation" }, orderBy: { createdAt: "asc" }, select: { title: true, body: true, link: true } });
+}

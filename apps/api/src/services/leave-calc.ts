@@ -12,12 +12,12 @@
  * zone or DST rule can move a day (the attendance-day-status.ts convention).
  */
 
+import { moveDayKey } from "../utils/day-key.js";
+
 export type LeaveHalf = "FULL" | "FIRST_HALF" | "SECOND_HALF";
 
-const DAY_MS = 86_400_000;
-
 export function addDaysKey(dateKey: string, days: number): string {
-  return new Date(new Date(`${dateKey}T12:00:00Z`).getTime() + days * DAY_MS).toISOString().slice(0, 10);
+  return moveDayKey(dateKey, days);
 }
 
 function weekdayOf(dateKey: string): number {
@@ -78,7 +78,8 @@ export function dayPortions(span: LeaveSpan): Map<string, LeaveHalf> {
     if (d === span.startDate && span.startHalf === "SECOND_HALF") half = "SECOND_HALF";
     if (d === span.endDate && span.endHalf === "FIRST_HALF") half = "FIRST_HALF";
     out.set(d, half);
-    if (out.size > 800) break;
+    // Ends on the last day, not after it: one stored leave up to 9999-12-31 must not stop a page of many people.
+    if (d === span.endDate || out.size > 800) break;
   }
   return out;
 }

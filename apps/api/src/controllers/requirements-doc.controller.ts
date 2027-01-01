@@ -17,7 +17,6 @@
  */
 import { Router } from "express";
 import { z } from "zod";
-import PDFDocument from "pdfkit";
 import { permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { aiRateLimit } from "../middleware/ai-rate-limit.js";
@@ -29,6 +28,7 @@ import { assertGoalsEnabled, assertPlanningEnabled } from "../services/planning.
 import { getPlanningEntitlements } from "../services/plan-limits.service.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { audit } from "../services/audit.service.js";
+import { assertDocumentVisible, documentFor, documentWhere } from "../services/project-only.js";
 import { ticketProjectScope } from "../services/ticket.service.js";
 import { createProposal, type DraftChange } from "../services/ai-proposal.service.js";
 import {
@@ -53,11 +53,18 @@ import { renderRequirementsDocMarkdown } from "../services/requirements-doc-mark
 import { renderRequirementsDocTemplate } from "../services/requirements-doc-template.service.js";
 import { contentTypeFor, readSourceFile } from "../services/requirements-doc-viewer.service.js";
 import { REQUIREMENTS_SECTIONS, type RequirementsDocSections } from "../services/ai.service.js";
+import { dayKeySchema } from "../utils/day-key.js";
+import { renderPdf } from "../utils/send-safely.js";
 
 export const requirementsDocRouter = Router();
 requirementsDocRouter.use(requireAuth);
 // Interview turns and generation both reach a model — same per-user bucket as /plan-breakdown.
 requirementsDocRouter.use(aiRateLimit);
+// Every address of one document, whatever follows the id: an external account reaches only those of its projects.
+requirementsDocRouter.param("id", async (req, _res, next, id) => {
+  await assertDocumentVisible(req.user!, String(id), `${req.method} ${req.path.split("/")[2] ?? ""}`);
+  next();
+});
 
 /** The copilot family is tier-gated as a whole — same check `ai-proposal.controller.ts` makes for
  *  every AI planning route, duplicated locally rather than shared for one extra caller. */
@@ -82,9 +89,10 @@ requirementsDocRouter.post(
   }
 );
 
-requirementsDocRouter.get("/", requirePermission(permissions.TICKETS_VIEW), async (_req, res) => {
+requirementsDocRouter.get("/", requirePermission(permissions.TICKETS_VIEW), async (req, res) => {
   await assertPlanningEnabled();
-  res.json(await listRequirementsDocuments());
+  const docs = await listRequirementsDocuments(await documentWhere(req.user!));
+  res.json(docs.map((doc) => documentFor(req.user!, doc)));
 });
 
 // A fill-in-the-blank starting point for someone with no PRD/BRD to upload yet — plain text so it
@@ -103,7 +111,7 @@ requirementsDocRouter.get(
   validate(z.object({ params: z.object({ id: z.string().uuid() }) })),
   async (req, res) => {
     await assertPlanningEnabled();
-    res.json(await getRequirementsDocument(String(req.params.id)));
+    res.json(documentFor(req.user!, await getRequirementsDocument(String(req.params.id))));
   }
 );
 
@@ -405,21 +413,19 @@ requirementsDocRouter.post(
     const doc = await getRequirementsDocument(String(req.params.id));
     if (!doc.sections) throw new AppError(422, "Generate the document before exporting it.");
 
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="${doc.title.replace(/[^\w -]/g, "").slice(0, 80) || "requirements"}.pdf"`);
-
-    const pdf = new PDFDocument({ size: "A4", margin: 48, bufferPages: true });
-    pdf.pipe(res);
-    renderRequirementsDocPdf(pdf, {
+    const content = {
       title: doc.title,
       docType: doc.docType,
       createdAt: doc.createdAt,
       sections: doc.sections as unknown as RequirementsDocSections,
       diagramPng: req.body.diagramPng ?? null,
       preparedBy: doc.sourceDocumentUploadedBy?.name ?? null,
-      status: doc.status === "READY" ? "Final" : "Draft"
-    });
-    pdf.end();
+      status: doc.status === "READY" ? ("Final" as const) : ("Draft" as const)
+    };
+    const pdf = await renderPdf({ size: "A4", margin: 48, bufferPages: true }, (out) => renderRequirementsDocPdf(out, content));
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${doc.title.replace(/[^\w -]/g, "").slice(0, 80) || "requirements"}.pdf"`);
+    res.send(pdf);
   }
 );
 
@@ -499,8 +505,8 @@ requirementsDocRouter.post(
                   description: z.string().max(2000).optional(),
                   targetValue: z.number().optional(),
                   unit: z.string().max(20).optional(),
-                  startDate: z.string().optional(),
-                  endDate: z.string().optional()
+                  startDate: dayKeySchema().optional(),
+                  endDate: dayKeySchema().optional()
                 })
                 .strict()
             )

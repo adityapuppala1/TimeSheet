@@ -23,6 +23,7 @@
  * The helpers below compose platform-time.ts and recipient-time.ts; they are not a second clock.
  */
 import { env } from "../config/env.js";
+import { assertDayYear } from "./day-key.js";
 import { platformDayKey, platformDayStart as platformDayStartOfKey } from "./platform-time.js";
 import { dateKeyToUtc, startOfZonedDayUtc } from "./recipient-time.js";
 
@@ -77,6 +78,7 @@ export interface DayWindow {
 export function parseDayWindow(query: { from?: unknown; to?: unknown }): DayWindow {
   const from = parseIsoDay(query.from);
   const to = parseIsoDay(query.to);
+  for (const day of [from, to]) if (day) assertDayYear(day.toISOString().slice(0, 10));
   return { from, to, ranged: Boolean(from || to) };
 }
 

@@ -8,13 +8,10 @@
  */
 import { z } from "zod";
 import { hrStrictObject } from "./hrms-documents.js";
+import { isRealDay } from "./days.js";
 
 const id = z.string().min(1).max(191);
 const version = z.number().int().min(0);
-const isRealDay = (text: string) => {
-  const at = new Date(`${text}T00:00:00.000Z`);
-  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === text;
-};
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.").refine(isRealDay, "Choose a date.");
 
 /* ---------- Days ---------- */

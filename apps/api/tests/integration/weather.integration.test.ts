@@ -1,4 +1,4 @@
-/** The weather over HTTP against the real tables: who may switch it on, whose place it is, and that a phone's position stays nowhere. */
+/** The weather over HTTP against the real tables: who may switch it on, that it is of where the person is and never of an office, and that a position stays nowhere. */
 import { randomUUID } from "node:crypto";
 import type { WeatherSettings } from "@timesheet/shared";
 import request from "supertest";
@@ -10,22 +10,22 @@ import { authRouter } from "../../src/controllers/auth.controller.js";
 import { weatherLimit, weatherRouter } from "../../src/controllers/weather.controller.js";
 import { errorHandler } from "../../src/middleware/error.js";
 import { zonedWallTimeToUtc } from "../../src/utils/recipient-time.js";
-import { forgetWeather, placesKept } from "../../src/services/weather/met.js";
+import { forgetWeather, placesKept } from "../../src/services/weather/forecast-memory.js";
+import { forgetAddresses } from "../../src/services/weather/ip-place.js";
 import { forgetWeatherSettings } from "../../src/services/weather/settings.js";
 import { forgetNewPlaces, NEW_PLACES_AN_HOUR, weatherFor } from "../../src/services/weather/weather.service.js";
 import { signAccessToken } from "../../src/utils/security.js";
 import { app, appClient, closeWorld, ids, inOrg, openWorld, ORG, tenant, type Who } from "../helpers/buddy-world.js";
-import { forecastBody, says, startWeatherStub } from "../helpers/weather-stub.js";
+import { metBody, roughBody, says, startWeatherStub, type Answer } from "../helpers/weather-stub.js";
 
 app.use("/api/weather", weatherRouter);
 app.use("/api/auth", authRouter);
 app.use(errorHandler);
 
 const HOUR = 3_600_000;
-const OFFICE = { latitude: 59.913868, longitude: 10.752245 };
-const ON: WeatherSettings = { enabled: true, office: OFFICE };
+const ON: WeatherSettings = { enabled: true };
 const PHONE = { latitude: 17.448378, longitude: 78.391523 };
-const before = { contact: env.WEATHER_CONTACT, url: env.WEATHER_API_URL };
+const before = { url: env.WEATHER_API_URL, key: env.WEATHER_API_KEY, ip: env.WEATHER_IP_URL, lookup: env.WEATHER_IP_LOOKUP, hops: env.TRUST_PROXY_HOPS };
 const sessions = new Map<Who, string>();
 let stub: Awaited<ReturnType<typeof startWeatherStub>>;
 let planBefore: { attendanceEnabled: boolean };
@@ -36,11 +36,18 @@ async function as(who: Who, method: "get" | "put" | "post", path: string, body?:
     const { id } = await tenant.session.create({ data: { userId: ids[who], refreshHash: "none", expiresAt: new Date(Date.now() + HOUR), lastSeenAt: new Date() }, select: { id: true } });
     sessions.set(who, id);
   }
-  const asked = request(app)[method](path).set("Authorization", `Bearer ${signAccessToken(ids[who], sessions.get(who)!, ORG)}`);
+  // Through one proxy, as on a real server: a rough place needs an address of the open internet.
+  const asked = request(app)[method](path).set("X-Forwarded-For", "8.8.8.8").set("Authorization", `Bearer ${signAccessToken(ids[who], sessions.get(who)!, ORG)}`);
   return body ? asked.send(body) : asked;
 }
 const save = (settings: object, who: Who = "sup") => as(who, "put", "/api/weather/settings", settings);
 const look = (who: Who, body: object = {}) => as(who, "post", "/api/weather", body);
+/** The stand-in plays both services. */
+const answers = (forecast: Answer, address: Answer = says(roughBody())) => stub.answers((res, asked) => (asked.url.startsWith("/ip/") ? address : forecast)(res, asked));
+const places = () => stub.asked.filter((a) => a.url.startsWith("/forecast")).map((a) => {
+  const query = new URL(a.url, stub.url).searchParams;
+  return `${query.get("lat")},${query.get("lon")}`;
+});
 
 beforeAll(async () => {
   await openWorld();
@@ -50,8 +57,8 @@ beforeAll(async () => {
   await controlPrisma.planTierLimit.update({ where: { tier: "TEAM" }, data: { attendanceEnabled: true } });
 }, 180_000);
 afterAll(async () => {
-  env.WEATHER_CONTACT = before.contact;
-  env.WEATHER_API_URL = before.url;
+  app.set("trust proxy", before.hops);
+  Object.assign(env, { TRUST_PROXY_HOPS: before.hops, WEATHER_API_URL: before.url, WEATHER_API_KEY: before.key, WEATHER_IP_URL: before.ip, WEATHER_IP_LOOKUP: before.lookup });
   if (attendanceBefore) await tenant.globalAttendanceSettings.update({ where: { id: "global" }, data: attendanceBefore });
   await controlPrisma.planTierLimit.update({ where: { tier: "TEAM" }, data: planBefore });
   await tenant.weatherSettings.deleteMany({});
@@ -59,20 +66,21 @@ afterAll(async () => {
   await closeWorld();
 });
 beforeEach(async () => {
-  env.WEATHER_CONTACT = "weather@stub.test";
-  env.WEATHER_API_URL = stub.url;
+  app.set("trust proxy", 1);
+  Object.assign(env, { TRUST_PROXY_HOPS: 1, WEATHER_API_URL: stub.url, WEATHER_API_KEY: "", WEATHER_IP_URL: stub.url.replace("/forecast", "/ip/geo"), WEATHER_IP_LOOKUP: "true" });
   await tenant.weatherSettings.deleteMany({});
   forgetWeatherSettings();
   forgetWeather();
+  forgetAddresses();
   forgetNewPlaces();
   for (const id of Object.values(ids)) weatherLimit.resetKey(`weather:${ORG}:${id}`);
   stub.asked.length = 0;
-  stub.answers(says(forecastBody(Date.now())));
+  answers(says(metBody(Date.now())));
 });
 afterEach(() => vi.restoreAllMocks());
 
 it("is off for everybody, and nothing is asked, until somebody switches it on", async () => {
-  expect((await as("sup", "get", "/api/weather/settings")).body).toMatchObject({ enabled: false, office: null, server: { ready: true, problem: null } });
+  expect((await as("sup", "get", "/api/weather/settings")).body).toEqual({ enabled: false });
   expect((await as("ana", "get", "/api/auth/me")).body.weather).toBe(false);
   expect([(await look("ana")).status, (await look("ana", PHONE)).status]).toEqual([204, 204]);
   expect(stub.asked).toHaveLength(0);
@@ -81,62 +89,85 @@ it("is off for everybody, and nothing is asked, until somebody switches it on", 
 it("only a super admin reads or changes the setting, and only signed-in people get the weather", async () => {
   for (const who of ["ana", "dev"] as const) expect([(await as(who, "get", "/api/weather/settings")).status, (await save(ON, who)).status]).toEqual([403, 403]);
   expect([(await request(app).get("/api/weather/settings")).status, (await request(app).post("/api/weather").send({})).status]).toEqual([401, 401]);
-  for (const wrong of [{ enabled: true }, { ...ON, more: 1 }, { enabled: true, office: { latitude: 99, longitude: 0 } }]) expect((await save(wrong)).status).toBeGreaterThanOrEqual(400);
+  for (const wrong of [{}, { ...ON, more: 1 }, { enabled: true, office: { latitude: 9, longitude: 0 } }]) expect((await save(wrong)).status).toBeGreaterThanOrEqual(400);
   expect(await tenant.weatherSettings.count()).toBe(0);
 });
 
-it("without a contact it can't be switched on, a workspace that has it on shows none, and it can still be switched off", async () => {
-  expect((await save(ON)).status).toBe(200);
-  env.WEATHER_CONTACT = "";
-  expect(await save(ON)).toMatchObject({ status: 409, body: { code: "WEATHER_NO_CONTACT" } });
-  expect((await as("ana", "get", "/api/auth/me")).body.weather).toBe(false);
-  expect((await look("ana")).status).toBe(204);
-  expect((await as("sup", "get", "/api/weather/settings")).body.server.problem).toContain("WEATHER_CONTACT");
-  expect((await save({ ...ON, enabled: false })).status).toBe(200);
-  expect(stub.asked).toHaveLength(0);
-});
-
-it("the office is rounded before it is kept, and the audit log has no position", async () => {
-  expect((await save(ON)).body).toMatchObject({ enabled: true, office: { latitude: 59.91, longitude: 10.75 } });
+it("switching it on keeps no position, and drops the office of an earlier version", async () => {
+  await tenant.weatherSettings.create({ data: { id: "global", enabled: false, latitude: 59.91, longitude: 10.75, updatedById: ids.sup } });
+  expect((await save(ON)).body).toEqual({ enabled: true });
   expect((await as("ana", "get", "/api/auth/me")).body.weather).toBe(true);
-  const written = await tenant.auditLog.findMany({ where: { action: "workspace.weather_updated", actorId: ids.sup } });
-  expect(JSON.stringify(written)).toContain("officeSet");
-  expect(JSON.stringify(written)).not.toMatch(/59\.9|10\.7/);
-  expect((await look("ana")).body).toEqual({ code: "clear", temperature: 24, night: false, at: expect.any(String) });
-  expect(stub.asked.map((a) => a.url)).toEqual(["/forecast?lat=59.91&lon=10.75"]);
+  expect(await tenant.weatherSettings.findUniqueOrThrow({ where: { id: "global" }, select: { latitude: true, longitude: true } })).toEqual({ latitude: null, longitude: null });
 });
 
-it("each person gets their own site's weather, and never learns of another site", async () => {
+it("without a position it is a rough place from the internet address, said to be approximate. Never an office", async () => {
   await save(ON);
-  const site = await tenant.attendanceSite.create({ data: { name: `Secret lab ${randomUUID().slice(0, 6)}`, latitude: 60.391263, longitude: 5.322054, radiusM: 200 }, select: { id: true, name: true } });
+  const site = await tenant.attendanceSite.create({ data: { name: `Secret lab ${randomUUID().slice(0, 6)}`, latitude: 60.391263, longitude: 5.322054, radiusM: 200 }, select: { id: true } });
   try {
     await tenant.user.update({ where: { id: ids.ben }, data: { siteId: site.id } });
-    const answers = [await look("ben"), await look("ana")];
-    expect(stub.asked.map((a) => a.url)).toEqual(["/forecast?lat=60.39&lon=5.32", "/forecast?lat=59.91&lon=10.75"]);
-    for (const { body } of answers) expect(JSON.stringify(body)).not.toMatch(/Secret|60\.3|59\.9|5\.32/);
-    await tenant.attendanceSite.update({ where: { id: site.id }, data: { enabled: false } });
-    await look("ben");
-    expect(stub.asked).toHaveLength(2);
+    const { body } = await look("ben");
+    expect(body).toMatchObject({ approx: true, accuracyKm: 20, coordinates: { latitude: 17.39, longitude: 78.49 }, place: { city: "Hyderabad", region: "Telangana", country: "IN" } });
+    expect(places()).toEqual(["17.4,78.5"]);
+    expect(stub.asked.map((a) => a.url.split("?")[0])).toEqual(["/ip/geo/8.8.8.8.json", "/forecast"]);
   } finally {
     await tenant.user.update({ where: { id: ids.ben }, data: { siteId: null } });
     await tenant.attendanceSite.delete({ where: { id: site.id } });
   }
 });
 
-it("a phone's position is rounded, and is in no log, no table, and nowhere beside a person", async () => {
+it("with the lookup off, or not answering, there is no weather without a position", async () => {
+  await save(ON);
+  answers(says(metBody(Date.now())), says("", { status: 500 }));
+  expect((await look("ana")).status).toBe(204);
+  forgetAddresses();
+  env.WEATHER_IP_LOOKUP = "false";
+  stub.asked.length = 0;
+  expect((await look("ana")).status).toBe(204);
+  expect(stub.asked).toHaveLength(0);
+});
+
+it("with a position: the weather there, with its coordinates, and no address lookup", async () => {
+  await save(ON);
+  const { body } = await look("ana", PHONE);
+  expect(body).toMatchObject({ source: "met", code: "clear", temperature: 24, approx: false, feelsLike: 24, humidity: 60, coordinates: { latitude: 17.45, longitude: 78.39 }, place: { region: "Telangana", country: "IN" } });
+  expect(stub.asked.map((a) => a.url.split("?")[0])).toEqual(["/forecast"]);
+});
+
+it("high and low of the rest of the day are on the person's own clock, and missing when that is not the clock of the place", async () => {
+  await save(ON);
+  // Noon in Hyderabad, and eight in the evening in Auckland.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-07-01T06:30:00Z") });
+  const today = async (timezone: string) => {
+    await tenant.user.update({ where: { id: ids.ana }, data: { timezone } });
+    return (await tenantContext.run({ orgId: ORG, orgSlug: ORG, client: await appClient() }, () => weatherFor(ids.ana, PHONE, undefined)))?.today;
+  };
+  try {
+    answers(says(metBody(Date.now(), { hot: { 2: 33, 9: 19, 20: 41 } })));
+    expect(await today("Asia/Kolkata")).toEqual({ high: 33, low: 19, rest: true });
+    expect(await today("Pacific/Auckland")).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+    await tenant.user.update({ where: { id: ids.ana }, data: { timezone: null } });
+  }
+});
+
+it("a position is rounded to about 1 km, and is in no log, no table, and nowhere beside a person", async () => {
   await save(ON);
   const said: string[] = [];
-  for (const level of ["log", "info", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation((...words) => void said.push(words.map(String).join(" ")));
+  for (const level of ["log", "info", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation((...words) => {
+    said.push(words.map(String).join(" "));
+  });
   const audits = await tenant.auditLog.count();
-  stub.answers(says("", { status: 500 }));
+  answers(says("", { status: 500 }));
   expect((await look("ana", PHONE)).status).toBe(204);
-  expect(stub.asked.map((a) => a.url)).toEqual(["/forecast?lat=17.4&lon=78.4"]);
+  expect(places()).toEqual(["17.5,78.4"]);
   expect(JSON.stringify(stub.asked)).not.toContain(ids.ana);
-  expect(placesKept()).toEqual(["17.4,78.4"]);
-  expect(said.join("\n")).not.toMatch(/17\.4|78\.[34]/);
+  expect(JSON.stringify(stub.asked)).not.toMatch(/17\.448|78\.39/);
+  expect(placesKept()).toEqual(["17.5,78.4"]);
+  expect(said.join("\n")).not.toMatch(/17\.4|78\.3/);
   expect(await tenant.auditLog.count()).toBe(audits);
   expect(await tenant.attendanceRecord.count({ where: { userId: ids.ana } })).toBe(0);
-  expect(Number((await tenant.weatherSettings.findUniqueOrThrow({ where: { id: "global" } })).latitude)).toBe(59.91);
+  expect((await tenant.weatherSettings.findUniqueOrThrow({ where: { id: "global" } })).latitude).toBeNull();
 });
 
 it("refuses what is no position, without repeating it", async () => {
@@ -173,8 +204,9 @@ it.each(["Asia/Kolkata", "America/Los_Angeles", "Pacific/Auckland"])("rain when 
   vi.useFakeTimers({ toFake: ["Date"], now });
   const at = async (hoursFromNow: number, who: Who = "cara") => {
     forgetWeather();
-    stub.answers(says(forecastBody(now.getTime(), { symbols: { [hoursFromNow]: "heavyrain" } })));
-    return (await tenantContext.run({ orgId: ORG, orgSlug: ORG, client: await appClient() }, () => weatherFor(ids[who], {})))?.note;
+    forgetAddresses();
+    answers(says(metBody(now.getTime(), { symbols: { [hoursFromNow]: "heavyrain" } })));
+    return (await tenantContext.run({ orgId: ORG, orgSlug: ORG, client: await appClient() }, () => weatherFor(ids[who], {}, "8.8.8.8")))?.note;
   };
   try {
     // Nobody knows yet when they finish.
@@ -192,10 +224,10 @@ it.each(["Asia/Kolkata", "America/Los_Angeles", "Pacific/Auckland"])("rain when 
   }
 });
 
-it("another workspace has its own switch and office", async () => {
+it("another workspace has its own switch", async () => {
   await save(ON);
-  await inOrg(async () => expect((await weatherFor(ids.ana, {}))?.code).toBe("clear"));
+  await inOrg(async () => expect((await weatherFor(ids.ana, {}, "8.8.8.8"))?.code).toBe("clear"));
   // The memory of settings is kept by workspace: the other one reads its own row, here a database that has none.
   await tenant.weatherSettings.deleteMany({});
-  await tenantContext.run({ orgId: `${ORG}-other`, orgSlug: "other", client: await appClient() }, async () => expect(await weatherFor(ids.ana, {})).toBeNull());
+  await tenantContext.run({ orgId: `${ORG}-other`, orgSlug: "other", client: await appClient() }, async () => expect(await weatherFor(ids.ana, {}, "8.8.8.8")).toBeNull());
 });

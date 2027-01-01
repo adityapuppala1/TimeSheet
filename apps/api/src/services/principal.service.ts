@@ -64,12 +64,13 @@ export async function loadRequestUser(userId: string): Promise<RequestUser | nul
   if (!user || user.deletedAt || user.status !== "ACTIVE") return null;
 
   // "Roles & access": the same lost modules and permission keys as the guard in requireAuth works out.
-  const access = await accessOf(user.role.name, user.role.permissions.map((p) => p.permission.key), user.isAgent);
+  const access = await accessOf(user.role.name, user.role.permissions.map((p) => p.permission.key), user.isAgent, user.accountType);
   return {
     id: user.id,
     name: user.name,
     email: user.email,
     role: user.role.name,
+    accountType: user.accountType,
     permissions: access.permissions,
     deniedModules: access.deniedModules,
     isAgent: user.isAgent

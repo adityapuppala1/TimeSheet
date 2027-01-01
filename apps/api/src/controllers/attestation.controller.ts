@@ -14,18 +14,19 @@
  */
 import crypto from "node:crypto";
 import { Router } from "express";
-import PDFDocument from "pdfkit";
 import { z } from "zod";
 import { permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requirePermission, requireSuperAdmin } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { dayKeySchema } from "../utils/day-key.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
-import { buildWorkAttestation, hashPayload, type AttestationPayload } from "../services/attestation.service.js";
-import { renderAttestationPdf } from "../services/attestation-pdf.service.js";
+import { buildWorkAttestation, hashPayload } from "../services/attestation.service.js";
+import { completePayload, renderAttestationPdf } from "../services/attestation-pdf.service.js";
 import { assertTicketVisible } from "../services/ticket.service.js";
 import { getGlobalTicketSettings } from "../services/ticket.service.js";
+import { renderPdf } from "../utils/send-safely.js";
 
 export const attestationRouter = Router();
 attestationRouter.use(requireAuth);
@@ -47,8 +48,8 @@ function parseUtcDate(value: string): Date {
 const periodSchema = z.object({
   body: z.object({
     projectId: z.string().uuid(),
-    periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "periodStart must be YYYY-MM-DD"),
-    periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "periodEnd must be YYYY-MM-DD")
+    periodStart: dayKeySchema("periodStart must be YYYY-MM-DD"),
+    periodEnd: dayKeySchema("periodEnd must be YYYY-MM-DD")
   })
 });
 
@@ -151,15 +152,13 @@ attestationRouter.get("/:id.pdf", requirePermission(permissions.REPORTS_VIEW), a
   if (!row) throw new AppError(404, "Attestation not found");
   await assertTicketVisible(req, row.projectId);
 
-  res.setHeader("Content-Type", "application/pdf");
-  res.setHeader("Content-Disposition", `attachment; filename="attestation-${row.reference}.pdf"`);
-
+  const payload = completePayload(row.payload);
   // `bufferPages: true` is required for the per-page footer: the renderer only knows the total
   // page count after all content is laid out, so it walks back over the buffered pages at the end.
-  const doc = new PDFDocument({ size: "A4", margin: 36, bufferPages: true });
-  doc.pipe(res);
-  renderAttestationPdf(doc, row.payload as unknown as AttestationPayload, row.status, row.payloadHash);
-  doc.end();
+  const pdf = await renderPdf({ size: "A4", margin: 36, bufferPages: true }, (doc) => renderAttestationPdf(doc, payload, row.status, row.payloadHash));
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="attestation-${row.reference}.pdf"`);
+  res.send(pdf);
 });
 
 /** The frozen payload, as a download. Renders from `payload`, never a fresh rebuild — that's the

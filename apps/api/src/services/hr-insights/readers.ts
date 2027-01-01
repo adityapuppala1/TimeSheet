@@ -18,9 +18,9 @@ export interface InsightReader extends InsightViewer {
   email: string;
   avatarUrl: string | null;
 }
-const READER = { id: true, name: true, email: true, avatarUrl: true, role: { select: { name: true, permissions: { select: { permission: { select: { key: true } } } } } } } as const;
+const READER = { id: true, name: true, email: true, avatarUrl: true, accountType: true, role: { select: { name: true, permissions: { select: { permission: { select: { key: true } } } } } } } as const;
 async function readerOf(u: Prisma.UserGetPayload<{ select: typeof READER }>): Promise<InsightReader> {
-  const access = await accessOf(u.role.name, u.role.permissions.map((p) => p.permission.key));
+  const access = await accessOf(u.role.name, u.role.permissions.map((p) => p.permission.key), false, u.accountType);
   return {
     id: u.id,
     name: u.name,

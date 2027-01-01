@@ -27,7 +27,7 @@ import { openReportFile } from "../services/buddy/reports/files.js";
 import { chatNotFound, messageNotFound } from "../services/buddy/access.js";
 import { listChats, openDirect, viewChat } from "../services/buddy/chats.js";
 import { changeContact, findColleagues, getContacts } from "../services/buddy/contacts.js";
-import { buddyReader, buddyWriter, type BuddyCaller } from "../services/buddy/gate.js";
+import { buddyPoster, buddyReader, buddyWriter, type BuddyCaller } from "../services/buddy/gate.js";
 import { changeGroup, createGroup } from "../services/buddy/groups.js";
 import { groupPeople, groupSources } from "../services/buddy/group-start.js";
 import { countSend } from "../services/buddy/live/health.js";
@@ -40,6 +40,7 @@ import { getNotice } from "../services/buddy/notices/notice.js";
 import { decideReport } from "../services/buddy/reports/decide.js";
 import { myReports, reportMessage } from "../services/buddy/reports/raise.js";
 import { askForReporter, listReports, openReport, reportsWaiting } from "../services/buddy/reports/read.js";
+import { acceptRules } from "../services/buddy/rules.js";
 import { searchMessages } from "../services/buddy/search/find.js";
 import { statusOfPeople } from "../services/buddy/status.js";
 import { getUnread } from "../services/buddy/unread.js";
@@ -67,6 +68,9 @@ const personOf = (req: Request): string => String(req.params.userId).slice(0, 19
 const body = (req: Request): unknown => req.body ?? {};
 const reader = (req: Request) => buddyReader(req.user!);
 const writer = (req: Request) => buddyWriter(req.user!);
+const poster = (req: Request) => buddyPoster(req.user!);
+/** An invitation can carry a note. Accepting, refusing and blocking say nothing to anybody. */
+const invites = (req: Request): boolean => (body(req) as { action?: unknown }).action === "INVITE";
 
 /** Every change, read marks and drafts included. How many messages may be sent is a setting, counted in services/buddy/limits.ts. */
 export const buddyWriteLimit = buddyAllowance("buddy-write", 300);
@@ -94,16 +98,16 @@ async function counted<T>({ orgId }: BuddyCaller, work: () => Promise<T>): Promi
 buddyChatsRouter.get("/unread", requireAuth, async (req, res) => send(res, await getUnread(await reader(req))));
 buddyChatsRouter.get("/chats", requireAuth, async (req, res) => send(res, await listChats(await reader(req), req.query)));
 buddyChatsRouter.post("/chats/direct", ...change, async (req, res) => send(res, await openDirect(await writer(req), body(req))));
-buddyChatsRouter.post("/groups", ...change, async (req, res) => send(res, await createGroup(await writer(req), body(req)), 201));
+buddyChatsRouter.post("/groups", ...change, async (req, res) => send(res, await createGroup(await poster(req), body(req)), 201));
 buddyChatsRouter.get("/groups/sources", requireAuth, searches, async (req, res) => send(res, await groupSources(req.user!, await writer(req))));
 buddyChatsRouter.post("/groups/people", requireAuth, searches, async (req, res) => send(res, await groupPeople(req.user!, await writer(req), body(req))));
 buddyChatsRouter.get("/chats/:chatId", requireAuth, async (req, res) => send(res, await viewChat(await reader(req), chatOf(req))));
-buddyChatsRouter.patch("/chats/:chatId", ...change, async (req, res) => send(res, await changeGroup(await writer(req), chatOf(req), body(req))));
+buddyChatsRouter.patch("/chats/:chatId", ...change, async (req, res) => send(res, await changeGroup(await poster(req), chatOf(req), body(req))));
 
 /* ---------- People of a group ---------- */
 
 buddyChatsRouter.get("/chats/:chatId/members", requireAuth, async (req, res) => send(res, await listMembers(await reader(req), chatOf(req), req.query)));
-buddyChatsRouter.post("/chats/:chatId/members", ...change, async (req, res) => send(res, await addMembers(await writer(req), chatOf(req), body(req))));
+buddyChatsRouter.post("/chats/:chatId/members", ...change, async (req, res) => send(res, await addMembers(await poster(req), chatOf(req), body(req))));
 buddyChatsRouter.patch("/chats/:chatId/members/:userId", ...change, async (req, res) => send(res, await changeRole(await writer(req), chatOf(req), personOf(req), body(req))));
 buddyChatsRouter.delete("/chats/:chatId/members/:userId", ...change, async (req, res) => send(res, await removeMember(await writer(req), chatOf(req), personOf(req))));
 buddyChatsRouter.post("/chats/:chatId/leave", ...change, async (req, res) => send(res, await leaveGroup(await writer(req), chatOf(req), body(req))));
@@ -113,14 +117,14 @@ buddyChatsRouter.post("/chats/:chatId/leave", ...change, async (req, res) => sen
 buddyChatsRouter.get("/chats/:chatId/messages", requireAuth, async (req, res) => send(res, await getMessages(await reader(req), chatOf(req), req.query)));
 buddyChatsRouter.get("/chats/:chatId/changes", requireAuth, buddyChangesLimit, async (req, res) => send(res, await getChanges(await reader(req), chatOf(req), req.query)));
 buddyChatsRouter.post("/chats/:chatId/messages", ...change, async (req, res) => {
-  const caller = await writer(req);
+  const caller = await poster(req);
   answerSend(res, await counted(caller, () => sendWithFiles(req.user!, caller, chatOf(req), body(req))));
 });
-buddyChatsRouter.patch("/chats/:chatId/messages/:seq", ...change, async (req, res) => send(res, await editMessage(await writer(req), chatOf(req), seqOf(req), body(req))));
+buddyChatsRouter.patch("/chats/:chatId/messages/:seq", ...change, async (req, res) => send(res, await editMessage(await poster(req), chatOf(req), seqOf(req), body(req))));
 buddyChatsRouter.delete("/chats/:chatId/messages/:seq", ...change, async (req, res) => send(res, await deleteMessage(await writer(req), chatOf(req), seqOf(req))));
 buddyChatsRouter.get("/chats/:chatId/messages/:seq/thread", requireAuth, async (req, res) => send(res, await getThread(await reader(req), chatOf(req), seqOf(req), req.query)));
 buddyChatsRouter.get("/chats/:chatId/messages/:seq/reactions", requireAuth, async (req, res) => send(res, await getReactions(await reader(req), chatOf(req), seqOf(req))));
-buddyChatsRouter.put("/chats/:chatId/messages/:seq/reactions", ...change, async (req, res) => send(res, await react(await writer(req), chatOf(req), seqOf(req), body(req))));
+buddyChatsRouter.put("/chats/:chatId/messages/:seq/reactions", ...change, async (req, res) => send(res, await react(await poster(req), chatOf(req), seqOf(req), body(req))));
 
 buddyChatsRouter.post("/chats/:chatId/messages/:seq/report", ...change, async (req, res) => {
   const { created, report } = await reportMessage(await reader(req), chatOf(req), seqOf(req), body(req));
@@ -134,10 +138,10 @@ function answerSend(res: Response, sent: SendAnswer): void {
   else send(res, sent.answer, sent.created ? 201 : 200);
 }
 buddyChatsRouter.post("/chats/:chatId/messages/:seq/forward", ...change, async (req, res) => {
-  const caller = await writer(req);
+  const caller = await poster(req);
   answerSend(res, await counted(caller, () => forwardMessage(req.user!, caller, chatOf(req), seqOf(req), body(req))));
 });
-buddyChatsRouter.put("/chats/:chatId/messages/:seq/pin", ...change, async (req, res) => send(res, await pinMessage(await writer(req), chatOf(req), seqOf(req), body(req))));
+buddyChatsRouter.put("/chats/:chatId/messages/:seq/pin", ...change, async (req, res) => send(res, await pinMessage(await poster(req), chatOf(req), seqOf(req), body(req))));
 
 /* ---------- Files (services/buddy/files/) ---------- */
 
@@ -158,7 +162,7 @@ const partOf = (req: Request): number => {
   return part;
 };
 
-buddyChatsRouter.post("/chats/:chatId/files", ...change, async (req, res) => send(res, await startUpload(req.user!, await writer(req), chatOf(req), body(req)), 201));
+buddyChatsRouter.post("/chats/:chatId/files", ...change, async (req, res) => send(res, await startUpload(req.user!, await poster(req), chatOf(req), body(req)), 201));
 buddyChatsRouter.get("/chats/:chatId/files/:fileId", requireAuth, buddyChangesLimit, async (req, res) => send(res, await viewUpload(await reader(req), chatOf(req), fileOf(req))));
 buddyChatsRouter.put("/chats/:chatId/files/:fileId/parts/:part", requireAuth, buddyPartLimit, async (req, res) => {
   // JSON was read by a parser before this and is not in the request any more.
@@ -190,7 +194,7 @@ buddyChatsRouter.post("/chats/:chatId/files/:fileId/play", ...change, async (req
 });
 
 /* The picture of a group. Its parts and its end go the way of every upload, above. */
-buddyChatsRouter.post("/chats/:chatId/picture", ...change, async (req, res) => send(res, await startPicture(req.user!, await writer(req), chatOf(req), body(req)), 201));
+buddyChatsRouter.post("/chats/:chatId/picture", ...change, async (req, res) => send(res, await startPicture(req.user!, await poster(req), chatOf(req), body(req)), 201));
 buddyChatsRouter.get("/chats/:chatId/picture", requireAuth, buddyChangesLimit, async (req, res) => send(res, await pictureWaiting(await reader(req), chatOf(req))));
 buddyChatsRouter.delete("/chats/:chatId/picture", ...change, async (req, res) => send(res, await removePicture(await writer(req), chatOf(req))));
 const picture = (piece: FilePiece): RequestHandler => async (req, res) => answerFile(await openPicture(await reader(req), chatOf(req), fileOf(req), piece), req.headers, res);
@@ -198,7 +202,7 @@ buddyChatsRouter.get("/chats/:chatId/picture/:fileId/content", requireAuth, budd
 buddyChatsRouter.get("/chats/:chatId/picture/:fileId/preview", requireAuth, buddyContentLimit, picture("preview"));
 
 buddyChatsRouter.get("/chats/:chatId/pending", requireAuth, buddyChangesLimit, async (req, res) => send(res, await listPending(await reader(req), chatOf(req))));
-buddyChatsRouter.post("/chats/:chatId/pending/:pendingId/rest", ...change, async (req, res) => answerSend(res, await sendRest(req.user!, await writer(req), chatOf(req), pendingOf(req))));
+buddyChatsRouter.post("/chats/:chatId/pending/:pendingId/rest", ...change, async (req, res) => answerSend(res, await sendRest(req.user!, await poster(req), chatOf(req), pendingOf(req))));
 buddyChatsRouter.delete("/chats/:chatId/pending/:pendingId", ...change, async (req, res) => {
   await dropPending(await writer(req), chatOf(req), pendingOf(req));
   res.status(204).end();
@@ -232,6 +236,10 @@ buddyChatsRouter.post("/reports/:reportId/decision", ...change, async (req, res)
 /* ---------- Only mine ---------- */
 
 buddyChatsRouter.get("/choices", requireAuth, async (req, res) => send(res, await viewChoices(await reader(req))));
+buddyChatsRouter.put("/rules", ...change, async (req, res) => {
+  await acceptRules((await writer(req)).id, body(req));
+  res.status(204).end();
+});
 buddyChatsRouter.put("/choices", ...change, async (req, res) => send(res, await changeChoices(await writer(req), body(req))));
 
 buddyChatsRouter.get("/chats/:chatId/reads", requireAuth, async (req, res) => send(res, await getReads(await reader(req), chatOf(req))));
@@ -251,7 +259,7 @@ buddyChatsRouter.get("/people", requireAuth, searches, async (req, res) => send(
 /** POST: a hundred ids do not fit into an address. */
 buddyChatsRouter.post("/people/status", requireAuth, buddyChangesLimit, async (req, res) => send(res, await statusOfPeople(await reader(req), body(req))));
 buddyChatsRouter.get("/contacts", requireAuth, async (req, res) => send(res, await getContacts(await reader(req))));
-buddyChatsRouter.post("/contacts/:userId", ...change, async (req, res) => send(res, await changeContact(await writer(req), personOf(req), body(req))));
+buddyChatsRouter.post("/contacts/:userId", ...change, async (req, res) => send(res, await changeContact(await (invites(req) ? poster(req) : writer(req)), personOf(req), body(req))));
 
 /** A refusal goes on as it is. Anything else is a fault: the log gets its code only, and the person a plain sentence. A database error
  *  quotes the query and its values. */

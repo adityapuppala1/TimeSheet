@@ -196,4 +196,16 @@ describe("the Team calendar", () => {
   it("is for managers and admins only", async () => {
     await expect(cov.teamCalendarCoverage(EMP, "2026-12-14", "2026-12-20")).rejects.toMatchObject({ statusCode: 403 });
   });
+
+  it("ends on the last day a date can have", async () => {
+    // The next day key sorted before it, so the loop went on for ever; the spy makes that a failure, not a hang.
+    const real = Date.prototype.toISOString;
+    let calls = 0;
+    const spy = vi.spyOn(Date.prototype, "toISOString").mockImplementation(function (this: Date) {
+      if (++calls > 5000) throw new Error("the loop does not end");
+      return real.call(this);
+    });
+    await expect(cov.teamCalendarCoverage(MGR, "9999-12-31", "9999-12-31")).rejects.toMatchObject({ statusCode: 422 });
+    spy.mockRestore();
+  });
 });

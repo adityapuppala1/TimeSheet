@@ -9,6 +9,7 @@
 import PDFDocument from "pdfkit";
 import type { HrExportSection, HrSubjectExport } from "@timesheet/shared";
 import { BOLD, DOCUMENT_GEOMETRY, INK, createPdfKit } from "../pdf-kit.js";
+import { pdfTurn } from "../../utils/pdf-turn.js";
 
 const kit = createPdfKit(DOCUMENT_GEOMETRY);
 const NARROW = 4;
@@ -104,7 +105,7 @@ function drawSection(doc: PDFKit.PDFDocument, s: HrExportSection): void {
 
 /** The PDF of `data`. `compress: false` only for tests that read the text back. */
 export function renderHrExportPdf(data: HrSubjectExport, opts: { compress?: boolean } = {}): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
+  return pdfTurn(() => new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: "A4", margin: 48, bufferPages: true, compress: opts.compress ?? true, info: { Title: "HR record", Author: "TimeSphere" } });
     const chunks: Buffer[] = [];
     doc.on("data", (c: Buffer) => chunks.push(c));
@@ -116,5 +117,5 @@ export function renderHrExportPdf(data: HrSubjectExport, opts: { compress?: bool
     for (const s of data.sections) drawSection(doc, s);
     kit.decoratePages(doc, { headerText: title, footer: (page, total) => [{ left: "TimeSphere · Confidential", right: `Page ${page} of ${total}` }] });
     doc.end();
-  });
+  }));
 }

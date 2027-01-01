@@ -15,12 +15,13 @@
  *                        — the only history a goal keeps. The override note is never repeated.
  * Module off (or a role the page refuses) answers as DATA, never a throw.
  */
-import { permissions } from "@timesheet/shared";
+import { isRealDay, permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { clip } from "./ai-chat-clip.js";
 import { gated, isRefused } from "./ai-chat-people-tools.js";
 import type { AiChatTool, AiChatToolContext } from "./ai-chat-tools.js";
 import { assertGoalsEnabled, assertResourcesEnabled, assertSprintsEnabled } from "./planning.service.js";
+import { goalWhere } from "./project-only.js";
 import { dayKey, toDay } from "./plan-schedule.service.js";
 import { buildPortfolioRollup } from "./portfolio-rollup.service.js";
 import { sprintBurndownFor } from "./sprint-burndown.service.js";
@@ -29,7 +30,6 @@ import { loadWorkload } from "./workload.service.js";
 import { platformToday } from "../utils/date-window.js";
 
 const NL = "\n";
-const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
 const DONE = new Set(["RESOLVED", "CLOSED"]);
 const MAX_WORKLOAD_DAYS = 93;
@@ -41,11 +41,10 @@ const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 /** Pure: workload's window. Default: the current calendar week, Monday to Sunday. */
 export function workloadRange(args: Record<string, unknown>, today: Date): { from: string; to: string } | string {
   const monday = new Date(today.getTime() - ((today.getUTCDay() + 6) % 7) * DAY_MS);
-  const valid = (v: string) => ISO.test(v) && !Number.isNaN(Date.parse(v));
   const from = text(args.from) || dayKey(monday);
-  if (!valid(from)) return "Invalid dates — use YYYY-MM-DD.";
+  if (!isRealDay(from)) return "Invalid dates — use YYYY-MM-DD.";
   const to = text(args.to) || dayKey(new Date(Date.parse(`${from}T00:00:00Z`) + 6 * DAY_MS));
-  if (!valid(to)) return "Invalid dates — use YYYY-MM-DD.";
+  if (!isRealDay(to)) return "Invalid dates — use YYYY-MM-DD.";
   if (from > to) return "The from date is after the to date — swap them and ask again.";
   if ((Date.parse(to) - Date.parse(from)) / DAY_MS + 1 > MAX_WORKLOAD_DAYS) return `Ask for at most ${MAX_WORKLOAD_DAYS} days at a time.`;
   return { from, to };
@@ -193,12 +192,12 @@ export const AI_CHAT_PLAN_TOOLS: ReadonlyArray<AiChatTool> = [
     description:
       "One goal's progress over time from its recorded check-ins (each stated progress % with the measured % at that moment), as labels=dates values=progress. Without a goal name: the goals that have check-in history. The tool for 'how has goal X progressed', 'goal trend'.",
     args: '{ "goal"?: string }',
-    run: async (args) => {
+    run: async (args, ctx) => {
       const on = await gated(assertGoalsEnabled);
       if (isRefused(on)) return `Goals are not available: ${on.refused}`;
       const q = text(args.goal);
       const goals = await prisma.goal.findMany({
-        where: { deletedAt: null, ...(q ? { title: { contains: q } } : { overrides: { some: {} } }) },
+        where: { deletedAt: null, ...(q ? { title: { contains: q } } : { overrides: { some: {} } }), ...(await goalWhere(ctx.req.user)) },
         select: {
           title: true,
           status: true,

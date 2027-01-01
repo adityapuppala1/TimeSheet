@@ -11,12 +11,9 @@ import type { HrOrgPerson } from "./hrms-organisation.js";
 import type { HrNamed } from "./hrms-positions.js";
 import type { HrExitFnfStatus, HrExitStatus } from "./hrms-offboarding.js";
 import { HR_MIN_BASIC_PERCENT_DEFAULT, hrOfferPaySchema, hrPayCurrencies, hrPayTotal, type HrOfferPay, type HrPayCurrency } from "./hrms-interviews-offers.js";
+import { isRealDay } from "./days.js";
 
 const id = z.string().min(1).max(191);
-const isRealDay = (text: string) => {
-  const at = new Date(`${text}T00:00:00.000Z`);
-  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === text;
-};
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.").refine(isRealDay, "Choose a date.");
 const required = (message: string, max: number) => z.string().trim().min(1, message).max(max, `Keep this to ${max} characters or fewer.`);
 const optional = (max: number) => z.string().trim().max(max, `Keep this to ${max} characters or fewer.`);

@@ -12,7 +12,6 @@
  * resolved, and was it later reopened."
  */
 import { Router, type Request, type Response } from "express";
-import PDFDocument from "pdfkit";
 import {
   permissions,
   qualityDisciplineFindingTypes,
@@ -23,6 +22,8 @@ import {
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { parseDayWindow, windowDays } from "../utils/date-window.js";
+import { assertDayYear, DAY_SHAPE } from "../utils/day-key.js";
+import { renderPdf } from "../utils/send-safely.js";
 import { controlPrisma } from "../config/control-prisma.js";
 import { tenantContext } from "../config/tenant-context.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
@@ -722,7 +723,8 @@ function parseReportFilters(query: Record<string, unknown>): TimesheetReportFilt
   };
   const isoDate = (key: string): string | undefined => {
     const raw = str(key);
-    return raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : undefined;
+    if (raw && DAY_SHAPE.test(raw)) assertDayYear(raw);
+    return raw && DAY_SHAPE.test(raw) ? raw : undefined;
   };
   const status = str("status");
   const billable = str("billable");
@@ -864,14 +866,14 @@ reportRouter.get("/analytics", requirePermission(permissions.REPORTS_VIEW), asyn
  */
 reportRouter.get("/export.xlsx", requirePermission(permissions.REPORTS_VIEW), async (req, res) => {
   const report = await loadExportDocument(req, REPORT_ROW_LIMIT);
-  const wb = buildTimesheetReportWorkbook(report);
+  // Written whole before a header is sent, so a workbook that fails is an ordinary error answer.
+  const workbook = Buffer.from(await buildTimesheetReportWorkbook(report).xlsx.writeBuffer());
 
   const stamp = new Date().toISOString().slice(0, 10);
   res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   res.setHeader("Content-Disposition", `attachment; filename="timesheet-report-${stamp}.xlsx"`);
   setReportHeaders(res, report);
-  await wb.xlsx.write(res);
-  res.end();
+  res.send(workbook);
 });
 
 reportRouter.get("/export.csv", requirePermission(permissions.REPORTS_VIEW), async (req, res) => {
@@ -954,6 +956,10 @@ reportRouter.get("/timesheets/:id/export.csv", requirePermission(permissions.REP
 reportRouter.get("/export.pdf", requirePermission(permissions.REPORTS_VIEW), async (req, res) => {
   const report = await loadExportDocument(req, PDF_ROW_LIMIT);
 
+  // bufferPages so the footer pass can stamp "Page X of Y" — Y does not exist until the last row
+  // has been drawn.
+  const pdf = await renderPdf({ size: "A4", margin: 36, bufferPages: true }, (doc) => renderTimesheetReportPdf(doc, report));
+
   const stamp = new Date().toISOString().slice(0, 10);
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="timesheet-report-${stamp}.pdf"`);
@@ -961,11 +967,5 @@ reportRouter.get("/export.pdf", requirePermission(permissions.REPORTS_VIEW), asy
   // caller scripting this export cannot reasonably parse the PDF to discover the document is
   // partial, and "partial" is exactly the thing it must not miss.
   setReportHeaders(res, report);
-
-  // bufferPages so the footer pass can stamp "Page X of Y" — Y does not exist until the last row
-  // has been drawn.
-  const doc = new PDFDocument({ size: "A4", margin: 36, bufferPages: true });
-  doc.pipe(res);
-  renderTimesheetReportPdf(doc, report);
-  doc.end();
+  res.send(pdf);
 });

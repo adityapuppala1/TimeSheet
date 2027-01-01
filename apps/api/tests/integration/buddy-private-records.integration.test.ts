@@ -218,7 +218,8 @@ describe("Download my data", () => {
     expect(note).toBe("The text of your private messages is only on your devices. A time can also stand for something without text, such as a deletion.");
     expect(rows).toEqual([
       { chat: `Private chat ${chatId}`, kind: "Private message", sentAt: mine.sentAt, editedAt: null, text: "(only on your devices)" },
-      { chat: null, kind: "Your device for Private chat", sentAt: null, editedAt: null, text: expect.stringMatching(/^Chrome on Windows; added \S+Z; approved \S+Z; last open \S+Z$/) }
+      { chat: null, kind: "Your device for Private chat", sentAt: null, editedAt: null, text: expect.stringMatching(/^Chrome on Windows; added \S+Z; approved \S+Z; last open \S+Z$/) },
+      { chat: null, kind: "Rules accepted", sentAt: expect.any(String), editedAt: null, text: expect.stringContaining("The rules of Buddy Chat") }
     ]);
     const all = JSON.stringify(rows);
     for (const secret of ["Ben", ids.ben, ids.ana, ben.device.id, ana.device.id, ana.browser, mine.id, theirs.id, theirs.sentAt]) expect(all).not.toContain(secret);
@@ -232,13 +233,13 @@ describe("Download my data", () => {
     await contact("ana", "ben", "BLOCK").expect(200);
     expect(await file("ana")).toEqual(before);
     await ask(ana, "delete", `/devices/${ana.device.id}`).expect(204);
-    expect((await file("ana")).rows.at(-1)!.text).toMatch(/; removed \S+Z$/);
+    expect((await file("ana")).rows.find((row) => row.kind.startsWith("Your device"))!.text).toMatch(/; removed \S+Z$/);
   });
   it("HR's file says nothing of it, and nothing changes for somebody who never used it", async () => {
     await pair();
     expect(await file("ana", "hr")).toEqual({ rows: [], note: BUDDY_EXPORT_HR_NOTE });
     expect(BUDDY_EXPORT_HR_NOTE).not.toMatch(/private/i);
-    expect(await file("zed")).toEqual({ rows: [], note: null });
+    expect(await file("zed")).toEqual({ rows: [{ chat: null, kind: "Rules accepted", sentAt: expect.any(String), editedAt: null, text: expect.stringContaining("The rules of Buddy Chat") }], note: null });
   });
 });
 
@@ -326,6 +327,7 @@ describe("erasing a person", () => {
   it("a chat nobody wrote in goes at once, and somebody who only set it up is seen by the plan", async () => {
     await pair();
     expect(await inOrg(() => buddyEraseItems(tenant, ids.ana))).toEqual(["all"]);
+    await tenant.buddyRulesAccepted.deleteMany({ where: { userId: ids.zed } });
     expect(await inOrg(() => buddyEraseItems(tenant, ids.zed))).toEqual([]);
     await eraseOnly("ana");
     expect(await tenant.buddyPrivateChat.count()).toBe(0);

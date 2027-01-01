@@ -26,7 +26,7 @@
  * code only. The welcome path keeps its existing `[user.welcome]` line (sendWelcomeEmail), unchanged.
  */
 import type { Prisma } from "@prisma/client";
-import type { AccountType, EmploymentTypeKey, RoleName } from "@timesheet/shared";
+import { isRealDay, type AccountType, type EmploymentTypeKey, type RoleName } from "@timesheet/shared";
 import { controlPrisma } from "../config/control-prisma.js";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
@@ -221,10 +221,8 @@ function uniqueIndexOf(error: unknown): "email" | "employeeCode" | "other" | nul
 function checkedJoinDate(value: string | null | undefined): Date | null | undefined {
   if (value === undefined) return undefined;
   if (value === null) return null;
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw joinDateInvalid();
-  const day = new Date(`${value}T00:00:00Z`);
-  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== value) throw joinDateInvalid();
-  return day;
+  if (!isRealDay(value)) throw joinDateInvalid();
+  return new Date(`${value}T00:00:00Z`);
 }
 
 async function checkedSite(siteId: string | null | undefined): Promise<string | null | undefined> {

@@ -55,10 +55,12 @@ export async function createRequirementsDocument(input: { title: string; docType
   return doc;
 }
 
-export async function listRequirementsDocuments() {
+/** `where`: what the viewer may see (project-only.ts). */
+export async function listRequirementsDocuments(where: Prisma.RequirementsDocumentWhereInput = {}) {
   // V12 8.5: who wrote it and how connected it is — the Studio list shows both and filters on the
   // first ("Created by me"). Additive include; the row shape is otherwise unchanged.
   return prisma.requirementsDocument.findMany({
+    where,
     orderBy: { createdAt: "desc" },
     take: 50,
     include: { createdBy: { select: { id: true, name: true } }, _count: { select: { ticketLinks: true } } }

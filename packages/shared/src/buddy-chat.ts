@@ -280,6 +280,8 @@ export interface BuddyStatus {
   investigations?: true;
   /** Only there where people of this workspace can have private chat devices: a password reset removes them, so the form that resets says so first. */
   privatePossible?: true;
+  /** Only there until this person accepted the rules (buddy-rules.ts): show them instead of the chats. */
+  askRules?: true;
   /** null while `available` is false. */
   limits: { maxGroupSize: number; maxFileMb: number; messageMaxChars: number } | null;
 }

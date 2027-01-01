@@ -6,7 +6,10 @@
  *   - only to people who may use Buddy Chat now, who did not switch these emails off, and in their working hours when they or the workspace want that;
  *   - it says how many, never who, where or what.
  *
- * ONCE ACROSS SERVERS: whoever sets `mentionMailAt` sends. It is set before, so a server that stops in between leaves an email out instead of sending two.
+ * ONCE ACROSS SERVERS: whoever sets `mentionMailAt` sends. It is set before, so a server that stops in between leaves an email out instead of sending two. It stays when the mail
+ * fails: what can be tried again is tried again by the mail queue (workers/mail-queue.worker.ts), and a second one from here would come on top.
+ *
+ * ONE AFTER THE OTHER, and each person is marked only when it is their turn: the mail server takes so many a minute, and by then somebody may have read what they missed.
  */
 import { Prisma } from "@prisma/client";
 import { BUDDY_DEFAULT_CHOICES, BUDDY_EVERYONE, type BuddySettings } from "@timesheet/shared";

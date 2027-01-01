@@ -25,6 +25,7 @@ import type { EmploymentTypeKey, HrPersonRef } from "./hrms.js";
 import type { HrChecklistProgress } from "./hrms-checklists.js";
 import { hrStrictObject } from "./hrms-documents.js";
 import { HR_HIDDEN_CHARACTERS_MESSAGE, hasHiddenFormatting } from "./hrms-policies.js";
+import { isRealDay } from "./days.js";
 
 export const hrPreJoinerStatuses = ["OFFERED", "ACCEPTED", "JOINED", "WITHDRAWN"] as const;
 export type HrPreJoinerStatus = (typeof hrPreJoinerStatuses)[number];
@@ -143,12 +144,6 @@ const optionalPhone = z
   .refine((s) => s === "" || (HR_PRE_JOINER_PHONE_PATTERN.test(s) && s.replace(/\D/g, "").length >= 6), PHONE_MESSAGE)
   .transform((s) => (s === "" ? null : s))
   .nullable();
-
-const isRealDay = (s: string) => {
-  const [y, m, d] = s.split("-").map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
-};
 
 /** YYYY-MM-DD, a real calendar day. One check, so a refused date carries exactly one (fixed) message.
  *  The D1 / D8 windows are the API's (the server's day, D16). */

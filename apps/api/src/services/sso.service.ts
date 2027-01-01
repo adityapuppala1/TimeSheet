@@ -31,6 +31,7 @@ import { AppError } from "../middleware/error.js";
 import { controlPrisma } from "../config/control-prisma.js";
 import { decryptSecret } from "../utils/encryption.js";
 import { JWT_ALGORITHM } from "../utils/security.js";
+import { egressFetch } from "../utils/egress.js";
 import { buildLdapUserFilter } from "../utils/ldap-filter.js";
 import { certificatePems } from "./sso-validation.service.js";
 import { workspaceUrlForSlug } from "./workspace-directory.service.js";
@@ -136,7 +137,10 @@ export async function getEnabledSsoConfig(
  *  here later if it ever shows up as a real bottleneck. */
 async function buildOidcConfig(provider: OidcProviderType, ssoConfig: { clientId: string; encryptedClientSecret: string; tenantHint: string | null }) {
   const clientSecret = decryptSecret(ssoConfig.encryptedClientSecret);
-  return client.discovery(issuerFor(provider, ssoConfig.tenantHint), ssoConfig.clientId, clientSecret);
+  // Kept on the configuration, so the token request after the sign-in goes the same way. The discovery document names that address.
+  return client.discovery(issuerFor(provider, ssoConfig.tenantHint), ssoConfig.clientId, clientSecret, undefined, {
+    [client.customFetch]: (url, options) => egressFetch(url, options as RequestInit)
+  });
 }
 
 export async function buildAuthorizationRedirect(orgId: string, provider: OidcProviderType): Promise<string> {

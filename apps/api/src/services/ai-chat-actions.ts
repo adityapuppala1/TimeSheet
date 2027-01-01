@@ -37,14 +37,13 @@
  *
  * WHO CALLS THIS: `ai.service.ts#askWorkspaceChat`, when the model asks for an action by name.
  */
-import { permissions } from "@timesheet/shared";
+import { isRealDay, permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { saveTimesheet } from "../controllers/timesheet.controller.js";
 import { addTicketCommentForActor, createTicketForActor } from "./ticket.service.js";
 import type { AiChatToolContext, AiChatToolSpec } from "./ai-chat-tools.js";
 
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export const AI_CHAT_ACTIONS: ReadonlyArray<AiChatToolSpec & { run: (args: Record<string, unknown>, ctx: AiChatToolContext) => Promise<string> }> = [
   {
@@ -68,7 +67,7 @@ export const AI_CHAT_ACTIONS: ReadonlyArray<AiChatToolSpec & { run: (args: Recor
       // for a malformed argument and the form's own refusal for a rule violation — two different
       // conversations.
       if (!projectCode) return "Missing projectCode — use list_projects to find it, or ask the person.";
-      if (!ISO_DAY.test(workDate)) return "workDate must be YYYY-MM-DD.";
+      if (!isRealDay(workDate)) return "workDate must be YYYY-MM-DD.";
       if (!CLOCK.test(startTime) || !CLOCK.test(endTime)) return "startTime and endTime must be 24-hour HH:MM.";
       if (taskDescription.length < 10) return "taskDescription must say what was actually done — at least 10 characters. Ask the person if you do not know.";
       if (!activityType) return "Missing activityType — e.g. Development, Testing, Meeting.";

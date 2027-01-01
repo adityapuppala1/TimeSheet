@@ -52,6 +52,7 @@ import { accessOf, planDeniedModules } from "./module-access.service.js";
 import { readPhoneDesign } from "./phone-design.service.js";
 import { weatherIsOn } from "./weather/settings.js";
 import { readClosedModules } from "./workspace-switches.service.js";
+import { isIdleSession } from "./session-idle.js";
 import { cameByPassword, type DEVICE_KEY_METHOD } from "./session-method.js";
 
 const PROFILE_INCLUDE = {
@@ -114,10 +115,10 @@ function readAiPreferences(raw: unknown): AiPreferences | null {
 }
 
 /** What the web may show. Unreadable choices must not end a sign-in: the guard on every request still decides. */
-async function profileAccess(role: { name: string; permissions: { permission: { key: string } }[] }) {
+async function profileAccess(role: { name: string; permissions: { permission: { key: string } }[] }, accountType: string) {
   const held = role.permissions.map((p) => p.permission.key);
   const [access, planModules, closedModules, phoneDesign, weather] = await Promise.all([
-    accessOf(role.name, held).catch(() => ({ permissions: held, deniedModules: [] as string[] })),
+    accessOf(role.name, held, false, accountType).catch(() => ({ permissions: held, deniedModules: [] as string[] })),
     planDeniedModules().catch((): string[] => []),
     readClosedModules().catch((): string[] => []),
     readPhoneDesign().catch((): PhoneDesign => ({ ...PHONE_DESIGN_OFF })),
@@ -134,7 +135,7 @@ export async function buildProfilePayload(userId: string): Promise<ProfilePayloa
     where: { id: userId },
     include: PROFILE_INCLUDE
   });
-  const access = await profileAccess(user.role);
+  const access = await profileAccess(user.role, user.accountType);
   return {
     id: user.id,
     name: user.name,
@@ -720,7 +721,7 @@ type LoginUserRow = NonNullable<Awaited<ReturnType<typeof prisma.user.findUnique
 
 /** What a password sign-in returns about the person — shared by `login` and `completeMfaLogin`. */
 async function passwordLoginUser(user: LoginUserRow) {
-  const access = await profileAccess(user.role);
+  const access = await profileAccess(user.role, user.accountType);
   return {
       id: user.id,
       name: user.name,
@@ -899,7 +900,7 @@ export async function completeSsoLogin(
   };
   const session = await establishSession(user, orgId, { authMethod: identity.provider ? `SSO_${identity.provider}` : null, stillGood, userAgent, ipAddress, deviceId });
   await recordSsoSignIn(user.id, identity);
-  const access = await profileAccess(user.role);
+  const access = await profileAccess(user.role, user.accountType);
 
   return {
     ...session,
@@ -1017,10 +1018,7 @@ async function matchRefreshSecret(
  * by when it was created. See env.ts for what counts as activity.
  */
 async function refuseIdleSession(session: { id: string; lastSeenAt: Date | null; createdAt: Date }): Promise<void> {
-  const limitMinutes = env.SESSION_IDLE_TIMEOUT_MINUTES;
-  if (limitMinutes <= 0) return;
-  const lastActive = (session.lastSeenAt ?? session.createdAt).getTime();
-  if (Date.now() - lastActive <= limitMinutes * 60_000) return;
+  if (!isIdleSession(session)) return;
   await prisma.session.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
   throw new AppError(401, "You were signed out after a period of inactivity.");
 }

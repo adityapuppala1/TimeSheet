@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 const mail = vi.hoisted(() => {
   Object.assign(process.env, { SMTP_HOST: "mail.invalid", SMTP_PORT: "1", SMTP_USER: "nobody@example.test", SMTP_PASS: "none" });
-  return { sent: [] as { to: string; subject: string; html: string; bcc?: unknown }[] };
+  return { sent: [] as { to: string; subject: string; html: string; bcc?: unknown }[], before: null as null | (() => Promise<void>) };
 });
 vi.mock("nodemailer", () => {
   const createTransport = () => ({
@@ -13,6 +13,7 @@ vi.mock("nodemailer", () => {
     close: () => undefined,
     sendMail: async (message: (typeof mail.sent)[number]) => {
       mail.sent.push(message);
+      await mail.before?.();
       return { messageId: "fake", response: "250 fake" };
     }
   });
@@ -20,10 +21,13 @@ vi.mock("nodemailer", () => {
 });
 
 import { BUDDY_DEFAULT_SETTINGS, type BuddySettings } from "@timesheet/shared";
+import { countsFinished, watchAll } from "../../src/services/buddy/dashboard/watch.js";
 import { forgetHours, isAtWork } from "../../src/services/buddy/notices/hours.js";
 import { mailMissedMentions, nextMissed } from "../../src/services/buddy/notices/mention-mail.js";
 import { concerns, messageKey, whomItConcerns } from "../../src/services/buddy/notices/mentions.js";
+import { rememberSwitch, switchedOn } from "../../src/services/buddy/switched-on.js";
 import { buddyEraseItems, eraseBuddyTx } from "../../src/services/buddy/subject-record.js";
+import { drainMailQueue } from "../../src/workers/mail-queue.worker.js";
 import { call, closeWorld, contact, denyRole, direct, freshChats, group, ids, inOrg, list, openWorld, ORG, sent, setAccount, setStatus, settings, tenant, view, type Who } from "../helpers/buddy-world.js";
 
 const HOUR = 3_600_000;
@@ -35,6 +39,7 @@ beforeEach(async () => {
   await settings({ quietHours: "SEND" });
   forgetHours();
   mail.sent.length = 0;
+  mail.before = null;
 });
 afterAll(async () => {
   await tenant.attendanceShift.deleteMany({ where: { id: { in: shifts } } });
@@ -262,6 +267,59 @@ describe("the email about missed mentions", () => {
     expect(await run(HOUR + 60_000, { quietHours: "HOLD" })).toBe(0);
     await choose("ben", { outsideHours: "SEND" }).expect(200);
     expect(await run(HOUR + 60_000, { quietHours: "HOLD" })).toBe(1);
+  });
+  it("a mail that waits for the mail server keeps nobody else waiting: reviewers are told, no second round begins, and nobody gets two", async () => {
+    await settings({ quietHours: "SEND", emailMissedMentions: true });
+    for (const orgId of switchedOn()) if (orgId !== ORG) rememberSwitch(orgId, false);
+    const chatId = await group("ana", ["ben", "cara"]);
+    await mention("ana", chatId, "everyone");
+    let go = (): void => undefined;
+    const turn = new Promise<void>((r) => (go = r));
+    mail.before = () => turn;
+    const mentions = () => mail.sent.filter((m) => m.subject === "You were mentioned in Buddy Chat");
+    const marked = () => tenant.buddyPersonChoice.count({ where: { mentionMailAt: { not: null } } });
+    const look = (minutes: number) => watchAll(new Date(Date.now() + 2 * HOUR + minutes * 60_000));
+    try {
+      await look(0);
+      await vi.waitFor(() => expect(mentions()).toHaveLength(1), 10_000);
+      const { seq } = await sent("ana", chatId, "You are useless");
+      await call("ben", "post", `/chats/${chatId}/messages/${seq}/report`, { reason: "HARASSMENT" }).expect(201);
+      await vi.waitFor(async () => expect(await tenant.buddyReport.count({ where: { toldAt: { not: null } } })).toBe(1), 10_000);
+      // As if telling had failed then: the next look does it, although the mail still waits.
+      await tenant.buddyReport.updateMany({ data: { toldAt: null } });
+      await look(1);
+      await vi.waitFor(async () => expect(await tenant.buddyReport.count({ where: { toldAt: { not: null } } })).toBe(1), 10_000);
+      // Only whose turn it is was marked: a server that stops now leaves out one mail and not all of them.
+      expect([mentions().length, await marked()]).toEqual([1, 1]);
+    } finally {
+      go();
+    }
+    await countsFinished();
+    await look(2);
+    await countsFinished();
+    expect([to("ben"), to("cara")].map((all) => all.filter((m) => mentions().includes(m)).length)).toEqual([1, 1]);
+  });
+  it("a mail that fails is left to the mail queue: the next round sends no second one, and the others get theirs", async () => {
+    const chatId = await group("ana", ["ben", "cara"]);
+    await mention("ana", chatId, "everyone");
+    let first = true;
+    mail.before = async () => {
+      if (!first) return;
+      first = false;
+      throw Object.assign(new Error("451 too many messages"), { responseCode: 451 });
+    };
+    await tenant.emailLog.deleteMany({ where: { template: "buddy.mentions" } });
+    await run(2 * HOUR);
+    await run(2 * HOUR + 60_000);
+    expect([to("ben").length, to("cara").length]).toEqual([1, 1]);
+    // Only the one that waits for another try: the row of a private mail goes once it was sent (services/private-mail.ts).
+    const log = await tenant.emailLog.findMany({ where: { template: "buddy.mentions" }, select: { status: true, nextAttemptAt: true } });
+    expect(log.map((l) => [l.status, l.nextAttemptAt !== null])).toEqual([["QUEUED", true]]);
+    // When it is due, two queues at the same moment send it once.
+    await tenant.emailLog.updateMany({ where: { template: "buddy.mentions" }, data: { nextAttemptAt: new Date(Date.now() - 1_234) } });
+    await Promise.all([inOrg(drainMailQueue), inOrg(drainMailQueue)]);
+    expect([to("ben").length, to("cara").length].sort()).toEqual([1, 2]);
+    expect(await tenant.emailLog.count({ where: { template: "buddy.mentions" } })).toBe(0);
   });
   it("everyone means everybody but the sender", async () => {
     const chatId = await group("ana", ["ben", "cara"]);

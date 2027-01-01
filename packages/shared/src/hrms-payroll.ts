@@ -23,6 +23,7 @@ import { z } from "zod";
 import type { HrPersonRef } from "./hrms.js";
 import { hrStrictObject } from "./hrms-documents.js";
 import { HR_HIDDEN_CHARACTERS_MESSAGE, hasHiddenFormatting } from "./hrms-policies.js";
+import { MONTH_PATTERN } from "./days.js";
 
 // ---------------------------------------------------------------------------------------------
 // Provider profiles, month states and person statuses.
@@ -181,7 +182,7 @@ export const HR_PAYROLL_LIST_MONTHS = 12;
 export const HR_PAYROLL_CHANGES_MAX = 500;
 
 /** "YYYY-MM", months 01-12. The route param and every month field. */
-export const HR_PAYROLL_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+export const HR_PAYROLL_MONTH_PATTERN = MONTH_PATTERN;
 export function isHrPayrollMonth(value: unknown): value is string {
   return typeof value === "string" && HR_PAYROLL_MONTH_PATTERN.test(value);
 }

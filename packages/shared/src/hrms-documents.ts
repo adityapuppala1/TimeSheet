@@ -14,6 +14,7 @@
  */
 import { z } from "zod";
 import type { HrPersonRef } from "./hrms.js";
+import { isRealDay } from "./days.js";
 
 export const hrDocumentCategories = ["IDENTITY", "ADDRESS", "EDUCATION", "EMPLOYMENT", "MEDICAL", "POLICY_ACK", "OTHER"] as const;
 export type HrDocumentCategory = (typeof hrDocumentCategories)[number];
@@ -168,12 +169,6 @@ export interface HrDocumentUploadFields {
 const DATE_MESSAGE = "Enter a valid date (YYYY-MM-DD).";
 const TYPE_MESSAGE = "Choose a document type.";
 const LABEL_MESSAGE = `Enter a label of ${HR_DOCUMENT_LABEL_MIN} to ${HR_DOCUMENT_LABEL_MAX} characters.`;
-
-const isRealDay = (s: string) => {
-  const [y, m, d] = s.split("-").map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
-};
 
 /** One check, so a refused date carries exactly one (fixed) message. */
 const calendarDay = z

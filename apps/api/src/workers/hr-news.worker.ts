@@ -10,6 +10,7 @@ import { runHrAnnouncements } from "../services/hr-announcements/sending.js";
 import { runHrSurveys } from "../services/hr-surveys/sending.js";
 import { settleClosedHrSurveys } from "../services/hr-surveys/settle.js";
 import { sweepLearningFiles } from "../services/hr-learning/learning-files.js";
+import { fillTextTags } from "../services/hr-media/text.js";
 import { runHrLearning } from "../services/hr-learning/sending.js";
 import { runHrTraining, sweepShreddedCertificates } from "../services/hr-training/sending.js";
 import { runHrBenefits, sweepShreddedBenefitFiles } from "../services/hr-benefits/sending.js";
@@ -49,6 +50,7 @@ export async function runHrNewsForOrg(now: Date = new Date()): Promise<void> {
   await always("removing benefit files", () => sweepShreddedBenefitFiles());
   await always("removing tax proofs", () => sweepShreddedSalaryProofs());
   await always("removing course files", () => sweepLearningFiles(now));
+  await always("finding hashtags", () => fillTextTags());
   await part("announcements", () => runHrAnnouncements(now));
   await part("surveys", () => runHrSurveys(now));
   // Before training: what a path gives now is told in the same round.

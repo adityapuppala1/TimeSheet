@@ -609,7 +609,10 @@ describe("erasing, and Download my data", () => {
   it("the asker gets their own words, an approver that they decided, and a person who was read nothing at all", async () => {
     await direct("ana", "ben");
     const id = await approved();
-    const file = (who: Anyone, edition: "self" | "hr" = "self") => inOrg(() => buddyForExport(edition, idOf(who)));
+    const file = async (who: Anyone, edition: "self" | "hr" = "self") => {
+      const own = await inOrg(() => buddyForExport(edition, idOf(who)));
+      return { ...own, rows: own.rows.filter((row) => row.kind !== "Rules accepted") };
+    };
     expect((await file("sup")).rows).toEqual([{ chat: null, kind: "Your request for an investigation", sentAt: expect.any(String), editedAt: null, text: `Case 7\n${wanted().reason}` }]);
     expect((await file("via")).rows).toEqual([{ chat: null, kind: "Your decision about an investigation", sentAt: expect.any(String), editedAt: null, text: "Approved" }]);
     expect(JSON.stringify(await file("sup"))).not.toMatch(/Ana|Ben/);

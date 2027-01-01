@@ -21,6 +21,7 @@ import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
+import { isRealDay } from "@timesheet/shared";
 import { audit } from "./audit.service.js";
 import { getAttendanceSettings } from "./attendance-settings.service.js";
 import { todayKeyFor } from "./attendance-day-status.js";
@@ -204,10 +205,7 @@ export async function listCelebrationsMonth(actor: { id: string; role: string },
 const isoDay = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
-  .refine((s) => {
-    const d = new Date(`${s}T00:00:00Z`);
-    return !Number.isNaN(d.getTime()) && toKey(d) === s && s >= "1900-01-01";
-  }, "Not a real date");
+  .refine(isRealDay, "Not a real date");
 
 export const myCelebrationsBody = z
   .object({

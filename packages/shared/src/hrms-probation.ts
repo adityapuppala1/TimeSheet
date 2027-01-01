@@ -27,6 +27,7 @@ import { z } from "zod";
 import type { HrPersonRef } from "./hrms.js";
 import { hrStrictObject } from "./hrms-documents.js";
 import { HR_HIDDEN_CHARACTERS_MESSAGE, hasHiddenFormatting } from "./hrms-policies.js";
+import { isRealDay } from "./days.js";
 
 /** D3, in the order of the MySQL ENUM (and the Prisma enum HrProbationRecommendation). */
 export const hrProbationRecommendations = ["CONFIRM", "EXTEND", "TERMINATE"] as const;
@@ -92,12 +93,6 @@ const reviewText = z
   .transform((s) => (s === "" ? null : s))
   .nullable()
   .default(null);
-
-const isRealDay = (s: string) => {
-  const [y, m, d] = s.split("-").map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
-};
 
 /** YYYY-MM-DD, a real calendar day. One check, so a refused date carries exactly one (fixed) message.
  *  The D6 window (after the current end, at most 366 days ahead) is the API's (the server's day, D15). */

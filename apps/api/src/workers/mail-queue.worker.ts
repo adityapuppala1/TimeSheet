@@ -25,7 +25,7 @@
 import cron from "node-cron";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
-import { attemptEmailDelivery } from "../services/mail.service.js";
+import { attemptEmailDelivery, heldUntil } from "../services/mail.service.js";
 import { isPrivateMail } from "../services/private-mail.js";
 import { runForEveryOrg } from "./run-for-every-org.js";
 import { runOncePerTick } from "../services/job-claim.service.js";
@@ -43,9 +43,10 @@ let running = false;
 const BATCH_SIZE = 50;
 
 /**
- * A row that has been QUEUED this long without a `nextAttemptAt` was orphaned — the process died
- * between writing the row and finishing its first attempt. Picking it up is the whole reason the
- * row is written before the send rather than after.
+ * A row whose process died before it was sent is due by itself a few minutes later: nobody moves its
+ * `nextAttemptAt` on any more (mail.service.ts, WHO HAS A MAIL NOW). Picking it up is the whole reason
+ * the row is written before the send rather than after. Rows without a `nextAttemptAt` are from before
+ * that was so; for them, age is the only signal.
  */
 const ORPHAN_AFTER_MS = 5 * 60_000;
 
@@ -57,8 +58,6 @@ export async function drainMailQueue(): Promise<{ attempted: number; sent: numbe
       status: "QUEUED",
       OR: [
         { nextAttemptAt: { lte: now } },
-        // The orphan case. `nextAttemptAt` is null on a row that was never deferred, so age is
-        // the only signal that its in-flight attempt is never coming back.
         { nextAttemptAt: null, createdAt: { lt: new Date(now.getTime() - ORPHAN_AFTER_MS) } }
       ]
     },
@@ -66,7 +65,7 @@ export async function drainMailQueue(): Promise<{ attempted: number; sent: numbe
     // load, and these are notifications whose value decays with age.
     orderBy: { createdAt: "asc" },
     take: BATCH_SIZE,
-    select: { id: true, to: true, subject: true, template: true, attempts: true, metadata: true, payload: true }
+    select: { id: true, to: true, subject: true, template: true, attempts: true, nextAttemptAt: true, metadata: true, payload: true }
   });
 
   let attempted = 0;
@@ -78,6 +77,12 @@ export async function drainMailQueue(): Promise<{ attempted: number; sent: numbe
   // it the whole batch at once — the transport would queue them internally, but the point of
   // pacing is not to have fifty messages in flight against a provider that already said no.
   for (const row of due) {
+    // The list can be minutes old by now. Whoever changes the row takes it, in whichever process.
+    const { count } = await prisma.emailLog.updateMany({
+      where: { id: row.id, status: "QUEUED", attempts: row.attempts, nextAttemptAt: row.nextAttemptAt },
+      data: { nextAttemptAt: heldUntil() }
+    });
+    if (count === 0) continue;
     // A row whose body was cleared cannot be re-sent. That should be impossible (the payload is
     // only cleared on a terminal outcome, which also leaves QUEUED), but a half-applied migration
     // or a hand-edited row would otherwise loop forever against an empty message.

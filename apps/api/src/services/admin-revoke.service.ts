@@ -18,6 +18,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
+import { isRealDay } from "@timesheet/shared";
 import { AppError } from "../middleware/error.js";
 import { assertAttendanceOn } from "./attendance-punch.service.js";
 import { publicRegularization, USER_SELECT } from "./attendance-regularization.service.js";
@@ -109,7 +110,7 @@ export async function revokeAttendanceDay(actor: Actor, userId: string, workDate
   assertSuperAdmin(actor);
   await assertAttendanceOn();
   const reason = cleanReason(rawReason);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)) throw new AppError(422, "workDate must be YYYY-MM-DD.");
+  if (!isRealDay(workDate)) throw new AppError(422, "workDate must be YYYY-MM-DD.");
   // A locked payroll month is frozen (payroll-month-guard.service.ts).
   await assertMonthOpen(userId, workDate);
   const record = await prisma.attendanceRecord.findUnique({

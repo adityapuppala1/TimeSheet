@@ -9,6 +9,7 @@ import { findHrSurveyThemes, wordHrAnnouncement } from "./ai.service.js";
 import { isHrProviderStop } from "./hr-ai-provider.js";
 import { hrTextRefusal, redactHrSupportText } from "./hr-ai-text-rules.js";
 import { nameWords, removeNames } from "./hr-exit-ai/names.js";
+import { withoutPeople } from "./hr-media/text.js";
 import { hrAnnouncementWordingOn, hrSurveyThemesOn } from "./hr-organisation/ai-features.js";
 
 const off = () => new AppError(403, "This help from AI is switched off for this workspace.", { code: "HR_AI_OFF" });
@@ -26,12 +27,14 @@ async function answered<T>(work: Promise<T>, message: string): Promise<T> {
 }
 
 const NO_WORDING = "No other wording could be written. Try again, or change the text yourself.";
-export async function rewordHrAnnouncement(body: unknown, userId: string): Promise<HrAnnouncementWording> {
-  const input = hrAnnouncementWordingSchema.parse(body);
+export async function rewordHrAnnouncement(request: unknown, userId: string): Promise<HrAnnouncementWording> {
+  const input = hrAnnouncementWordingSchema.parse(request);
   if (!(await hrAnnouncementWordingOn())) throw off();
-  const text = await answered(wordHrAnnouncement(input.body, input.tone, userId), NO_WORDING);
+  // Whom it mentions stays here: the model sees "[person 1]". Pictures and videos never go to it.
+  const { text: body, back } = withoutPeople(input.body);
+  const text = await answered(wordHrAnnouncement(body, input.tone, userId), NO_WORDING);
   if (text === null) throw failed(NO_WORDING);
-  return { text };
+  return { text: back(text) };
 }
 
 /** Which of these texts may go to a model: a private or health matter never does. The others lose names, emails and numbers. */

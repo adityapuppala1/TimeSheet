@@ -15,6 +15,7 @@ import { IDENTITY_COLOR_IDS, permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError, messageFor } from "../middleware/error.js";
+import { dayKeySchema } from "../utils/day-key.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
 import { mayAssignToProject, writeProjectAssignment } from "../services/project-assign.service.js";
@@ -239,8 +240,8 @@ const patchProjectSchema = z.object({
       budgetAmount: z.coerce.number().min(0).max(1_000_000_000).nullable().optional(),
       budgetCurrency: z.string().length(3).nullable().optional(),
       budgetAlertPct: z.coerce.number().int().min(1).max(100).nullable().optional(),
-      plannedStartDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-      plannedEndDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional()
+      plannedStartDate: dayKeySchema().nullable().optional(),
+      plannedEndDate: dayKeySchema().nullable().optional()
     })
     .strict()
 });
@@ -293,14 +294,23 @@ projectRouter.delete("/:id", requirePermission(permissions.PROJECTS_MANAGE), asy
   res.status(204).send();
 });
 
-projectRouter.post("/:id/modules", requirePermission(permissions.PROJECTS_MANAGE), async (req, res) => {
-  const created = await prisma.projectModule.create({ data: { projectId: String(req.params.id), name: req.body.name } });
+const childNameSchema = z.object({
+  params: z.object({ id: z.string().uuid() }),
+  body: z.object({ name: z.string().trim().min(1).max(160) })
+});
+
+projectRouter.post("/:id/modules", requirePermission(permissions.PROJECTS_MANAGE), validate(childNameSchema), async (req, res) => {
+  const project = await prisma.project.findFirst({ where: { id: String(req.params.id), deletedAt: null }, select: { id: true } });
+  if (!project) throw new AppError(404, "Project not found");
+  const created = await prisma.projectModule.create({ data: { projectId: project.id, name: req.body.name.trim() } });
   await audit(req.user!.id, "project_module.created", "ProjectModule", created.id);
   res.status(201).json(created);
 });
 
-projectRouter.post("/modules/:id/submodules", requirePermission(permissions.PROJECTS_MANAGE), async (req, res) => {
-  const created = await prisma.projectSubmodule.create({ data: { moduleId: String(req.params.id), name: req.body.name } });
+projectRouter.post("/modules/:id/submodules", requirePermission(permissions.PROJECTS_MANAGE), validate(childNameSchema), async (req, res) => {
+  const parent = await prisma.projectModule.findFirst({ where: { id: String(req.params.id), project: { deletedAt: null } }, select: { id: true } });
+  if (!parent) throw new AppError(404, "Module not found");
+  const created = await prisma.projectSubmodule.create({ data: { moduleId: parent.id, name: req.body.name.trim() } });
   await audit(req.user!.id, "project_submodule.created", "ProjectSubmodule", created.id);
   res.status(201).json(created);
 });

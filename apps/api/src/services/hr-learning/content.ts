@@ -15,10 +15,14 @@ import {
   type HrLearningLessonInput
 } from "@timesheet/shared";
 import { prisma } from "../../config/prisma.js";
+import { runInBackground } from "../../utils/run-in-background.js";
+import { releaseMediaFilesTx, removeRichTextTx, saveMediaTx } from "../hr-media/items.js";
+import { richTextEdits, saveTextTx } from "../hr-media/text.js";
 import { hrOrgTransaction } from "../hr-organisation/org-shared.js";
 import { keepQuestionAuthors, writtenBy } from "./authors.js";
 import { assertLearningWriter, auditLearning, kindOf, learningChanged, learningInvalid, learningNotFound, learningState, loadOutline, lockLearningCourse, quizOf, type HrLearningActor, type LearningOutline, type Tx } from "./core.js";
 import { assertLessonFileTx, learningFileView } from "./learning-files.js";
+import { courseAudience, tellCourseMentions } from "./mentions.js";
 import { packagesOff } from "./scorm-origin.js";
 
 const COURSE = "HrLearningCourse";
@@ -66,6 +70,8 @@ export async function getLearningContent(actor: HrLearningActor, id: string, hos
     missingIn(prisma, outline, course.needsCertificate)
   ]);
   const fileOf = new Map(files.map((f) => [f.id, learningFileView(f)]));
+  const audience = new Set((await courseAudience(id)).map((p) => p.id));
+  const rich = await richTextEdits("LESSON", outline.lessons.map((l) => ({ id: l.id, text: l.body ?? "" })), (userId) => audience.has(userId));
   return {
     id,
     version: content?.version ?? 0,
@@ -86,6 +92,7 @@ export async function getLearningContent(actor: HrLearningActor, id: string, hos
         required: l.required,
         preview: l.preview,
         body: l.body,
+        ...rich.get(l.id)!,
         link: l.link,
         file: l.fileId === null ? null : (fileOf.get(l.fileId) ?? null),
         quiz: l.kind === "QUIZ" ? { ...quizOf(l), questionIds: questions.filter((q) => q.lessonId === l.id).map((q) => q.questionId) } : null
@@ -113,6 +120,7 @@ async function change(actor: HrLearningActor, id: string, seen: number, what: st
     await writtenBy(tx, "COURSE", [id], [actor.id]);
     await auditLearning(tx, actor, what, COURSE, id, details ?? {});
   });
+  runInBackground(tellCourseMentions(id), "hr-learning");
 }
 
 export async function saveLearningContent(actor: HrLearningActor, id: string, body: unknown, host: LearningHost): Promise<HrLearningCourseEdit> {
@@ -148,6 +156,7 @@ export async function publishLearningContent(actor: HrLearningActor, id: string,
     await writtenBy(tx, "COURSE", [id], [actor.id]);
     await auditLearning(tx, actor, published ? "published" : "taken_back", COURSE, id);
   });
+  runInBackground(tellCourseMentions(id), "hr-learning");
   return getLearningContent(actor, id, host);
 }
 
@@ -192,6 +201,8 @@ export async function removeLearningSection(actor: HrLearningActor, id: string, 
 
 /* ---------- Lessons ---------- */
 
+const ownerOf = (id: string) => ({ kind: "LESSON", id }) as const;
+const textOf = (lesson: HrLearningLessonInput): string => (lesson.kind === "TEXT" ? lesson.body : "");
 /** Every column is written, so what a lesson was before it changed its kind is gone. */
 function lessonColumns(lesson: HrLearningLessonInput) {
   const quiz = lesson.kind === "QUIZ" ? { ...lesson.quiz, questionIds: undefined } : null;
@@ -212,7 +223,9 @@ async function leaveQuestionsTx(tx: Tx, courseId: string, lessonId: string, kept
   const asked = await tx.hrLearningQuizQuestion.findMany({ where: { lessonId, questionId: { notIn: [...kept] } }, select: { questionId: true } });
   if (asked.length > 0) await keepQuestionAuthors(tx, courseId, asked.map((a) => a.questionId));
 }
-async function writeLessonPartsTx(tx: Tx, courseId: string, id: string, lesson: HrLearningLessonInput, before: HrLearningLesson | null): Promise<void> {
+async function writeLessonPartsTx(tx: Tx, actorId: string, courseId: string, id: string, lesson: HrLearningLessonInput, before: HrLearningLesson | null): Promise<void> {
+  await saveTextTx(tx, ownerOf(id), textOf(lesson), before?.body ?? "");
+  await saveMediaTx(tx, actorId, ownerOf(id), lesson.media);
   // Whoever uploaded a file of the course made a part of it.
   if ("fileId" in lesson && lesson.fileId !== before?.fileId) await writtenBy(tx, "COURSE", [courseId], [await assertLessonFileTx(tx, lesson.kind, lesson.fileId)]);
   await leaveQuestionsTx(tx, courseId, id, lesson.kind === "QUIZ" ? lesson.quiz.questionIds : []);
@@ -231,7 +244,7 @@ export async function addLearningLesson(actor: HrLearningActor, sectionId: strin
     if ((await tx.hrLearningLesson.count({ where: { courseId, retiredAt: null } })) >= HR_LEARNING_LESSONS_MAX) throw learningInvalid(`A course has at most ${HR_LEARNING_LESSONS_MAX} lessons.`);
     const id = randomUUID();
     const last = await tx.hrLearningLesson.aggregate({ where: { sectionId }, _max: { position: true } });
-    await writeLessonPartsTx(tx, courseId, id, lesson, null);
+    await writeLessonPartsTx(tx, actor.id, courseId, id, lesson, null);
     await tx.hrLearningLesson.create({ data: { id, courseId, sectionId, position: (last._max.position ?? -1) + 1, ...lessonColumns(lesson) }, select: { id: true } });
     return { lessonId: id, kind: lesson.kind };
   });
@@ -251,7 +264,7 @@ export async function saveLearningLesson(actor: HrLearningActor, id: string, bod
     const before = await tx.hrLearningLesson.findUnique({ where: { id } });
     if (!before || before.retiredAt !== null) throw learningNotFound();
     if (before.kind !== lesson.kind && (await isUsed(tx, id))) throw learningState("People have started this lesson, so its kind can't change. Remove it and add a new one.");
-    await writeLessonPartsTx(tx, courseId, id, lesson, before);
+    await writeLessonPartsTx(tx, actor.id, courseId, id, lesson, before);
     await tx.hrLearningLesson.update({ where: { id }, data: lessonColumns(lesson), select: { id: true } });
     return { lessonId: id };
   });
@@ -264,10 +277,14 @@ export async function removeLearningLesson(actor: HrLearningActor, id: string, b
   const { courseId } = await lessonOf(id);
   await change(actor, courseId, version, "lesson_removed", async (tx) => {
     await leaveQuestionsTx(tx, courseId, id);
-    if (await isUsed(tx, id)) await tx.hrLearningLesson.update({ where: { id }, data: { retiredAt: new Date() }, select: { id: true } });
-    else {
+    if (await isUsed(tx, id)) {
+      await tx.hrLearningLesson.update({ where: { id }, data: { retiredAt: new Date() }, select: { id: true } });
+      // Its text stays, and with it whom it names, for an erasure. Its pictures and videos are shown to nobody any more.
+      await releaseMediaFilesTx(tx, ownerOf(id));
+    } else {
       await tx.hrLearningQuizQuestion.deleteMany({ where: { lessonId: id } });
       await tx.hrLearningLesson.deleteMany({ where: { id } });
+      await removeRichTextTx(tx, ownerOf(id));
     }
     return { lessonId: id };
   });
@@ -295,6 +312,8 @@ export async function appendOutlineTx(tx: Tx, courseId: string, sections: readon
   for (const [i, s] of sections.entries()) {
     const sectionId = randomUUID();
     await tx.hrLearningSection.create({ data: { id: sectionId, courseId, title: s.title, position: (last._max.position ?? -1) + 1 + i }, select: { id: true } });
-    await tx.hrLearningLesson.createMany({ data: s.lessons.map((l, position) => ({ courseId, sectionId, position, kind: "TEXT", title: l.title, body: l.body, required: true })) });
+    const rows = s.lessons.map((l, position) => ({ id: randomUUID(), courseId, sectionId, position, kind: "TEXT", title: l.title, body: l.body, required: true }));
+    await tx.hrLearningLesson.createMany({ data: rows });
+    for (const { id, body } of rows) await saveTextTx(tx, ownerOf(id), body);
   }
 }

@@ -239,6 +239,15 @@ export const hrLearningUpload = multer({
 /** A multer limit is the client's mistake: an oversize file is 413, any other limit 422. */
 const multerStatus = (e: multer.MulterError) => (e.code === "LIMIT_FILE_SIZE" ? 413 : 422);
 
+/** What the form parser (busboy) says about a body that is no proper form, or that ends too early. It has no codes, only these words. */
+const BROKEN_FORM = new Set(["Malformed part header", "Multipart: Boundary not found", "Unexpected end of form", "Unexpected end of file"]);
+
+function uploadError(raw: unknown): unknown {
+  if (raw instanceof multer.MulterError) return new AppError(multerStatus(raw), raw.message);
+  if (raw instanceof Error && BROKEN_FORM.has(raw.message)) return new AppError(400, "The upload could not be read. Try again, or give the file a simpler name.");
+  return raw;
+}
+
 /**
  * Wraps a multer middleware so the tenant AsyncLocalStorage context survives it.
  *
@@ -266,7 +275,7 @@ export function preserveTenantContext(handler: RequestHandler): RequestHandler {
     handler(req, res, (raw?: unknown) => {
       // A multer limit (file too large, too many fields) is the client's mistake: 413/422 with
       // multer's own plain message, not a 500 with a stack trace in the log.
-      const err = raw instanceof multer.MulterError ? new AppError(multerStatus(raw), raw.message) : raw;
+      const err = uploadError(raw);
       // No store to begin with (a route mounted before tenant resolution, e.g. the SCIM/webhook
       // surfaces) — nothing to restore, behave exactly as before.
       if (!store) return next(err as Error | undefined);

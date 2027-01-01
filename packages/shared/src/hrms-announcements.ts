@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { hrAudienceSchema, hrMoment, hrPlainText, hrSeenVersion, hrWholeNumber, type HrAudienceView } from "./hrms-audience.js";
 import { hrStrictObject } from "./hrms-documents.js";
+import { hrMediaListSchema, hrTagQuery, type HrRichText, type HrRichTextEdit } from "./hrms-media.js";
 
 export const HR_ANNOUNCEMENT_TITLE_MAX = 150;
 export const HR_ANNOUNCEMENT_BODY_MAX = 10_000;
@@ -12,6 +13,8 @@ export const HR_ANNOUNCEMENT_BODY_MAX = 10_000;
 export const hrAnnouncementInputSchema = hrStrictObject({
   title: hrPlainText("Write a title.", HR_ANNOUNCEMENT_TITLE_MAX),
   body: hrPlainText("Write the text.", HR_ANNOUNCEMENT_BODY_MAX),
+  /** Left out: it stays as it is. */
+  media: hrMediaListSchema.optional(),
   audience: hrAudienceSchema,
   needsConfirm: z.boolean(),
   sendEmail: z.boolean(),
@@ -52,8 +55,9 @@ export interface HrAnnouncementRow {
   expiresAt: string | null;
   /** null for a draft: nobody can have read it. */
   counts: { people: number; read: number; confirmed: number } | null;
+  tags: string[];
 }
-export interface HrAnnouncementView extends HrAnnouncementRow {
+export interface HrAnnouncementView extends HrAnnouncementRow, HrRichTextEdit {
   body: string;
   sendEmail: boolean;
   author: string;
@@ -82,7 +86,7 @@ export const hrAnnouncementPeopleQuerySchema = hrStrictObject({
 });
 
 /** What a reader sees. */
-export interface HrMyAnnouncement {
+export interface HrMyAnnouncement extends HrRichText {
   id: string;
   title: string;
   body: string;
@@ -98,13 +102,14 @@ export interface HrMyAnnouncement {
   changedSince: boolean;
 }
 export interface HrMyAnnouncements {
+  /** With a hashtag asked for: only those. The two numbers are always over all. */
   items: HrMyAnnouncement[];
   unread: number;
   toConfirm: number;
 }
 
 export const hrAnnouncementConfirmSchema = hrStrictObject({ round: hrSeenVersion });
-export const hrAnnouncementListQuerySchema = hrStrictObject({ page: z.string().regex(/^[1-9]\d{0,3}$/).optional() });
+export const hrAnnouncementListQuerySchema = hrStrictObject({ page: z.string().regex(/^[1-9]\d{0,3}$/).optional(), tag: hrTagQuery });
 
 /* ---------- Settings ---------- */
 

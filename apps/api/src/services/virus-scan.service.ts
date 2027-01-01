@@ -183,6 +183,9 @@ async function scanSettings(): Promise<{ enabled: boolean; host: string; port: n
   };
 }
 
+/** For a caller that scans in its own way, as hr-media does with a long video. */
+export const isVirusScanOn = async (): Promise<boolean> => (await scanSettings()).enabled;
+
 /**
  * Scans a buffer and THROWS if it must not be stored.
  *

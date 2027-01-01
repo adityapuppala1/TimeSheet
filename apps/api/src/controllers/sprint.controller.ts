@@ -19,6 +19,7 @@ import { permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
+import { dayKeySchema } from "../utils/day-key.js";
 import { validate } from "../middleware/validate.js";
 import { audit } from "../services/audit.service.js";
 import { assertSprintsEnabled } from "../services/planning.service.js";
@@ -37,7 +38,7 @@ sprintRouter.use(async (_req, _res, next) => {
   }
 });
 
-const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.");
+const DATE = dayKeySchema();
 
 function assertDateOrder(start: string, end: string) {
   if (end < start) throw new AppError(422, "A sprint cannot end before it starts.");

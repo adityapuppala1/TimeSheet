@@ -15,6 +15,7 @@
 import type { Server } from "node:http";
 import { closeFileLogging, initFileLogging } from "./config/logger.js";
 import { app } from "./app.js";
+import { limitBodyTime } from "./middleware/body-time.js";
 import { controlPrisma } from "./config/control-prisma.js";
 import { env, serverTimezone } from "./config/env.js";
 import { knownWeakSecretProblem, privateTrialInProduction, productionSecretsToCheck, reusedSecretProblem } from "./config/production-secrets.js";
@@ -183,6 +184,7 @@ initFileLogging();
 const server: Server = app.listen(env.API_PORT, async () => {
   /* startup banner below */
 });
+limitBodyTime(server);
 
 /**
  * Single-instance guard. Without it, a second `npm run dev` used to LOOK like it worked: this

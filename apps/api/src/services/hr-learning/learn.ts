@@ -18,6 +18,7 @@ import { prisma } from "../../config/prisma.js";
 import { requireTenantContext } from "../../config/tenant-context.js";
 import { loadHrAudiencePerson } from "../hr-audience.js";
 import { isHrWriter } from "../hr-announcements/core.js";
+import { ownersWithTag, richTexts } from "../hr-media/text.js";
 import { hrOrgPersonOf, hrOrgTransaction, loadHrOrgPeople } from "../hr-organisation/org-shared.js";
 import { dayOf, giveCourse, isOpenRecord, trainingToday } from "../hr-training/core.js";
 import { recordState, trainingClock } from "../hr-training/views.js";
@@ -95,15 +96,20 @@ export async function getMyLearning(actor: HrLearningActor): Promise<HrMyLearnin
   return { courses, paths, suggestions, certificates: certificates.map(certificateRow) };
 }
 
+async function coursesWithTag(tag: string): Promise<Set<string>> {
+  const lessons = await prisma.hrLearningLesson.findMany({ where: { id: { in: await ownersWithTag("LESSON", tag) }, retiredAt: null }, select: { courseId: true } });
+  return new Set(lessons.map((l) => l.courseId));
+}
 export async function getLearningCatalogue(actor: HrLearningActor, query: unknown): Promise<HrLearningCatalogue> {
-  const { q, category, page: asked } = hrLearningCatalogueQuerySchema.parse(query);
+  const { q, category, tag, page: asked } = hrLearningCatalogueQuerySchema.parse(query);
   const page = Number(asked ?? 1);
   if (!(await isLearner(actor.id))) return { items: [], categories: [], total: 0, page, pageSize: HR_LEARNING_PAGE_SIZE };
   const open = await prisma.hrLearningCourse.findMany({ where: { status: "PUBLISHED", catalogue: true }, select: { id: true } });
   const live = await prisma.hrTrainingCourse.findMany({ where: { id: { in: open.map((c) => c.id) }, archivedAt: null }, select: { id: true } });
   const all = [...(await cardsOf(live.map((c) => c.id))).values()].sort((a, b) => a.title.localeCompare(b.title) || a.courseId.localeCompare(b.courseId));
+  const tagged = tag ? await coursesWithTag(tag) : null;
   const words = (q ?? "").toLocaleLowerCase("en").split(/\s+/).filter(Boolean);
-  const found = all.filter((c) => (category === undefined || category === "" || c.category === category) && words.every((w) => `${c.title}\n${c.summary}\n${c.category}`.toLocaleLowerCase("en").includes(w)));
+  const found = all.filter((c) => (tagged === null || tagged.has(c.courseId)) && (category === undefined || category === "" || c.category === category) && words.every((w) => `${c.title}\n${c.summary}\n${c.category}`.toLocaleLowerCase("en").includes(w)));
   const shown = found.slice((page - 1) * HR_LEARNING_PAGE_SIZE, page * HR_LEARNING_PAGE_SIZE);
   const mine = await prisma.hrTrainingRecord.findMany({ where: { userId: actor.id, courseId: { in: shown.map((c) => c.courseId) }, status: { not: "CANCELLED" } } });
   const stateOf = (courseId: string) => {
@@ -180,6 +186,7 @@ const ticketFor = (kind: LearningTicket["k"], actorId: string, side: Side, recor
 async function lessonPage(actorId: string, lesson: HrLearningLesson, side: Side, state: HrLearningLessonState, record: HrTrainingRecord | null, positionSeconds = 0): Promise<HrLearningLessonPage> {
   const shows = lesson.fileId !== null && (lesson.kind === "VIDEO" || lesson.kind === "DOCUMENT");
   const file = shows ? await prisma.hrLearningFile.findUniqueOrThrow({ where: { id: lesson.fileId! } }) : null;
+  const rich = await richTexts("LESSON", [{ id: lesson.id, text: lesson.body ?? "" }], side === "HR" ? "HR" : "MINE");
   return {
     id: lesson.id,
     courseId: lesson.courseId,
@@ -187,6 +194,7 @@ async function lessonPage(actorId: string, lesson: HrLearningLesson, side: Side,
     title: lesson.title,
     state,
     body: lesson.body,
+    ...rich.get(lesson.id)!,
     link: lesson.link,
     file: file && { url: `/api/learning-media/${ticketFor("FILE", actorId, side, record?.id ?? null, lesson, null)}`, name: file.name, mime: file.mime, sizeBytes: file.sizeBytes },
     positionSeconds,
@@ -218,6 +226,22 @@ async function inCatalogue(lesson: Pick<HrLearningLesson, "courseId" | "preview"
   if (!lesson.preview) return false;
   const [content, course] = await Promise.all([prisma.hrLearningCourse.findUnique({ where: { id: lesson.courseId } }), prisma.hrTrainingCourse.findUnique({ where: { id: lesson.courseId }, select: { archivedAt: true } })]);
   return content?.status === "PUBLISHED" && content.catalogue && course?.archivedAt === null;
+}
+
+/** They have opened it, or have done the course, or it can be looked at from the catalogue. */
+async function readsLesson(userId: string, lessonId: string): Promise<boolean> {
+  const lesson = await prisma.hrLearningLesson.findUnique({ where: { id: lessonId } });
+  if (!lesson || lesson.retiredAt !== null) return false;
+  if (await inCatalogue(lesson)) return true;
+  const [content, record] = await Promise.all([prisma.hrLearningCourse.findUnique({ where: { id: lesson.courseId }, select: { status: true } }), recordFor(prisma, userId, lesson.courseId)]);
+  if (content?.status !== "PUBLISHED" || record === null) return false;
+  return !isOpenRecord(record) || (await prisma.hrLearningProgress.count({ where: { recordId: record.id, lessonId } })) > 0;
+}
+/** Who may open the pictures and videos beside one of these lessons now. */
+export async function maySeeLesson(userId: string, lessonIds: readonly string[]): Promise<boolean> {
+  if (!(await isLearner(userId))) return false;
+  for (const id of lessonIds) if (await readsLesson(userId, id)) return true;
+  return false;
 }
 
 export async function finishLearningLesson(actor: HrLearningActor, lessonId: string): Promise<HrLearningCoursePage> {

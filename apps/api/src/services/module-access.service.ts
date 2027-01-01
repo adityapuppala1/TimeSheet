@@ -26,12 +26,14 @@ import {
   resolveHeldRoles,
   rolesOffered,
   type DeniedKeys,
+  type RouteMatch,
   type RoleModuleDenies,
   type RoleName
 } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
 import { AppError } from "../middleware/error.js";
+import { EXTERNAL_CLOSED_MODULES, isClosedAddress, isOpenAddress, isOutsider } from "./external-access.js";
 import { getSubModuleDenies } from "./plan-limits.service.js";
 
 const CACHE_TTL_MS = 5_000;
@@ -156,6 +158,7 @@ function matchedPath(req: AccessRequest): string {
 
 const offForRole = (key: string | undefined) =>
   new AppError(403, key ? `Your role can't use "${accessTitle(key)}". Ask a super admin if you need it.` : "Your role can't use this. Ask a super admin if you need it.", { code: "MODULE_OFF_FOR_ROLE" });
+const closedForExternal = () => new AppError(403, "This is only for the company's own people, and yours is an external account. Ask a super admin if you need it.", { code: "CLOSED_FOR_EXTERNAL" });
 const notInPlan = (key: string) => new AppError(403, `"${accessTitle(key)}" is not in your plan.`, { code: "MODULE_NOT_IN_PLAN" });
 
 async function rulesForRequest(role: string): Promise<ModuleRules | null> {
@@ -168,22 +171,37 @@ async function rulesForRequest(role: string): Promise<ModuleRules | null> {
   }
 }
 
+/** What the role and the plan leave out, and for an external account also what is only for the company's own people. */
+const withExternal = (denied: DeniedKeys, role: string, accountType: string | undefined): DeniedKeys =>
+  isOutsider(role, accountType) ? new Map([...denied, ...EXTERNAL_CLOSED_MODULES.filter((key) => !denied.has(key)).map((key) => [key, null] as const)]) : denied;
+
 /** Refuses a request to a module the active role has lost, and says which permission keys it keeps for this request. */
-export async function checkModuleAccess(req: AccessRequest, role: string, held: string[]): Promise<Access> {
+export async function checkModuleAccess(req: AccessRequest, role: string, held: string[], accountType?: string): Promise<Access> {
   const rules = await rulesForRequest(role);
-  const denied = rules ? everythingDenied(rules, role) : NOTHING;
+  const denied = rules ? withExternal(everythingDenied(rules, role), role, accountType) : NOTHING;
   // A copy, here and in keptPermissions: `held` is the list kept for everybody with this role (middleware/auth.ts, rolesKept).
   if (!rules || denied.size === 0) return { permissions: [...held], deniedModules: [] };
 
   const match = matchAccessRoute(req.method, matchedPath(req));
+  assertRouteOpen(match, rules, role);
+  if (isOutsider(role, accountType) && isShutForOutsider(req, match, denied, role)) throw closedForExternal();
+  const borrowed = match ? borrowedPermissions(match, denied) : [];
+  return { permissions: keptPermissions(held, denied, role).filter((key) => !borrowed.includes(key)), deniedModules: [...denied.keys()] };
+}
+
+function isShutForOutsider(req: AccessRequest, match: RouteMatch | null, denied: DeniedKeys, role: string): boolean {
+  const path = matchedPath(req);
+  if (isOpenAddress(req.method, path)) return false;
+  return isClosedAddress(path) || (match?.open === null && ownersClosed(match.owners, denied, role));
+}
+
+function assertRouteOpen(match: RouteMatch | null, rules: ModuleRules, role: string): void {
   if (!match) {
     // Only an address the catalogue does not know, which is a 404 today (tests/unit/role-access-routes.test.ts).
     if (role !== "SUPER_ADMIN" && roleDenied(rules, role).size > 0) throw offForRole(undefined);
-  } else if (match.open === null && ownersClosed(match.owners, denied, role)) {
+  } else if (match.open === null && ownersClosed(match.owners, everythingDenied(rules, role), role)) {
     throw ownersClosed(match.owners, rules.plan, role) ? notInPlan(match.owners[0]) : offForRole(match.owners[0]);
   }
-  const borrowed = match ? borrowedPermissions(match, denied) : [];
-  return { permissions: keptPermissions(held, denied, role).filter((key) => !borrowed.includes(key)), deniedModules: [...denied.keys()] };
 }
 
 /**
@@ -192,8 +210,8 @@ export async function checkModuleAccess(req: AccessRequest, role: string, held: 
  * employees must not quietly stop it; what the plan leaves out still does. The person it works for is checked where a run is
  * queued and started (moduleOffForRun).
  */
-export async function accessOf(role: string, held: string[], agent = false): Promise<Access> {
-  const denied = agent ? (await getModuleRules()).plan : await deniedModulesFor(role);
+export async function accessOf(role: string, held: string[], agent = false, accountType?: string): Promise<Access> {
+  const denied = agent ? (await getModuleRules()).plan : withExternal(await deniedModulesFor(role), role, accountType);
   return { permissions: keptPermissions(held, denied, role), deniedModules: [...denied.keys()] };
 }
 
@@ -234,34 +252,39 @@ export async function roleHasModule(role: string, key: string): Promise<boolean>
 
 /** Something goes to a person as long as ONE of the roles they hold still has the module: they can switch to that role to
  *  open it. The same rule as the per-role email choices (notify.service.ts). */
-function lostForAll(rules: ModuleRules, heldRoles: readonly string[], lost: (denied: DeniedKeys, role: string) => boolean): boolean {
-  return heldRoles.length > 0 && heldRoles.every((role) => lost(everythingDenied(rules, role), role));
+function lostForAll(rules: ModuleRules, heldRoles: readonly string[], accountType: string | undefined, lost: (denied: DeniedKeys, role: string) => boolean): boolean {
+  return heldRoles.length > 0 && heldRoles.every((role) => lost(withExternal(everythingDenied(rules, role), role, accountType), role));
 }
 
 const nothingIsOff = (rules: ModuleRules) => rules.plan.size === 0 && Object.keys(rules.denies).length === 0;
 
 /** A notice or its email belongs only to modules this person has lost in every role they hold. A failed read lets it through:
  *  a notice too many is better than an approval nobody hears of, and the page behind it is guarded anyway. */
-export async function isNoticeHeldBack(heldRoles: readonly string[], notice: { templateKey?: string; link?: string | null }): Promise<boolean> {
+export async function isNoticeHeldBack(heldRoles: readonly string[], notice: { templateKey?: string; link?: string | null; accountType?: string }): Promise<boolean> {
+  const { accountType } = notice;
   const rules = await getModuleRules().catch(() => null);
-  if (!rules || nothingIsOff(rules)) return false;
+  if (!rules || (nothingIsOff(rules) && accountType !== "EXTERNAL")) return false;
   const owners = notice.templateKey ? emailOwners(notice.templateKey) : [];
-  return lostForAll(rules, heldRoles, (denied, role) => {
-    if (owners.length > 0) return ownersClosed(owners, denied, role);
-    return Boolean(notice.link) && !isPageOpen(notice.link!, denied, role);
+  return lostForAll(rules, heldRoles, accountType, (denied, role) => {
+    const pageShut = Boolean(notice.link) && !isPageOpen(notice.link!, denied, role);
+    if (owners.length === 0) return pageShut;
+    // An external account gets no notice that leads to a closed page, whatever it is about.
+    return ownersClosed(owners, denied, role) || (isOutsider(role, accountType) && pageShut);
   });
 }
 
-const ROLES_OF = { id: true, email: true, role: { select: { name: true } }, userRoles: { select: { role: { select: { name: true } } } } } as const;
+const ROLES_OF = { id: true, email: true, accountType: true, role: { select: { name: true } }, userRoles: { select: { role: { select: { name: true } } } } } as const;
 type PersonRoles = { role: { name: string }; userRoles: { role: { name: string } }[] };
 const heldBy = (p: PersonRoles) => resolveHeldRoles(p.role.name as RoleName, p.userRoles.map((r) => r.role.name as RoleName));
 
 /** Of these people, the ones a notice still reaches. */
 export async function keepReachable(userIds: readonly string[], notice: { templateKey?: string; link?: string | null }): Promise<string[]> {
   const rules = userIds.length > 0 ? await getModuleRules().catch(() => null) : null;
-  if (!rules || nothingIsOff(rules)) return [...userIds];
-  const people = await prisma.user.findMany({ where: { id: { in: [...userIds] } }, select: ROLES_OF });
-  const held = await Promise.all(people.map(async (p) => ((await isNoticeHeldBack(heldBy(p), notice)) ? p.id : null)));
+  if (!rules) return [...userIds];
+  // With nothing switched off it can only be about external accounts.
+  const who = nothingIsOff(rules) ? { accountType: "EXTERNAL" as const } : {};
+  const people = await prisma.user.findMany({ where: { id: { in: [...userIds] }, ...who }, select: ROLES_OF });
+  const held = await Promise.all(people.map(async (p) => ((await isNoticeHeldBack(heldBy(p), { ...notice, accountType: p.accountType })) ? p.id : null)));
   return userIds.filter((id) => !held.includes(id));
 }
 
@@ -307,9 +330,9 @@ export async function moduleLostForRun(userId: string, keys: readonly string[]):
 export async function isMailHeldBack(addresses: readonly string[], templateKey: string): Promise<boolean> {
   if (emailOwners(templateKey).length === 0 || addresses.length === 0) return false;
   const rules = await getModuleRules().catch(() => null);
-  if (!rules || nothingIsOff(rules)) return false;
+  if (!rules) return false;
   const people = await prisma.user.findMany({ where: { email: { in: [...addresses] }, deletedAt: null }, select: ROLES_OF });
   if (people.length < new Set(addresses).size) return false;
-  const verdicts = await Promise.all(people.map((p) => isNoticeHeldBack(heldBy(p), { templateKey })));
+  const verdicts = await Promise.all(people.map((p) => isNoticeHeldBack(heldBy(p), { templateKey, accountType: p.accountType })));
   return verdicts.every(Boolean);
 }

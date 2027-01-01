@@ -14,7 +14,7 @@
  */
 import crypto from "node:crypto";
 import { prisma } from "../config/prisma.js";
-import { assertPublicEgressTarget } from "../utils/egress.js";
+import { assertPublicEgressTarget, egressFetch } from "../utils/egress.js";
 
 export const WEBHOOK_EVENTS = [
   "ticket.created",
@@ -76,7 +76,7 @@ export async function attemptWebhookDelivery(url: string, secret: string, event:
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), DELIVERY_TIMEOUT_MS);
   try {
-    const response = await fetch(url, {
+    const response = await egressFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -86,6 +86,8 @@ export async function attemptWebhookDelivery(url: string, secret: string, event:
       body,
       signal: controller.signal
     });
+    // Nobody reads it, and unread it would keep the connection open.
+    await response.body?.cancel().catch(() => undefined);
     return response.ok ? { status: "delivered", ok: true } : { status: `http_${response.status}`, ok: false };
   } catch (error) {
     return { status: "failed", ok: false, error: (error as Error).message.slice(0, 500) };

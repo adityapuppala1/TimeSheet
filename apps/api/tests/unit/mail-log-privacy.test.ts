@@ -71,7 +71,7 @@ describe("the mail log lines", () => {
     const row = { id: "log-1", to: TO, subject: "S", attempts: 1, metadata: {}, payload: { html: "x" } };
     const client = {
       globalMailSettings: { findUnique: vi.fn().mockResolvedValue({ id: "global", host: "smtp.acme.test", port: 587, secure: false, user: "u", password: null, fromAddress: "support@acme.test" }) },
-      emailLog: { findMany: vi.fn().mockResolvedValue([{ ...row, template: "hr.help_update" }, { ...row, template: "hr.help_update", payload: null }, { ...row, template: "welcome" }]), update, deleteMany }
+      emailLog: { findMany: vi.fn().mockResolvedValue([{ ...row, template: "hr.help_update" }, { ...row, template: "hr.help_update", payload: null }, { ...row, template: "welcome" }]), update, updateMany: async () => ({ count: 1 }), deleteMany }
     } as unknown as PrismaClient;
     smtp.send.mockResolvedValue({ messageId: "<m-1@acme.test>", response: "250 OK" });
     expect(await runInTenant(client, () => drainMailQueue(), `org-mail-log-${++run}`)).toEqual({ attempted: 1, sent: 1, deferred: 0, failed: 0 });

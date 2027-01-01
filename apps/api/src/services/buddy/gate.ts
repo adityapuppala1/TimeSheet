@@ -25,6 +25,7 @@ import { getModuleRules, hasModule, planLeavesOut } from "../module-access.servi
 import { rememberBuddyInUse } from "./in-use.js";
 import { privateModeOf, privateRoom, type PrivateRoom } from "./private/mode.js";
 import { openDevices } from "./private/open-devices.js";
+import { assertRulesAccepted, hasAcceptedRules } from "./rules.js";
 import { anyBuddyAi, getBuddyPlan, NOT_IN_PLAN_MESSAGE, readBuddyStored, WRONG_KEYS_MESSAGE } from "./settings.js";
 import { sameMoment } from "./shared-read.js";
 import { getWorkspaceKey, usualWorkspaceKey, workspaceKeyOpens } from "./workspace-key.js";
@@ -156,6 +157,7 @@ export async function getBuddyStatus(user: BuddyUser): Promise<BuddyStatus> {
     can: { createGroups: mayCreateGroups(user, settings, plan), sendFiles: settings.filesEnabled && hasModule(user, "buddy.files"), useAi: await aiCan(user, settings), linkCards: settings.linkCards, stickers: settings.stickers },
     ...(settings.investigationsEnabled ? { investigations: true as const } : {}),
     ...privatePossible(),
+    ...((await hasAcceptedRules(user.id)) ? {} : { askRules: true as const }),
     limits: { maxGroupSize: settings.maxGroupSize, maxFileMb: settings.maxFileMb, messageMaxChars: BUDDY_LIMITS.messageMaxChars }
   };
 }
@@ -192,6 +194,13 @@ export async function buddyWriter(user: BuddyUser): Promise<BuddyCaller> {
   const decision = await decide(user);
   if (decision.reason !== null) throw refusal(decision);
   return callerOf(user, decision);
+}
+
+/** For every route that brings something in front of other people: they accepted the rules as well (rules.ts). */
+export async function buddyPoster(user: BuddyUser): Promise<BuddyCaller> {
+  const caller = await buddyWriter(user);
+  await assertRulesAccepted(caller.id);
+  return caller;
 }
 
 /** For every route that only reads. */

@@ -48,6 +48,7 @@ import { z } from "zod";
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
 import { AppError } from "../middleware/error.js";
+import { MONTH_PATTERN } from "@timesheet/shared";
 import { zonedParts } from "../utils/recipient-time.js";
 import { localMinuteOf } from "./attendance-analytics.service.js";
 import { resolveDayStatus, todayKeyFor } from "./attendance-day-status.js";
@@ -733,7 +734,7 @@ export async function getMyLateMarks(userId: string, now: Date = new Date()) {
 export const lateMarkListQuery = z
   .object({
     view: z.enum(["open", "all"]).optional(),
-    month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use YYYY-MM").optional()
+    month: z.string().regex(MONTH_PATTERN, "Use YYYY-MM").optional()
   })
   .strict();
 
@@ -782,7 +783,7 @@ export async function openLateMarksByUser(userIds: readonly string[]): Promise<M
 
 export const confirmBody = z.object({ note: z.string().trim().max(500).optional() }).strict();
 export const reasonBody = z.object({ reason: z.string().max(2000) }).strict();
-export const recalculateBody = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use YYYY-MM").optional() }).strict();
+export const recalculateBody = z.object({ month: z.string().regex(MONTH_PATTERN, "Use YYYY-MM").optional() }).strict();
 
 const NOT_FOUND = "Late-mark proposal not found";
 const statusWord: Record<LateMarkStatus, string> = { PROPOSED: "waiting", CONFIRMED: "confirmed", WAIVED: "waived", VOID: "void", REVERSED: "reversed" };

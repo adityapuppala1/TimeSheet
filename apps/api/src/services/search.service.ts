@@ -21,6 +21,7 @@
 import { permissions } from "@timesheet/shared";
 import { prisma } from "../config/prisma.js";
 import { hasModule } from "./module-access.service.js";
+import { documentWhere } from "./project-only.js";
 import { ticketProjectScope } from "./ticket.service.js";
 
 export const SEARCH_MIN_LENGTH = 2;
@@ -146,11 +147,11 @@ export async function quickSearch(req: any, rawQuery: string): Promise<QuickSear
           take: SEARCH_LIMIT
         })
       : Promise.resolve([]),
-    // Requirements documents: the Studio needs tickets:view and lists documents unscoped (they are
-    // workspace documents, optionally attached to a project) — the palette mirrors exactly that.
+    // Requirements documents: the Studio needs tickets:view and lists the whole workspace's, and for an external account
+    // those of its projects. The palette mirrors exactly that (project-only.ts).
     canSeeDocs
       ? prisma.requirementsDocument.findMany({
-          where: { title: { contains: q } },
+          where: { AND: [{ title: { contains: q } }, await documentWhere(req.user)] },
           select: { id: true, title: true, status: true },
           orderBy: { createdAt: "desc" },
           take: SEARCH_LIMIT

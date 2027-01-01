@@ -27,7 +27,7 @@
 import { effectiveCalendarId } from "./attendance-team.service.js";
 import type { Request, Response } from "express";
 import { z } from "zod";
-import { permissions, type TicketStatus } from "@timesheet/shared";
+import { isRealDay, permissions, type TicketStatus } from "@timesheet/shared";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma.js";
 import { requireTenantContext } from "../config/tenant-context.js";
@@ -161,7 +161,7 @@ const TICKET_SELECT = {
   reporter: { select: { name: true, email: true } }
 } as const;
 
-const ISO_DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use yyyy-mm-dd");
+const ISO_DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use yyyy-mm-dd").refine(isRealDay, "Use yyyy-mm-dd");
 const CLOCK_TIME = z.string().regex(/^\d{2}:\d{2}$/, "Use 24-hour HH:MM");
 
 /** A bounded yyyy-mm-dd range for the attendance tools. */

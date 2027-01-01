@@ -27,6 +27,7 @@ import { assertTeamScope, loadHolidays, peopleWhere, teamScopeFor } from "./atte
 import { dayPortions, type LeaveHalf } from "./leave-calc.js";
 import { COUNTED_PEOPLE } from "./people-visibility.service.js";
 import { getPlanningSettings } from "./planning.service.js";
+import { moveDayKey } from "../utils/day-key.js";
 
 export type CoverageGroupBy = "DEPARTMENT" | "MANAGER";
 
@@ -323,7 +324,7 @@ export async function teamCalendarCoverage(actor: { id: string; role: string }, 
     .filter(([, list]) => list.length >= cfg.minGroupSize)
     .map(([key, list]) => ({ label: labelOf(key, list), size: list.length, leave: list.map((m) => leaveOf.get(m.id)).filter((o): o is OtherLeave => Boolean(o)) }));
   const days: CalendarCoverageDay[] = [];
-  for (let date = from; date <= to; date = new Date(new Date(`${date}T00:00:00Z`).getTime() + 86_400_000).toISOString().slice(0, 10)) {
+  for (let date = from; date <= to; date = moveDayKey(date, 1)) {
     if (!planning.workingDays.includes(weekdayOfDateKey(date))) continue;
     const row = groupsOverOn(date, judged, cfg);
     if (row.groups.length) days.push(row);

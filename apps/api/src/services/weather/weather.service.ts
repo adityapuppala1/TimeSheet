@@ -1,32 +1,39 @@
 /**
- * The weather for one person: at the place their phone sent, or at their work site, or at the office.
+ * The weather for one person, where they are now: at the position their device sent, else at a rough one from their internet address. Never
+ * at their office or their home.
  *
- * A phone's position is used for this one answer. It is rounded before anything else happens to it and is never written anywhere: not in the
+ * A position is used for this one answer. It is rounded before anything else happens to it and is never written anywhere: not in the
  * database, not in a log, not in the audit log. It has nothing to do with attendance and never meets a punch.
  */
-import { PHONE_PLACE_DECIMALS, roundPlace, type OfficeWeather, type WeatherNote, type WeatherPlace } from "@timesheet/shared";
+import { PHONE_PLACE_DECIMALS, roundPlace, type LocalWeather, type WeatherNote, type WeatherPlace } from "@timesheet/shared";
 import { serverTimezone } from "../../config/env.js";
 import { prisma } from "../../config/prisma.js";
 import { requireTenantContext } from "../../config/tenant-context.js";
 import { AppError } from "../../middleware/error.js";
+import { cityNear } from "./city.js";
 import { shiftEndUtc } from "../attendance-day-status.js";
 import { getMyToday } from "../attendance-punch.service.js";
-import { endNote, heatNote, stormNote, weatherNow, wetAhead, type ForecastHour } from "./forecast.js";
-import { forecastFor, wouldAsk } from "./met.js";
-import { placeOf, weatherIsOn, weatherSettings } from "./settings.js";
+import { forecastFor, wouldAsk } from "./forecast-memory.js";
+import { endNote, heatNote, stormNote, weatherNow, wetAhead, whole, type Forecast, type ForecastHour } from "./forecast.js";
+import { roughPlaceOf, type ViaHeaders } from "./ip-place.js";
+import { readingsNow, type LocalClock } from "./readings.js";
+import { weatherIsOn } from "./settings.js";
 
 const HOUR = 3_600_000;
-export const NEW_PLACES_AN_HOUR = 6;
+/** A position is about a kilometre wide, so somebody on a train passes several. */
+export const NEW_PLACES_AN_HOUR = 12;
 /** How often each person made this server ask for a new place. Times only: which places they were is not kept. */
 const newPlaces = new Map<string, number[]>();
 
 /** Nobody can use this server to walk over the map with the weather service. */
-function countNewPlace(userId: string, now: number): void {
+function countNewPlace(userId: string, now: number): () => void {
   const key = `${requireTenantContext().orgId}:${userId}`;
   if (newPlaces.size > 5_000) for (const [other, times] of newPlaces) if (now - times.at(-1)! >= HOUR) newPlaces.delete(other);
   const times = (newPlaces.get(key) ?? []).filter((at) => now - at < HOUR);
   if (times.length >= NEW_PLACES_AN_HOUR) throw new AppError(429, "Too many places. Try again in an hour.", { code: "WEATHER_TOO_MANY_PLACES" });
   newPlaces.set(key, [...times, now]);
+  // For when no question to the service came of it after all.
+  return () => newPlaces.set(key, (newPlaces.get(key) ?? []).slice(0, -1));
 }
 
 /** undefined: the phone sent none. The message never repeats what came. */
@@ -40,13 +47,6 @@ export function phonePlaceOf(body: unknown): WeatherPlace | undefined {
   const place = roundPlace(latitude, longitude, PHONE_PLACE_DECIMALS);
   if (!place) throw refuse();
   return place;
-}
-
-/** Their own work site while it is in use, else the office. No other site is ever chosen, or named. */
-async function officePlaceOf(userId: string): Promise<WeatherPlace | null> {
-  const person = await prisma.user.findUnique({ where: { id: userId }, select: { site: { select: { enabled: true, latitude: true, longitude: true } } } });
-  const own = person?.site?.enabled ? placeOf(person.site.latitude, person.site.longitude) : null;
-  return own ?? (await weatherSettings()).office;
 }
 
 /** When today's shift ends. null: not known, not at work today, or gone already. */
@@ -68,18 +68,49 @@ async function noteFor(userId: string, hours: readonly ForecastHour[], now: Date
   return endNote(hours, at, end) ?? heatNote(hours, at);
 }
 
-/** null: nothing to show. `body`: what the phone sent. */
-export async function weatherFor(userId: string, body: unknown): Promise<OfficeWeather | null> {
-  const phone = phonePlaceOf(body);
+/** The forecast for a position a device sent. It counts as a new place only when a question to the service starts. */
+async function forecastOfDevice(userId: string, place: WeatherPlace): Promise<Forecast | null> {
+  const giveBack = wouldAsk(place) ? countNewPlace(userId, Date.now()) : null;
+  let started = false;
+  const forecast = await forecastFor(place, () => (started = true));
+  if (!started) giveBack?.();
+  return forecast;
+}
+
+/** The clock in the person's profile, which their own device set. Only the Norwegian forecast needs it: it does not know the clock of a place. */
+async function clockOf(userId: string, { longitude }: WeatherPlace): Promise<LocalClock> {
+  const person = await prisma.user.findUnique({ where: { id: userId }, select: { timezone: true } });
+  return { timeZone: person?.timezone?.trim() || serverTimezone, longitude };
+}
+
+/** null: nothing to show. `body`: what the device sent. `address`: the request's internet address, as the proxy setting gives it. */
+export async function weatherFor(userId: string, body: unknown, address: string | undefined, headers: ViaHeaders = {}): Promise<LocalWeather | null> {
+  const sent = phonePlaceOf(body);
   if (!(await weatherIsOn())) return null;
   const now = new Date();
-  if (phone && wouldAsk(phone)) countNewPlace(userId, now.getTime());
-  const place = phone ?? (await officePlaceOf(userId));
-  const hours = place ? await forecastFor(place) : null;
-  const current = hours ? weatherNow(hours, now.getTime()) : null;
-  if (!hours || !current) return null;
-  const note = await noteFor(userId, hours, now);
-  return { ...current, ...(note ? { note } : {}) };
+  const rough = sent ? null : await roughPlaceOf(address, headers);
+  const place = sent ?? rough?.place;
+  let forecast: Forecast | null = null;
+  if (sent) forecast = await forecastOfDevice(userId, sent);
+  else if (place) forecast = await forecastFor(place);
+  const moment = forecast ? weatherNow(forecast, now.getTime()) : null;
+  if (!place || !forecast || !moment) return null;
+  const note = await noteFor(userId, forecast.hours, now);
+  const clock = forecast.days.length > 0 ? undefined : await clockOf(userId, place);
+  const city = rough ? rough.city : await cityNear(place);
+  return {
+    source: forecast.source,
+    code: moment.code,
+    temperature: whole(moment.temperature),
+    night: moment.night,
+    at: new Date(moment.at).toISOString(),
+    coordinates: place,
+    approx: rough !== null,
+    ...(rough?.accuracyKm ? { accuracyKm: rough.accuracyKm } : {}),
+    ...readingsNow(forecast, moment, now.getTime(), clock),
+    ...(city ? { place: city } : {}),
+    ...(note ? { note } : {})
+  };
 }
 
 /** For tests. */

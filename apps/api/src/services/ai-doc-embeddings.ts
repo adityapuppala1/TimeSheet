@@ -11,7 +11,7 @@
 import { DEFAULT_DOCUMENT_SEARCH_EMBEDDING_MODEL, isDocumentSearchEmbeddingModel, type DocumentSearchEmbeddingModel } from "@timesheet/shared";
 import OpenAI from "openai";
 import { requireTenantContext } from "../config/tenant-context.js";
-import { assertPublicEgressTarget } from "../utils/egress.js";
+import { assertPublicEgressTarget, egressFetch } from "../utils/egress.js";
 import { getEnabledProviderConfigs, getGlobalAISettings, resolveApiKey } from "./ai.service.js";
 
 /** The default embeddings model. A provider that does not serve the chosen model falls back to lexical. */
@@ -63,7 +63,7 @@ export async function embedTexts(texts: string[], modelOverride?: DocumentSearch
     const endpoint = await embeddingEndpoint();
     if (!endpoint) return null;
     await assertPublicEgressTarget(endpoint.baseUrl, "The AI provider base URL");
-    const client = new OpenAI({ apiKey: endpoint.apiKey || "not-needed", baseURL: endpoint.baseUrl, timeout: TIMEOUT_MS, maxRetries: 0 });
+    const client = new OpenAI({ apiKey: endpoint.apiKey || "not-needed", baseURL: endpoint.baseUrl, timeout: TIMEOUT_MS, maxRetries: 0, fetch: egressFetch });
     const res = await client.embeddings.create({ model, input: texts });
     const vectors = res.data.sort((a, b) => a.index - b.index).map((d) => d.embedding);
     if (vectors.length !== texts.length) return null;

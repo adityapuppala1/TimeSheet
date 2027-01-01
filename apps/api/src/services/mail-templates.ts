@@ -1263,7 +1263,7 @@ export const templates = {
           ["Waiting on", `step ${params.stepOrder}`],
           ["Working on", escape(params.subject)]
         ]) +
-        paragraph(button("Review it", appUrl("/app/studio"), ACCENT)) +
+        paragraph(button("Review it", appUrl("/app/workflow-approvals"), ACCENT)) +
         paragraph(`<span class="ts-muted" style="color:${MUTED};">Nothing after that step happens until you decide. Declining stops the run; it changes nothing that already happened.</span>`)
     ),
 

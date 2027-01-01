@@ -14,6 +14,7 @@ import { BUDDY_ACCOUNT_TYPE, buddyApproversDecisionSchema, BUDDY_INVESTIGATION_L
 import { createHash } from "node:crypto";
 import { prisma } from "../../../config/prisma.js";
 import { AppError } from "../../../middleware/error.js";
+import { runInBackground } from "../../../utils/run-in-background.js";
 import { auditTx } from "../../audit.service.js";
 import { separatePeople, type Part, type People } from "../../separate-people.js";
 import { HOLDS_SUPER_ADMIN, PERSON } from "../reports/reviewers.js";
@@ -171,5 +172,6 @@ export async function decideProposal(actor: Actor, body: unknown): Promise<void>
     },
     { isolationLevel: "ReadCommitted" }
   );
-  await mailInvestigationNotice(notice);
+  // Not waited for: see writeSettings (../settings.ts).
+  runInBackground(mailInvestigationNotice(notice), "buddy-investigations");
 }

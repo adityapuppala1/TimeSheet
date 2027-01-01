@@ -17,7 +17,7 @@
  * Every check here runs PER ROW and answers with messages, never a throw: one bad date must not
  * block the other 499 people in the file.
  */
-import { accountTypeLabels, accountTypes, roles, type AccountType, type RoleName } from "@timesheet/shared";
+import { accountTypeLabels, accountTypes, isRealDay, roles, type AccountType, type RoleName } from "@timesheet/shared";
 import { normalizePhoneNumber } from "../utils/phone.js";
 
 export type UserCsvKey =
@@ -251,11 +251,7 @@ export function looksLikeEmail(s: string): boolean {
 }
 
 /** "YYYY-MM-DD" and a day that exists (no 31 February), from 1900 on. */
-export function isRealIsoDate(s: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
-  const d = new Date(`${s}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s && s >= "1900-01-01";
-}
+export const isRealIsoDate = (s: string): boolean => isRealDay(s);
 
 /** "Team lead", "team-lead", "TEAM_LEAD" → "TEAM_LEAD". */
 const enumWord = (s: string) => s.trim().toUpperCase().replace(/[\s-]+/g, "_");

@@ -18,7 +18,7 @@ import { openChat, type BuddyAccess } from "../access.js";
 import { isEmptyBody } from "../body.js";
 import { otherReachable } from "../direct.js";
 import { tell } from "../events.js";
-import { buddyWriter, type BuddyCaller, type BuddyUser } from "../gate.js";
+import { buddyPoster, type BuddyCaller, type BuddyUser } from "../gate.js";
 import { chatCipher, pendingItem, type ChatCipher } from "../keys.js";
 import { countMessage } from "../limits.js";
 import { answerWith } from "../message-read.js";
@@ -231,7 +231,7 @@ export async function trySend(id: string): Promise<void> {
 async function sendNow(row: PendingRow, hasFiles: boolean): Promise<void> {
   const user = await loadRequestUser(row.senderId);
   if (!user) throw new AppError(403, "This account can't send messages.", { code: "BUDDY_ACCOUNT" });
-  const caller = await buddyWriter(user);
+  const caller = await buddyPoster(user);
   if (hasFiles) assertMayFiles(user, caller);
   const access = await openChat(prisma, caller, row.chatId);
   const html = chatCipher(caller, access.chat).open(row.bodyEnc, pendingItem(row.id), "body");

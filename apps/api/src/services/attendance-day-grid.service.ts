@@ -24,6 +24,7 @@
  */
 import { prisma } from "../config/prisma.js";
 import { serverTimezone } from "../config/env.js";
+import { isRealDay } from "@timesheet/shared";
 import { AppError } from "../middleware/error.js";
 import { getPlanningSettings } from "./planning.service.js";
 import { resolveDayStatus, type AttendanceDayStatus } from "./attendance-day-status.js";
@@ -272,8 +273,7 @@ function dateKeys(from: string, to: string): string[] {
 export function parseGridRange(query: Record<string, unknown>): { from: string; to: string } {
   const from = typeof query.from === "string" ? query.from.slice(0, 10) : "";
   const to = typeof query.to === "string" ? query.to.slice(0, 10) : "";
-  const iso = /^\d{4}-\d{2}-\d{2}$/;
-  if (!iso.test(from) || !iso.test(to) || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) {
+  if (!isRealDay(from) || !isRealDay(to)) {
     throw new AppError(422, "Send `from` and `to` as YYYY-MM-DD.");
   }
   if (to < from) throw new AppError(422, "`to` must be on or after `from`.");

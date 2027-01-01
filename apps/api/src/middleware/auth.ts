@@ -89,6 +89,8 @@ declare global {
       /** The workspace requires two-factor and this password session's person has not set it up:
        *  only MFA_SETUP_ALLOWED is reachable. Set by requireAuth. */
       mfaSetupRequired?: boolean;
+      /** Signed by the cookie of pictures and videos (services/hr-media/session.ts): the browser asks by itself, so it is no sign that somebody is there. */
+      byMediaCookie?: boolean;
     }
   }
 }
@@ -308,7 +310,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   // At most one UPDATE per session per 5 minutes, tracked in-memory: unconditionally writing
   // would add a database write to EVERY api call, and per-request precision buys nothing for a
   // 15-minute online window. Fire-and-forget — liveness bookkeeping must never fail a request.
-  if (sid !== null) {
+  if (sid !== null && !req.byMediaCookie) {
     const now = Date.now();
     const last = lastSeenWrites.get(sid) ?? 0;
     if (now - last > LAST_SEEN_THROTTLE_MS) {
@@ -321,9 +323,9 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
     }
   }
 
-  // "ROLES & ACCESS": refuses a module the ACTIVE role has lost (403 MODULE_OFF_FOR_ROLE) or the plan leaves out, and takes
+  // "ROLES & ACCESS": refuses a module the ACTIVE role has lost (403 MODULE_OFF_FOR_ROLE), the plan leaves out or an external account may not open, and takes
   // the permission keys that go with it. One cached read per workspace (services/module-access.service.ts).
-  const access = await checkModuleAccess(req, role.name, role.permissions);
+  const access = await checkModuleAccess(req, role.name, role.permissions, user.accountType);
 
   req.user = {
     id: user.id,

@@ -1,8 +1,8 @@
 /**
- * The weather on the phone Home, mounted at /api/weather.
+ * The weather on Home, mounted at /api/weather.
  *
- *   POST /           {} for my work site or office, or { latitude, longitude } of my phone. Answers the weather, or 204
- *   GET  /settings, PUT /settings   super admins: the switch and the office's position
+ *   POST /           { latitude, longitude } of my device, or {} for a rough place from my internet address. Answers the weather, or 204
+ *   GET  /settings, PUT /settings   super admins: the switch
  *
  * POST although it only reads: a position in the address would stand in every access log on the way.
  */
@@ -31,7 +31,7 @@ export const weatherLimit = rateLimit({
 });
 
 weatherRouter.post("/", weatherLimit, async (req, res) => {
-  const weather = await weatherFor(req.user!.id, req.body);
+  const weather = await weatherFor(req.user!.id, req.body, req.ip, req.headers);
   if (weather) res.json(weather);
   else res.status(204).end();
 });

@@ -7,6 +7,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import {
+  isRealDay,
   hrNumberSeriesInputSchema,
   hrOrgTextKey,
   hrSeriesScopes,
@@ -143,9 +144,7 @@ export async function takeHrEmployeeCodeTx(tx: Tx, subject: HrCodeSubject): Prom
 }
 
 function checkedDay(value: unknown): string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw joinDateInvalid();
-  const day = new Date(`${value}T00:00:00Z`);
-  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== value) throw joinDateInvalid();
+  if (!isRealDay(value)) throw joinDateInvalid();
   return value;
 }
 

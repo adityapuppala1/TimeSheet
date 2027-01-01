@@ -41,7 +41,8 @@ beforeEach(() => {
     globalNotificationSettings: { findUnique: vi.fn().mockResolvedValue({ id: "global", bccSuperAdminOnAllEmails: true, emailRoleMutes: null }) },
     emailLog: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: "log-1", ...data })),
-      update: vi.fn().mockResolvedValue({})
+      update: vi.fn().mockResolvedValue({}),
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 })
     },
     user: { findMany: vi.fn().mockResolvedValue([{ email: "founder@acme.test" }, { email: "sa2@acme.test" }]) }
   } as unknown as PrismaClient;

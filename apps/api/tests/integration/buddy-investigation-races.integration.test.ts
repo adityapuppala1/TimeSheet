@@ -1,6 +1,22 @@
-/** Investigations when two things happen at the same moment (services/buddy/investigations/). */
+/** Investigations when two things happen at the same moment (services/buddy/investigations/). No mail can leave: nodemailer is a fake here. */
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
+/** `turn`: what every mail waits for before it goes, as it does when the mail server's limit for this minute is used up. */
+const mail = vi.hoisted(() => {
+  Object.assign(process.env, { SMTP_HOST: "mail.invalid", SMTP_PORT: "1", SMTP_USER: "nobody@example.test", SMTP_PASS: "none" });
+  return { turn: null as null | Promise<void>, asked: 0, sent: 0 };
+});
+vi.mock("nodemailer", () => {
+  const sendMail = async () => {
+    mail.asked += 1;
+    await mail.turn;
+    mail.sent += 1;
+    return { messageId: "fake", response: "250 fake" };
+  };
+  const createTransport = () => ({ verify: async () => true, close: () => undefined, sendMail });
+  return { default: { createTransport }, createTransport };
+});
+vi.mock("../../src/utils/run-in-background.js", () => import("../helpers/background.js"));
 /** Something that happens between two steps of the server. */
 const pause = vi.hoisted(() => ({ beforeEntry: null as null | (() => Promise<void>) }));
 vi.mock("../../src/services/buddy/investigations/log.js", async (importOriginal) => {
@@ -13,9 +29,10 @@ vi.mock("../../src/services/buddy/investigations/log.js", async (importOriginal)
 });
 
 import { clearOldMessages } from "../../src/services/buddy/retention.js";
-import { readBuddyStored, saveBuddySettings } from "../../src/services/buddy/settings.js";
+import { decideProposal } from "../../src/services/buddy/investigations/proposals.js";
+import { getBuddySettings, readBuddyStored, saveBuddySettings } from "../../src/services/buddy/settings.js";
 import { call, closeWorld, direct, freshChats, ids, inOrg, openWorld, sent, tenant } from "../helpers/buddy-world.js";
-import { approved, ask, callBy, closeInvestigations, decision, extra, freshInvestigations, logOf, openInvestigations, read, row, writtenAt } from "../helpers/investigation-world.js";
+import { approved, ask, callBy, closeInvestigations, decision, extra, freshInvestigations, logOf, openInvestigations, passwordSession, read, row, settled, writtenAt } from "../helpers/investigation-world.js";
 
 const DAY = 86_400_000;
 beforeAll(async () => {
@@ -99,6 +116,27 @@ it("whoever leaves the list while the second approval is given was still on it: 
   expect(await tenant.buddyInvestigationApprover.count({ where: { userId: extra.via } })).toBe(0);
   expect((await decision("vic", after)).body).toMatchObject({ state: "WAITING", approvals: 2 });
   expect((await decision("val", after)).body.state).toBe("APPROVED");
+});
+
+it("a save of the settings and a decision about proposed approvers don't wait until the mail server takes the mails", async () => {
+  let go = (): void => undefined;
+  Object.assign(mail, { asked: 0, sent: 0, turn: new Promise<void>((r) => (go = r)) });
+  const as = (id: string) => ({ id, sessionId: passwordSession(id) });
+  try {
+    const { settings, version } = await inOrg(() => readBuddyStored());
+    await inOrg(() => saveBuddySettings(as(ids.sup), { version, settings: { ...settings, investigationApproverIds: [extra.vic, extra.val, extra.vet, ids.dev] } }));
+    await vi.waitFor(() => expect(mail.asked).toBeGreaterThan(0), 10_000);
+    const { hash } = (await inOrg(() => getBuddySettings(extra.adm))).approversProposal!;
+    const before = mail.asked;
+    await inOrg(() => decideProposal(as(extra.adm), { decision: "REFUSED", hash }));
+    await vi.waitFor(() => expect(mail.asked).toBeGreaterThan(before), 10_000);
+    expect(mail.sent).toBe(0);
+  } finally {
+    go();
+    mail.turn = null;
+  }
+  await settled();
+  expect(mail.sent).toBe(mail.asked);
 });
 
 it("opening against stopping: what is opened is in the log before the stop, and nothing is opened after it", async () => {

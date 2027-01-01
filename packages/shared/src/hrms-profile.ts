@@ -14,6 +14,7 @@
 import { z } from "zod";
 import type { HrChangeStatus } from "./hrms.js";
 import type { AccountType } from "./index.js";
+import { isRealDay } from "./days.js";
 
 export const hrBloodGroups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
 export type HrBloodGroup = (typeof hrBloodGroups)[number];
@@ -112,12 +113,6 @@ const personName = (what: string) =>
     .min(2, `${what} must be at least 2 characters.`)
     .max(120, `${what} must be at most 120 characters.`)
     .regex(PERSON_NAME, `${what} may contain only letters, spaces, full stops, apostrophes and hyphens, and must start with a letter.`);
-
-const isRealDay = (s: string) => {
-  const [y, m, d] = s.split("-").map(Number);
-  const date = new Date(Date.UTC(y, m - 1, d));
-  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
-};
 
 const dateOfBirth = z
   .string()
