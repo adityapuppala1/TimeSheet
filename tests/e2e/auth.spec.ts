@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { accessToken } from "./helpers/sign-in";
+import { accessToken, signIn } from "./helpers/sign-in";
 
 test.describe("Authentication", () => {
   test("rejects an invalid password", async ({ page }) => {
@@ -87,4 +87,27 @@ test.describe("Authentication", () => {
     await expect(page).toHaveURL(/\/app/, { timeout: 10_000 });
     expect(new URL(page.url()).hostname).not.toBe("example.com");
   });
+});
+
+/**
+ * Firefox stops the downloads of the old page as soon as somebody leaves it. The page took that for a failed
+ * download, loaded itself again (RouteError.tsx) and so cancelled the way out: people were thrown back.
+ */
+test("a page left while it is still loading does not pull the person back", async ({ page }) => {
+  await signIn(page, "manager");
+  await expect(page.getByRole("link", { name: "Tickets", exact: true }).first()).toBeVisible({ timeout: 15_000 });
+
+  // The code of the Tickets page never arrives, and the next page takes a moment.
+  await page.route(/\/(src\/pages\/Tickets\.tsx|assets\/Tickets-)/, () => undefined);
+  await page.route(/\/app\/profile$/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await route.continue();
+  });
+  const asked = page.waitForRequest(/\/(src\/pages\/Tickets\.tsx|assets\/Tickets-)/);
+  await page.getByRole("link", { name: "Tickets", exact: true }).first().click();
+  await asked;
+
+  await page.goto("/app/profile");
+  await expect(page).toHaveURL(/\/app\/profile$/);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 15_000 });
 });

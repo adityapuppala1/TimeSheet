@@ -63,9 +63,6 @@ export async function signIn(page: Page, role: DemoRole = "superadmin"): Promise
     await submit();
     await expect(page).toHaveURL(/\/app/, { timeout: 15_000 });
   }
-  // The address changes before the app is drawn. Firefox reports that change late, and a `goto` right
-  // after it then fails as "interrupted by another navigation". Not every page has a `main` (a gate).
-  await page.locator("main").first().waitFor({ timeout: 10_000 }).catch(() => undefined);
 }
 
 /**

@@ -11,6 +11,9 @@
  *
  * Without a connection a reload would only lose the screen, so the server is asked first. While it
  * does not answer the card says so, and the page is loaded again as soon as it does.
+ *
+ * Firefox stops the downloads of a page somebody is leaving, which looks the same as a failed one. A
+ * reload then would cancel the way out and pull the person back, so nothing is reloaded while they leave.
  */
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -27,6 +30,19 @@ const RELOAD_KEY = "ts:chunk-reload-at";
 const RELOAD_WINDOW_MS = 30_000;
 const PROBE_EVERY_MS = 4_000;
 const PROBE_TIMEOUT_MS = 8_000;
+// "beforeunload" also comes for a download or a mail link, where the page stays: after this long it may reload again.
+const LEAVING_MS = 15_000;
+
+let leftAt = Number.NEGATIVE_INFINITY;
+// Listening from the start, because the downloads are stopped right after this event.
+globalThis.addEventListener?.("beforeunload", () => {
+  leftAt = Date.now();
+});
+
+/** How long to hold back a reload because the person is on the way to another page; 0 when they are not. */
+export function leavingFor(now = Date.now(), since = leftAt): number {
+  return Math.max(0, since + LEAVING_MS - now);
+}
 
 export function isChunkLoadError(error: unknown): boolean {
   let message = "";
@@ -90,6 +106,11 @@ function useChunkRecovery(chunk: boolean, error: unknown): ChunkStep {
       const reachable = await serverReachable();
       asking = false;
       if (over) return;
+      const leaving = leavingFor();
+      if (leaving > 0) {
+        timer = window.setTimeout(again, leaving);
+        return;
+      }
       const next = chunkStep(reachable, wasDown, () => claimChunkReload());
       if (!reachable) wasDown = true;
       setStep(next);

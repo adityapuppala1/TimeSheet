@@ -162,6 +162,7 @@ These are for everybody's sign-in, with or without the new parts.
 - With attendance on, nobody is asked for today's time on a weekend, a holiday or approved leave. Inbox entries name their kind in words.
 - A file with a broken name, or an upload cut off on the way, gets a clear message instead of a server error.
 - The attendance AI summary and attendance scores no longer log a database error when two servers pick up the same job.
+- Firefox: leaving a page that is still loading no longer pulls you back to it.
 
 ### ⬆️ Upgrading
 

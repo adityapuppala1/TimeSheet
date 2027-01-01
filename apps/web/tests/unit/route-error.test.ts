@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chunkStep, claimChunkReload, isChunkLoadError, routeErrorWords } from "../../src/components/RouteError";
+import { chunkStep, claimChunkReload, isChunkLoadError, leavingFor, routeErrorWords } from "../../src/components/RouteError";
 
 function memStorage() {
   const m = new Map<string, string>();
@@ -50,6 +50,19 @@ describe("chunkStep", () => {
     const error = new TypeError("Failed to fetch dynamically imported module: https://x/a.js");
     expect(routeErrorWords(error, true).text).toContain("opens by itself");
     expect(routeErrorWords(error).title).toBe("This page couldn't load");
+  });
+});
+
+describe("leavingFor", () => {
+  it("holds a reload back while somebody leaves the page, and not for ever", () => {
+    expect(leavingFor()).toBe(0);
+    expect(leavingFor(1_000, 1_000)).toBe(15_000);
+    expect(leavingFor(15_999, 1_000)).toBe(1);
+    expect(leavingFor(16_000, 1_000)).toBe(0);
+  });
+  it("starts when the browser says the page is being left", () => {
+    globalThis.dispatchEvent(new Event("beforeunload"));
+    expect(leavingFor()).toBeGreaterThan(14_000);
   });
 });
 
