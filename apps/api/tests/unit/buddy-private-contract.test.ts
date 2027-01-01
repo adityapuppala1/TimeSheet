@@ -5,7 +5,7 @@
  * set-up, joining, looking up keys, taking one, writing. It holds public keys and sealed copies only. A schema that refuses one of them would leave
  * somebody stuck, because the library offers a refused request again and again.
  */
-import { createPublicKey, diffieHellman, generateKeyPairSync, verify } from "node:crypto";
+import { createPublicKey, diffieHellman, generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -139,8 +139,31 @@ describe("anything else is refused", () => {
   });
   it("and they are worth nothing: anybody signs with them, or everybody agrees on the same key", () => {
     const point = (crv: string, key: string) => createPublicKey({ key: { kty: "OKP", crv, x: Buffer.from(key, "base64").toString("base64url") }, format: "jwk" });
-    const free = weak.map((first) => Buffer.concat([Buffer.from(first, "base64"), Buffer.alloc(32)]));
-    const signs = (key: string) => Array.from({ length: 64 }, (_, n) => Buffer.from(`text ${n}`)).some((text) => free.some((signature) => verify(null, text, point("Ed25519", key), signature)));
+    // Counted, not asked of OpenSSL: its newer versions refuse such a key by themselves. Eight times the point is the neutral one (0, 1).
+    const P = 2n ** 255n - 19n;
+    const mod = (n: bigint) => ((n % P) + P) % P;
+    const power = (base: bigint, exponent: bigint) => {
+      let [result, square] = [1n, mod(base)];
+      for (let left = exponent; left > 0n; left >>= 1n) {
+        if (left & 1n) result = mod(result * square);
+        square = mod(square * square);
+      }
+      return result;
+    };
+    const inverse = (n: bigint) => power(n, P - 2n);
+    const D = mod(-121665n * inverse(121666n));
+    const signs = (key: string) => {
+      let y = mod(BigInt(`0x${Buffer.from(key, "base64").reverse().toString("hex")}`) & (2n ** 255n - 1n));
+      const xx = mod((y * y - 1n) * inverse(D * y * y + 1n));
+      let x = power(xx, (P + 3n) / 8n);
+      if (mod(x * x) !== xx) x = mod(x * power(2n, (P - 1n) / 4n));
+      if (mod(x * x) !== xx) return false; // no point of the curve
+      for (let times = 0; times < 3; times += 1) {
+        const product = mod(D * x * x * y * y);
+        [x, y] = [mod(2n * x * y * inverse(1n + product)), mod((y * y + x * x) * inverse(1n - product))];
+      }
+      return x === 0n && y === 1n;
+    };
     const agrees = (key: string) => {
       try {
         return !diffieHellman({ privateKey: generateKeyPairSync("x25519").privateKey, publicKey: point("X25519", key) }).every((byte) => byte === 0);

@@ -70,7 +70,7 @@ test.describe("approvals queue", () => {
     // "all statuses" would look identical at a glance and quietly show an approver 41 rows of
     // already-decided work as if it needed them.
     await expect(page.locator("#approval-status")).toHaveText(/awaiting decision/i);
-    expect(await shownTotal(page)).toBe(counts.SUBMITTED);
+    await expect.poll(() => shownTotal(page), { timeout: 15_000 }).toBe(counts.SUBMITTED);
 
     // Nothing decided may leak into the queue. Scoped to the desktop table so the phone card list
     // (rendered from the same rows, hidden at this width) cannot double-count.
@@ -102,7 +102,7 @@ test.describe("approvals queue", () => {
     // Disabled while nothing is filtered: the control has to report whether there is anything to
     // undo, or an approver cannot tell a filtered queue from an empty one.
     await expect(reset).toBeDisabled();
-    expect(await shownTotal(page)).toBe(counts.SUBMITTED);
+    await expect.poll(() => shownTotal(page), { timeout: 15_000 }).toBe(counts.SUBMITTED);
 
     // A past range rather than a future date: a real range that really matches nothing.
     await page.locator("#approval-range").click();
@@ -118,7 +118,7 @@ test.describe("approvals queue", () => {
 
     await expect(reset).toBeEnabled();
     await reset.click();
-    expect(await shownTotal(page)).toBe(counts.SUBMITTED);
+    await expect.poll(() => shownTotal(page), { timeout: 15_000 }).toBe(counts.SUBMITTED);
     await expect(page.locator("#approval-status")).toHaveText(/awaiting decision/i);
   });
 

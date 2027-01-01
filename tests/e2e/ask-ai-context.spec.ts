@@ -61,6 +61,8 @@ test.describe("page context chip", () => {
     await stubAttendance(page);
     await signIn(page);
     await page.goto("/app/tickets?open=stub-ticket-1");
+    // The ticket sheet first: opening after the panel, it takes the focus and the typed question is lost.
+    await expect(page.getByText("There is no ticket here")).toBeVisible({ timeout: 15_000 });
     await openPanel(page);
     await expect(chip(page, "This ticket")).toBeVisible();
 
