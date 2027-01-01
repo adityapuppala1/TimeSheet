@@ -216,7 +216,8 @@ describe("what is shown", () => {
       "Update TimeSphere to see this message.",
       "A message from Asha is waiting. It can't be opened yet.",
       "Asha hasn't received your last 2 messages.",
-      "Asha started Private chat again on 27 December.",
+      // In the way of writing dates of whoever reads it.
+      `Asha started Private chat again on ${new Date("2026-12-27T08:00:00.000Z").toLocaleDateString(undefined, { day: "numeric", month: "long" })}.`,
       "Asha added a device.",
       "Trial. Not reviewed. Don't write anything secret."
     ])

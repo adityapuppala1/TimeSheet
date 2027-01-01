@@ -102,6 +102,9 @@ test.describe("every accent reaches the pixels, in both themes", () => {
     for (const theme of ["light", "dark"] as const) {
       await wearAppearance(page, theme);
       await page.waitForLoadState("networkidle");
+      // The network can be quiet before the page is drawn: on a slow machine only the frame was measured.
+      await expect(page.getByRole("button", { name: "This week", exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole("button", { name: "Bold" }).first()).toBeVisible({ timeout: 15_000 });
 
       const worst = await page.evaluate(() => {
         // WCAG relative luminance, on the colours the browser actually painted.
