@@ -92,7 +92,9 @@ describe("filling", () => {
     await writing;
     // Two are never at the same chat: nothing is read twice, but for the texts that were edited.
     expect(runs.reduce((sum, r) => sum + r.indexed, 0)).toBeLessThan(1_500 + 50);
-    await fill();
+    // An edit takes its old words out after the answer and has the chat's turn meanwhile; the filling leaves that chat to the next run.
+    await oldWordsGone();
+    expect(await fill()).toMatchObject({ finished: true });
     for (const chatId of chats) {
       const [table, wanted] = [await tableOf(chatId), await tableByMessages(chatId)];
       for (const [code, seqs] of Object.entries(wanted)) expect(table[code]).toEqual(expect.arrayContaining(seqs));
