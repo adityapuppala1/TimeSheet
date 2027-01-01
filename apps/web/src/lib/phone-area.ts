@@ -10,7 +10,7 @@ const PAGES: Record<Exclude<PhoneArea, "home">, string[]> = {
   work: ["tickets", "my-work", "projects", "sprints", "timeline", "changes", "portfolio", "requests", "workload", "blueprints", "requirements", "proposals", "my-assets", "people/assets", "people/checklists", "exit-work"],
   people: ["me", "profile", "people", "hiring", "my-interviews", "referrals", "team", "users", "training", "learning", "my-reviews"],
   money: ["my-pay", "my-salary", "my-tax", "expenses", "team-pay", "people/pay", "people/payroll", "people/salary", "reports", "people/reports", "people/dashboard", "dashboards", "insights", "intelligence"],
-  chat: ["chat", "inbox", "ask-ai", "ai", "agents", "studio", "hr-help", "people/cases", "announcements", "people/announcements", "surveys", "people/surveys", "help"],
+  chat: ["chat", "inbox", "ask-ai", "ai", "agents", "studio", "workflow-approvals", "hr-help", "people/cases", "announcements", "people/announcements", "surveys", "people/surveys", "help"],
   admin: ["settings", "audit", "ai-activity", "email-templates", "practice-update", "security-insights", "people/access-log", "people/retention", "people/policies", "people/document-types", "people/templates"]
 };
 /** The longest address first, so "attendance/leave" is asked before "attendance". */

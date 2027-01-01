@@ -255,7 +255,7 @@ async function refreshAccessToken(): Promise<string> {
 /** Sent when the server refuses a call because the active role (or the plan) does not have that module. Its `message`
  *  is already a plain sentence, so screens show it as it is; AppLayout re-reads the session so the menus follow. */
 export const MODULE_REFUSED_EVENT = "ts:module-refused";
-const MODULE_REFUSED_CODES = new Set(["MODULE_OFF_FOR_ROLE", "MODULE_NOT_IN_PLAN"]);
+const MODULE_REFUSED_CODES = new Set(["MODULE_OFF_FOR_ROLE", "MODULE_NOT_IN_PLAN", "CLOSED_FOR_EXTERNAL"]);
 
 api.interceptors.response.use(
   (response) => {
@@ -6590,6 +6590,14 @@ export interface FlowRunRow {
   }>;
 }
 
+export interface WaitingFlowRun {
+  id: string;
+  subjectLabel: string | null;
+  startedAt: string;
+  awaitingOrder: number | null;
+  flow: { name: string; emoji: string };
+}
+
 export const flowApi = {
   list: async () => (await api.get<FlowRow[]>("/flows")).data,
   get: async (id: string) => (await api.get<FlowRow>(`/flows/${id}`)).data,
@@ -6603,6 +6611,8 @@ export const flowApi = {
   /** V12 9.5: `status` is the second half of the activity view's filters. */
   runs: async (flowId?: string, limit = 20, status?: string) =>
     (await api.get<FlowRunRow[]>("/flows/runs", { params: { flowId, limit, status } })).data,
+  /** The steps waiting for the signed-in person. */
+  waiting: async () => (await api.get<WaitingFlowRun[]>("/flows/waiting")).data,
   /** Clear a gate. Only the person the step named may — the server enforces it, not this call. */
   decide: async (runId: string, approved: boolean) => {
     await api.post(`/flows/runs/${runId}/decision`, { approved });

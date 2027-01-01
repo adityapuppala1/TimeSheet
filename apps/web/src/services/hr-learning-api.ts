@@ -63,7 +63,7 @@ type Path = Promise<HrLearningPathView>;
 
 export const hrLearningApi = {
   mine: async () => (await api.get<HrMyLearning>(at("mine"))).data,
-  catalogue: async (query: { q?: string; category?: string; page?: string }) => (await api.get<HrLearningCatalogue>(at("mine", "catalogue"), { params: query })).data,
+  catalogue: async (query: { q?: string; category?: string; tag?: string; page?: string }) => (await api.get<HrLearningCatalogue>(at("mine", "catalogue"), { params: query })).data,
   coursePage: async (id: string) => (await api.get<HrLearningCoursePage>(at("mine", "courses", id))).data,
   start: async (id: string) => (await api.post<HrLearningCoursePage>(at("mine", "courses", id, "start"), {})).data,
   check: async (id: string) => (await api.post<HrLearningCoursePage>(at("mine", "courses", id, "check"), {})).data,

@@ -5,7 +5,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { BarChart3, CalendarPlus2, Clock, FileText, ListChecks, LogIn, LogOut, Megaphone, ClipboardList, Ticket as TicketIcon, TriangleAlert, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useLayoutEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { lazy, Suspense, useLayoutEffect, useSyncExternalStore, type CSSProperties } from "react";
 import { Link } from "react-router";
 import { hrInsightFactText, phoneLookOf } from "@timesheet/shared";
 import { useDismissed } from "../../../hooks/use-dismissed";
@@ -13,6 +13,7 @@ import { dashboardAdminTiles } from "../../../lib/admin-tiles";
 import { dayOffWeight, dayStatusLookup } from "../../../lib/day-grid";
 import { formatDate, formatHours, formatNumber } from "../../../lib/format";
 import { localDateKey } from "../../../lib/local-day";
+import { thumbOf } from "../../../lib/rich-text";
 import { longDate } from "../../../lib/local-moment";
 import { dueLabel } from "../../../lib/hr-checklists";
 import { myDocumentPath, myJoiningTasks } from "../../../lib/joining-tasks";
@@ -25,7 +26,7 @@ import { currentTheme, subscribeTheme } from "../../../lib/theme";
 import { useHrmsStatus } from "../../../lib/use-hrms";
 import { useWorkingDays } from "../../../lib/use-planning";
 import { attendanceApi, attendanceTeamApi, type MyToday } from "../../../services/attendance-api";
-import { reportApi, timesheetApi } from "../../../services/api";
+import { fileUrl, reportApi, timesheetApi } from "../../../services/api";
 import { HR_MY_ANNOUNCEMENTS_KEY, hrAnnouncementsApi } from "../../../services/hr-announcements-api";
 import { hrChecklistsApi, hrMyChecklistTasksKey } from "../../../services/hr-api";
 import { useAuthStore } from "../../../store/auth";
@@ -41,11 +42,13 @@ import { DayBar, dayWindow, Figures, Note, PhoneItem, PhoneList, PhoneSection, P
 import { HoldButton } from "./HoldButton";
 import { canPunchIn, canPunchOut, clockOf, daySentence, dayStatusWord, greeting, hasPunchDay, homeDay, homeSections, hourMinutes, onClockOf, saysHoliday, todayOnClockOf, type HomeDay } from "./logic";
 import { LookFace } from "./LookFace";
+import { useMyDay } from "./my-day/use-my-day";
 import { NextUp } from "./NextUp";
 import { useHolidays, useHrBoard, useMyOpenTickets, useMySurveys } from "./reads";
 import { Rolling } from "./Rolling";
-import { useOfficeWeather, WeatherChip, WeatherCredit, WeatherOffer, WeatherSky, type HomeWeather } from "../weather";
+import { useLocalWeather, useWeatherDetails, WeatherChip, WeatherLine, WeatherLocation, WeatherSetupLink, WeatherSky, type HomeWeather } from "../weather";
 import { skyAt } from "./sky";
+import { useNow } from "./use-now";
 import "./phone-home.css";
 
 // The drawing of the sky comes after the words: the head has its colour and its room without it.
@@ -61,15 +64,6 @@ function thisWeek(now: Date): { from: string; to: string; monday: Date } {
   const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
   return { from: localDateKey(monday), to: localDateKey(now), monday };
-}
-
-function useNow(): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 60_000);
-    return () => window.clearInterval(id);
-  }, []);
-  return now;
 }
 
 function Failed({ what, onRetry }: Readonly<{ what: string; onRetry: () => unknown }>) {
@@ -115,13 +109,14 @@ function barPercent(day: HomeDay): number {
 }
 
 /** The big figure: the time of day until the punch, then the hours at work. */
-function DayFigure({ data, day, clock }: Readonly<{ data: MyToday; day: HomeDay; clock: Date }>) {
+function DayFigure({ data, day, now, clock, welcomed }: Readonly<{ data: MyToday; day: HomeDay; now: Date; clock: Date; welcomed: boolean }>) {
   const status = dayStatusWord(data);
   const expected = day.expected ? `, of ${hourMinutes(day.expected)}` : "";
   return (
     <>
-      <span className="b-home-status" data-tone={status.tone} aria-live="polite">{status.label}</span>
-      <Rolling className="b-home-big" value={data.record ? hourMinutes(day.worked) : clockOf(clock.toISOString())} />
+      {/* Under a welcome, a holiday is already said by the sentence below. */}
+      {!(welcomed && saysHoliday(data)) && <span className="b-home-status" data-tone={status.tone} aria-live="polite">{status.label}</span>}
+      <Rolling className="b-home-big" value={data.record ? hourMinutes(day.worked) : clockOf(now.toISOString())} />
       {data.record && <p>{`hours at work today${expected}`}</p>}
       <p>{daySentence(data, clock)}</p>
     </>
@@ -151,11 +146,15 @@ function Hero({ now, sections, weather }: Readonly<{ now: Date; sections: Sectio
   const punchModule = useModuleAllowed("attendance.punch");
   const today = useMyToday();
   const data = hasPunchDay(today.data) ? todayOnClockOf(today.data, user?.timezone) : null;
+  // Greeting, date, sky and the time of day follow where the person is now (the device); shift and punch keep their own zone.
   const clock = onClockOf(now, user?.timezone);
-  const date = clock.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  const date = now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   const day = data ? homeDay(data, clock) : null;
-  const { look, hour, sky, vars } = useSky(clock);
-  const { greeting: festive } = useHolidays(data, clock);
+  const more = useWeatherDetails(weather);
+  const { look, hour, sky, vars } = useSky(now);
+  const { greeting: festive } = useHolidays(data, now);
+  // On the person's own day, or a holiday with a welcome, its drawing takes the place of the sun, the weather and the festival.
+  const mine = useMyDay(now);
   const loading = punchModule && today.isLoading;
   const failed = punchModule && today.isError && !today.data;
   return (
@@ -167,20 +166,22 @@ function Hero({ now, sections, weather }: Readonly<{ now: Date; sections: Sectio
         <div className="b-sky-who">
           <LookFace look={look} />
           <div className="min-w-0 flex-1">
-            <h1>{greeting(clock, user?.name)}</h1>
+            <h1>{mine?.heading ?? greeting(now, user?.name)}</h1>
             <p className="phone-hero-text">{date}</p>
           </div>
-          <div className="b-sky-chip"><WeatherChip weather={weather.weather} label={weather.label} /></div>
+          <div className="b-sky-chip"><WeatherChip weather={weather.weather} label={weather.label} onOpen={more.open} /></div>
         </div>
-        <Suspense fallback={<div className="b-sky-band" data-look={look} />}>
-          <SunBand look={look} sky={sky} bar={day ? barPercent(day) : null} hour={hour} festival={festive?.festival} />
-        </Suspense>
+        {mine ? mine.stage : <Suspense fallback={<div className="b-sky-band" data-look={look} />}>
+          <SunBand look={look} sky={sky} bar={day && clock === now ? barPercent(day) : null} hour={hour} festival={festive?.festival} />
+        </Suspense>}
         {/* Over the sky, under the words. A sky with lanterns or colours has no weather. */}
-        {(!festive || festive.festival === "holiday") && <div className="b-sky-weather" aria-hidden="true"><WeatherSky weather={weather.weather} look={look} light={sky.light} /></div>}
+        {!mine && (!festive || festive.festival === "holiday") && <div className="b-sky-weather" aria-hidden="true"><WeatherSky weather={weather.weather} look={look} light={sky.light} /></div>}
         <div className="b-sky-mid">
-          {data && day && <DayFigure data={data} day={day} clock={clock} />}
+          {data && day && <DayFigure data={data} day={day} now={now} clock={clock} welcomed={Boolean(mine)} />}
+          <WeatherLine weather={weather.weather} onOpen={more.open} />
           <div className="b-sky-note">{weather.note}</div>
-          {festive && !(festive.festival === "holiday" && saysHoliday(data)) && <p className="b-sky-greeting">{festive.text}</p>}
+          <WeatherSetupLink weather={weather.weather} />
+          {!mine && festive && !(festive.festival === "holiday" && saysHoliday(data)) && <p className="b-sky-greeting">{festive.text}</p>}
         </div>
         {loading && <div className="b-home-hold" aria-busy="true" aria-label="Loading your day" />}
         {failed && (
@@ -196,6 +197,7 @@ function Hero({ now, sections, weather }: Readonly<{ now: Date; sections: Sectio
         )}
         {!data && !loading && !failed && sections.week && <LoggedToday log={sections.log} now={now} />}
       </header>
+      {more.details}
     </div>
   );
 }
@@ -244,6 +246,8 @@ interface Notice {
   title: string;
   text: string;
   to: string;
+  /** Of news with a picture: it stands where the sign would. */
+  picture?: string;
   dismiss?: () => void;
 }
 
@@ -314,6 +318,7 @@ function Attention({ sections }: Readonly<{ sections: Sections }>) {
       key: a.id,
       icon: Megaphone,
       tone: "info",
+      picture: thumbOf(a.media)?.url,
       title: a.title,
       text: a.needsConfirm && a.confirmedAt === null ? "News from HR. Please confirm." : "News from HR",
       to: `/app/announcements?open=${a.id}`
@@ -343,7 +348,7 @@ function Attention({ sections }: Readonly<{ sections: Sections }>) {
               </button>
             </li>
           ) : (
-            <PhoneItem key={n.key} icon={n.icon} tone={n.tone} title={n.title} text={n.text} to={n.to} />
+            <PhoneItem key={n.key} icon={n.icon} tone={n.tone} title={n.title} text={n.text} to={n.to} mark={n.picture ? <img src={fileUrl(n.picture)} alt="" loading="lazy" className="size-10 shrink-0 rounded-[10px] bg-muted object-cover" /> : undefined} />
           )
         )}
       </PhoneList>
@@ -572,12 +577,12 @@ export function PhoneHome() {
   const user = useAuthStore((s) => s.user);
   const now = useNow();
   const sections = homeSections(user);
-  const weather = useOfficeWeather();
+  const weather = useLocalWeather();
   return (
     <div className="b-home">
       <Hero now={now} sections={sections} weather={weather} />
       <div className="phone-cols b-home-body">
-        <WeatherOffer offer={weather.offer} />
+        <WeatherLocation home={weather} />
         <Attention sections={sections} />
         <NextUp now={now} tickets={sections.tickets} people={sections.people} />
         {sections.team && <TeamNow />}
@@ -599,7 +604,6 @@ export function PhoneHome() {
             />
           </PhoneList>
         </PhoneSection>
-        {weather.weather && <WeatherCredit />}
       </div>
     </div>
   );

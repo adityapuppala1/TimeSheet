@@ -66,7 +66,9 @@ function TodayCard({ today, lateness }: Readonly<{ today: MyToday; lateness: { e
     // The shift's grace: a punch inside it is on time.
     late: today.record ? minutesLate(today.record.punchInAt, start) > (today.latenessGraceMinutes ?? 0) : undefined
   });
-  const date = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  // The day in the zone of their profile, which the server says: the device can be a day ahead of it.
+  const day = today.dateKey ? new Date(`${today.dateKey}T12:00:00Z`) : new Date();
+  const date = day.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", timeZone: today.dateKey ? "UTC" : undefined });
   // On a leave day the button stays: the dialog asks "cancel the leave, or punch in anyway?" first.
   const canPunch = !today.record && (today.isWorkingDay || status === "LEAVE") && today.punchInMode && today.punchInMode !== "OFF";
   return (

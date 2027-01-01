@@ -213,6 +213,7 @@ const PeopleAssetPage = lazy(() => peopleAssetPages().then((m) => ({ default: m.
 const OfferLinkPage = lazy(() => import("./pages/OfferLink").then((m) => ({ default: m.OfferLinkPage })));
 const CareersPage = lazy(() => import("./pages/Careers").then((m) => ({ default: m.CareersPage })));
 const CareersJobPage = lazy(() => import("./pages/Careers").then((m) => ({ default: m.CareersJobPage })));
+const WorkflowApprovalsPage = lazy(() => import("./pages/WorkflowApprovals").then((m) => ({ default: m.WorkflowApprovalsPage })));
 const MyApprovalsPage = lazy(() => import("./pages/MyApprovals").then((m) => ({ default: m.MyApprovalsPage })));
 const AttendancePage = lazy(() => import("./pages/Attendance").then((m) => ({ default: m.AttendancePage })));
 const WorkspaceSettingsPage = lazy(() =>
@@ -558,6 +559,7 @@ const router = createBrowserRouter([
       // No permission gate: the page applies the probation rule itself. It works with People (HR) off.
       { path: "people/probation", element: <PageShell><PeopleProbationPage /></PageShell> },
       // Open to everyone signed in: the page only calls the inboxes this person may use, and the API scopes each one.
+      { path: "workflow-approvals", element: <PageShell><WorkflowApprovalsPage /></PageShell> },
       { path: "my-approvals", element: <PageShell><MyApprovalsPage /></PageShell> },
       { path: "approvals", element: <RequirePermission permission={permissions.TIMESHEETS_APPROVE}><PageShell><ApprovalsPage /></PageShell></RequirePermission> },
       { path: "users", element: <RequirePermission permission={permissions.USERS_MANAGE}><PageShell><UsersPage /></PageShell></RequirePermission> },

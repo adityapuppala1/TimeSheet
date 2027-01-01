@@ -166,6 +166,7 @@ import { usePhoneFrame } from "../lib/phone-look";
 import { useTicketDrafts, type TicketDrafts } from "../components/phone/ticket/drafts";
 import { runInBackground } from "../lib/run-in-background";
 import { IfModule } from "../components/access/IfModule";
+import { useModuleAllowed } from "../lib/module-access";
 export { PRIORITY_VARIANT, STATUS_VARIANT };
 
 const PhoneTickets = lazy(() => import("../components/phone/work/PhoneTickets").then((m) => ({ default: m.PhoneTickets })));
@@ -2397,7 +2398,7 @@ function TicketDetailSheet({
                   {planFeatures.proofing && (
                     <TabsTrigger value="proofing"><MessageSquarePlus className="h-3.5 w-3.5" />Proofing</TabsTrigger>
                   )}
-                  <TabsTrigger value="links"><Link2 className="h-3.5 w-3.5" />Linked ({ticket.links.length + ticket.documents.length})</TabsTrigger>
+                  <TabsTrigger value="links"><Link2 className="h-3.5 w-3.5" />Linked (<LinkedCount ticket={ticket} />)</TabsTrigger>
                   <TabsTrigger value="time"><TimerReset className="h-3.5 w-3.5" />Time logged</TabsTrigger>
                   <TabsTrigger value="dev"><GitBranch className="h-3.5 w-3.5" />Dev ({ticket.branches.length})</TabsTrigger>
                   <TabsTrigger value="security"><ShieldAlert className="h-3.5 w-3.5" />Security</TabsTrigger>
@@ -2823,8 +2824,19 @@ export function LinksPanel({
   );
 }
 
-/** V12 8.4: the ticket's related requirements documents, with a picker over the Studio's list. */
-export function RelatedDocumentsPanel({ ticketId, documents, onChanged, drafts }: { ticketId: string; documents: TicketDocumentLinkRow[]; onChanged: () => void; drafts: TicketDrafts }) {
+interface RelatedDocumentsProps { ticketId: string; documents: TicketDocumentLinkRow[]; onChanged: () => void; drafts: TicketDrafts }
+
+/** V12 8.4: the ticket's related requirements documents. Gone with the Requirements module, whose list it offers. */
+export function RelatedDocumentsPanel(props: Readonly<RelatedDocumentsProps>) {
+  return <IfModule module="planning.requirements"><RelatedDocuments {...props} /></IfModule>;
+}
+
+/** Counts what the tab shows. */
+function LinkedCount({ ticket }: Readonly<{ ticket: Pick<TicketDetail, "links" | "documents"> }>) {
+  return ticket.links.length + (useModuleAllowed("planning.requirements") ? ticket.documents.length : 0);
+}
+
+function RelatedDocuments({ ticketId, documents, onChanged, drafts }: Readonly<RelatedDocumentsProps>) {
   const navigate = useNavigate();
   const [pick, setPick] = drafts.field("document");
   const all = useQuery({ queryKey: ["requirements-docs"], queryFn: () => requirementsDocApi.list() });
@@ -2878,6 +2890,7 @@ export function RelatedDocumentsPanel({ ticketId, documents, onChanged, drafts }
           <Link2 className="h-4 w-4" />Relate
         </Button>
       </div>
+      <p className="text-xs text-muted-foreground">External people in this project can read a related document once it is ready.</p>
     </div>
   );
 }

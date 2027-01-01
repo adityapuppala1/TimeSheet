@@ -1,10 +1,10 @@
 /**
  * WHAT: the login page in the phone design. It only draws: every rule, request and message is lib/use-sign-in.ts's, which the desktop page shares.
- * The fingerprint or face button shows only in the phone app, on a phone where somebody switched it on.
+ * Accounts to open with a fingerprint or face show only in the phone app, on a phone where somebody switched it on. The password then waits behind a button.
  * WHO renders this: pages/Login.tsx, where usePhoneSignIn() says so.
  */
 import { Mail } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { isStoreApp, STORE_APP_WORKSPACES } from "../../../lib/pwa/install";
 import { radioIndexForKey } from "../../../lib/radio-group-keys";
@@ -13,7 +13,7 @@ import { useMediaQuery } from "../../../lib/use-media-query";
 import { LOCAL_METHODS, SSO_PROVIDER_META, type LdapSignIn, type SignIn } from "../../../lib/use-sign-in";
 import { apiUrl } from "../../../services/api";
 import type { SealState } from "../../auth/FingerprintSignIn";
-import { PhoneKeyButton, PhoneKeyOffer } from "../../auth/PhoneKeySignIn";
+import { PhoneKeyAccounts, PhoneKeyOffer } from "../../auth/PhoneKeySignIn";
 import type { MfaStep } from "../../MfaCodeStep";
 import { Button } from "../../ui/button";
 import { Checkbox } from "../../ui/checkbox";
@@ -56,6 +56,16 @@ const Failed = ({ children }: Readonly<{ children: ReactNode }>) => (
     <strong>Sign-in failed.</strong> {children}
   </Problem>
 );
+
+/** The same "Remember me" as in the form, for signing in without it. */
+function RememberMe({ form }: Readonly<{ form: SignIn["form"] }>) {
+  return (
+    <div className="signin-check">
+      <Checkbox id="rememberMe" checked={Boolean(form.watch("rememberMe"))} onCheckedChange={(checked) => form.setValue("rememberMe", Boolean(checked))} />
+      <Label htmlFor="rememberMe" className="font-normal">Remember me</Label>
+    </div>
+  );
+}
 
 function PasswordForm({ signIn: { form, failure, submit, seal, pending } }: Readonly<{ signIn: SignIn }>) {
   return (
@@ -185,11 +195,13 @@ export function PhoneSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
   const [params] = useSearchParams();
   // Beside the form the head is the whole height, and the globe is larger.
   const beside = useMediaQuery("(min-width: 640px)");
+  const [typing, setTyping] = useState(false);
   if (signIn.mfa.asked) return <CodePage step={signIn.mfa} />;
   const { workspaceLogo, workspaceName, methodsLoading, ssoProviders, passwordEnabled, ldapEnabled, bothLocalMethods, showPasswordForm, showLdapForm, ssoHidden } = signIn;
   const ssoProblem = ssoErrorMessage(params.get("sso_error"));
   const local = passwordEnabled || ldapEnabled;
   const inApp = isStoreApp();
+  const folded = signIn.phoneKey.keys.length > 0 && local && !typing;
   const { sky, greeting } = skyAt(new Date().getHours());
   return (
     <div className="signin">
@@ -212,8 +224,9 @@ export function PhoneSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
         </p>
         <div className="signin-stack">
           {ssoProblem && <Failed>{ssoProblem}</Failed>}
-          <PhoneKeyButton phone={signIn.phoneKey} className="signin-go" />
-          {signIn.phoneKey.key && <div className="signin-or">or</div>}
+          <PhoneKeyAccounts phone={signIn.phoneKey} />
+          {folded && <RememberMe form={signIn.form} />}
+          {signIn.phoneKey.keys.length > 0 && <div className="signin-or">or</div>}
           {methodsLoading && <Skeleton className="h-[50px] w-full rounded-[14px]" />}
           {ssoProviders.map((provider) => {
             const { path, label, Mark: Icon } = SSO_PROVIDER_META[provider];
@@ -226,10 +239,11 @@ export function PhoneSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
               </Button>
             );
           })}
-          {ssoProviders.length > 0 && local && <div className="signin-or">{showPasswordForm ? "or with a password" : "or with the company directory"}</div>}
-          {bothLocalMethods && <MethodPick signIn={signIn} />}
-          {showPasswordForm && <PasswordForm signIn={signIn} />}
-          {showLdapForm && <DirectoryForm ldap={signIn.ldap} />}
+          {folded && <Button type="button" variant="outline" className="signin-go" onClick={() => setTyping(true)}>Use a password or another account</Button>}
+          {!folded && ssoProviders.length > 0 && local && <div className="signin-or">{showPasswordForm ? "or with a password" : "or with the company directory"}</div>}
+          {!folded && bothLocalMethods && <MethodPick signIn={signIn} />}
+          {!folded && showPasswordForm && <PasswordForm signIn={signIn} />}
+          {!folded && showLdapForm && <DirectoryForm ldap={signIn.ldap} />}
           {ssoHidden && <p className="signin-text">{local ? "Google, Microsoft and company sign-in work in the browser. Here, use your password." : NO_WAY_IN}</p>}
           {!methodsLoading && !local && !ssoHidden && ssoProviders.length === 0 && (
             <p className="signin-text">No sign-in method is currently configured for this workspace. Contact your administrator.</p>

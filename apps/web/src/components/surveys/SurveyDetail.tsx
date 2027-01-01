@@ -6,6 +6,8 @@ import { fromLocalMoment, longDateTime, toLocalMoment } from "../../lib/local-mo
 import { runInBackground } from "../../lib/run-in-background";
 import { HR_SURVEYS_KEY, hrSurveysApi } from "../../services/hr-surveys-api";
 import { PlainText } from "../announcements/PlainText";
+import { MediaGallery } from "../rich/MediaGallery";
+import { NotTold } from "../rich/TagFilter";
 import { HrProblem } from "../hiring/HrConflict";
 import { Facts, Load } from "../joining/joining-ui";
 import { useHrWrite } from "../joining/use-hr-write";
@@ -83,7 +85,9 @@ function Body({ s, onEdit, onClose }: Readonly<{ s: HrSurveyView; onEdit: (s: Hr
       {s.counts && <SurveyResults s={s} />}
       <section aria-label="What people see" className="grid min-w-0 gap-3 border-t border-border pt-4">
         <h3 className="text-sm font-semibold">What people see</h3>
-        {s.intro && <PlainText text={s.intro} />}
+        <MediaGallery media={s.media} />
+        {s.intro && <PlainText text={s.intro} rich={{ people: s.people, tagHref: (tag) => `/app/people/surveys?tag=${encodeURIComponent(tag)}` }} />}
+        <NotTold people={s.people} />
         <SurveyPromise anonymous={s.anonymous} />
         <SurveyQuestions questions={s.questions} value={{}} anonymous={s.anonymous} />
       </section>

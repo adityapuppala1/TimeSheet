@@ -23,8 +23,6 @@
   .b-sky-arc path { stroke-width: 3; stroke-linecap: round; stroke-dasharray: 0 9; vector-effect: non-scaling-stroke; }
   .b-sky-sun { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: var(--sun); box-shadow: 0 0 0 8px color-mix(in srgb, var(--sun) 35%, transparent); }
   .b-sky-sun[data-look="professional"] { width: 14px; height: 14px; margin: -7px 0 0 -7px; }
-  .b-sky-lantern { position: absolute; top: 0; width: 30px; height: 64px; transform-origin: 50% 0; }
-  .b-sky-puff { position: absolute; width: 46px; height: 46px; border-radius: 50%; opacity: 0.55; filter: blur(6px); }
   .b-sky-mid { display: grid; justify-items: center; gap: 2px; text-align: center; }
   .b-sky-mid p { font-size: 15px; font-weight: 600; color: var(--hero-soft); }
   .b-sky-mid .b-sky-greeting { font-weight: 700; color: var(--hero-ink); }
@@ -92,9 +90,5 @@
 @media screen and (prefers-reduced-motion: no-preference) {
   .b-home-bars i { transition: transform 0.3s; }
   .b-hold[data-holding]::before { transition: transform 0.6s linear; }
-  /* At most five seconds when Home opens, then still. */
-  .b-sky-lantern { animation: b-sway 1.6s ease-in-out 0s 3 alternate; }
-  .b-sky-puff { animation: b-puff 2.4s ease-out 1 both; }
 }
-@keyframes b-sway { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
-@keyframes b-puff { from { transform: scale(0.1); opacity: 0; } 40% { opacity: 0.85; } to { transform: none; opacity: 0.55; } }
+

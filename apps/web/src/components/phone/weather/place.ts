@@ -1,38 +1,41 @@
 /**
- * Whose weather it is, and the phone's rough position for it.
+ * Where the person is, for the weather.
  *
- * The choice is kept on this phone, for each person who signs in on it. The position is not: it is rounded at once, stays in the memory of
- * the open page for an hour, and goes to our server in the body of one request. Nothing here belongs to attendance.
- *
- * The phone's own question about the location opens only from a tap (askPhone). Everything else goes through quietPlace, which asks the
- * phone only when that opens no question.
+ * Home asks the browser or phone for the position by itself: its own question is the person's answer. A "no" is remembered on this device and
+ * not asked about again; then a button asks. The position is not kept: it is rounded at once, stays in the memory of the open page for half
+ * an hour, and goes to our server in the body of one request. Nothing here belongs to attendance.
  */
 import { PHONE_PLACE_DECIMALS, roundPlace, type WeatherPlace } from "@timesheet/shared";
 import { useMemo, useSyncExternalStore } from "react";
-import { localDateKey } from "../../../lib/local-day";
 import { isIphone, isStoreApp } from "../../../lib/pwa/install";
 import { useAuthStore } from "../../../store/auth";
 
-const HOUR = 3_600_000;
-const ROUGH: PositionOptions = { enableHighAccuracy: false, maximumAge: HOUR, timeout: 6_000 };
+const MINUTE = 60_000;
+export const PLACE_MS = 30 * MINUTE;
+/** A position that was not found is looked for again after this. */
+const LOOK_AGAIN_MS = MINUTE;
+const ROUGH: PositionOptions = { enableHighAccuracy: false, maximumAge: 10 * MINUTE, timeout: 8_000 };
 /** Some phones know no rough place, only the satellites: Android with "Location accuracy" off. What leaves the phone is rounded all the same. */
-const EXACT: PositionOptions = { enableHighAccuracy: true, maximumAge: HOUR, timeout: 12_000 };
+const EXACT: PositionOptions = { enableHighAccuracy: true, maximumAge: 10 * MINUTE, timeout: 12_000 };
 const REFUSED = 1;
 
-export const WEATHER_CHOICES = ["here", "office", "off"] as const;
+export const WEATHER_CHOICES = ["here", "off"] as const;
 export type WeatherChoice = (typeof WEATHER_CHOICES)[number];
 interface Kept {
   choice?: WeatherChoice;
-  /** The day Home first offered the weather "where you are". The offer is gone the day after. */
-  offered?: string;
+  /** The person said no to the question about the location. */
+  refused?: boolean;
 }
 
-/* ---------- The choice ---------- */
+/* ---------- What is kept ---------- */
 
 const keyOf = (userId: string) => `timesheet:weather:${userId}`;
-/** For a browser that keeps nothing: the choice holds until the page is left. */
+/** For a browser that keeps nothing: it holds until the page is left. */
 const unkept = new Map<string, string>();
 const listeners = new Set<() => void>();
+const tell = () => {
+  for (const listener of listeners) listener();
+};
 
 function rawOf(userId: string): string {
   if (unkept.has(userId)) return unkept.get(userId)!;
@@ -43,10 +46,10 @@ function rawOf(userId: string): string {
   }
 }
 
-function readKept(raw: string): Kept {
+export function readKept(raw: string): Kept {
   try {
-    const { choice, offered } = JSON.parse(raw || "{}") as Record<string, unknown>;
-    return { choice: WEATHER_CHOICES.find((one) => one === choice), offered: typeof offered === "string" ? offered : undefined };
+    const { choice, refused } = JSON.parse(raw || "{}") as Record<string, unknown>;
+    return { choice: WEATHER_CHOICES.find((one) => one === choice), refused: refused === true };
   } catch {
     return {};
   }
@@ -59,21 +62,7 @@ function keep(userId: string, change: Kept): void {
   } catch {
     unkept.set(userId, raw);
   }
-  for (const listener of listeners) listener();
-}
-
-export function chooseWeather(userId: string, choice: WeatherChoice): void {
-  if (choice !== "here") remember(null);
-  keep(userId, { choice });
-}
-
-/** Home offers it on one day only. */
-export function mayOffer(kept: Kept, today: string): boolean {
-  return !kept.choice && (!kept.offered || kept.offered === today) && canLocate();
-}
-export function offered(userId: string): void {
-  const today = localDateKey(new Date());
-  if (!readKept(rawOf(userId)).offered) keep(userId, { offered: today });
+  tell();
 }
 
 function subscribe(listener: () => void): () => void {
@@ -88,53 +77,61 @@ export function useWeatherChoice(userId: string): Kept {
 
 /* ---------- The position ---------- */
 
-/** `place` null: the phone was asked and had none. */
-let near: { userId: string; at: number; place: WeatherPlace | null } | null = null;
+export interface Spot {
+  place: WeatherPlace;
+  /** How far off the device says it can be, before rounding. */
+  accuracyM: number | null;
+}
+/** "refused": the person or the browser said no. null: no position, or no answer yet. */
+export type Located = Spot | "refused" | null;
+
+let near: { userId: string; at: number; spot: Spot | null } | null = null;
 let forgetting: number | undefined;
+/** The question is on the screen. */
+let prompting = false;
+/** One question at a time. */
+let asking: { userId: string; answer: Promise<Located> } | null = null;
 
 function remember(next: typeof near): void {
   window.clearTimeout(forgetting);
   near = next;
-  if (next) forgetting = window.setTimeout(() => remember(null), HOUR);
+  if (next) forgetting = window.setTimeout(() => remember(null), PLACE_MS);
 }
 // Signed out, or somebody else signed in.
 useAuthStore.subscribe(({ user }) => {
   if (near && near.userId !== user?.id) remember(null);
 });
 
+export const usePrompting = (): boolean => useSyncExternalStore(subscribe, () => prompting);
+
 export const canLocate = (): boolean => Boolean(navigator.geolocation) && window.isSecureContext;
 
-export type Asked = "found" | "refused" | "failed";
+export function chooseWeather(userId: string, choice: WeatherChoice): void {
+  if (choice === "off") remember(null);
+  keep(userId, { choice });
+}
 
-/** Opens the phone's own question when it has not been answered. So: only from a tap, or after mayAskQuietly(). */
-export function askPhone(userId: string): Promise<Asked> {
-  const answered = (place: WeatherPlace | null) => {
-    // An answer can come after the person signed out.
-    if (useAuthStore.getState().user?.id === userId) remember({ userId, at: Date.now(), place });
-  };
-  if (!canLocate()) return Promise.resolve("failed");
+const spotOf = ({ coords }: GeolocationPosition): Spot | null => {
+  const place = roundPlace(coords.latitude, coords.longitude, PHONE_PLACE_DECIMALS);
+  return place && { place, accuracyM: coords.accuracy >= 1 ? Math.round(coords.accuracy) : null };
+};
+
+function locate(): Promise<Located> {
   return new Promise((resolve) => {
-    const locate = (how: PositionOptions) => {
-      // Only for the weather, after the person chose "Where I am".
+    const ask = (how: PositionOptions) => {
+      // Only for the weather on Home, which says so beside the question.
       // eslint-disable-next-line sonarjs/no-intrusive-permissions
       navigator.geolocation.getCurrentPosition(
-        ({ coords }) => {
-          const place = roundPlace(coords.latitude, coords.longitude, PHONE_PLACE_DECIMALS);
-          answered(place);
-          resolve(place ? "found" : "failed");
-        },
+        (position) => resolve(spotOf(position)),
         ({ code }) => {
-          if (code !== REFUSED && how === ROUGH) {
-            locate(EXACT);
-            return;
-          }
-          answered(null);
-          resolve(code === REFUSED ? "refused" : "failed");
+          if (code === REFUSED) resolve("refused");
+          else if (how === ROUGH) ask(EXACT);
+          else resolve(null);
         },
         how
       );
     };
-    locate(ROUGH);
+    ask(ROUGH);
   });
 }
 
@@ -151,17 +148,42 @@ async function mayAskQuietly(): Promise<boolean> {
   }
 }
 
-/** The place of the last hour, or a new one. null: none. "tap": the phone would open its question, so the person has to ask for it. */
-export async function quietPlace(userId: string): Promise<WeatherPlace | null | "tap"> {
-  if (near?.userId === userId && Date.now() - near.at < HOUR) return near.place;
+/** Asks the browser or phone, which opens its own question if it has not been answered. */
+export function askPosition(userId: string): Promise<Located> {
+  if (!canLocate()) return Promise.resolve(null);
+  if (asking?.userId === userId) return asking.answer;
+  const answer = (async () => {
+    prompting = !(await mayAskQuietly());
+    if (prompting) tell();
+    const found = await locate();
+    prompting = false;
+    // An answer can come after the person signed out.
+    if (useAuthStore.getState().user?.id !== userId) return null;
+    remember({ userId, at: Date.now(), spot: found === "refused" ? null : found });
+    keep(userId, { refused: found === "refused" });
+    return found;
+  })().finally(() => {
+    asking = null;
+  });
+  asking = { userId, answer };
+  return answer;
+}
+
+/**
+ * For Home: the position of the last half hour, or a new one. After a "no" nothing is asked, unless the person has allowed it since. While
+ * the question is open this waits for the answer: no other place is looked up in the meantime.
+ */
+export async function whereNow(userId: string): Promise<Located> {
+  if (near?.userId === userId && Date.now() - near.at < (near.spot ? PLACE_MS : LOOK_AGAIN_MS)) return near.spot;
   if (!canLocate() || document.hidden) return null;
-  if (!(await mayAskQuietly())) return "tap";
-  await askPhone(userId);
-  return near?.place ?? null;
+  if (readKept(rawOf(userId)).refused && !(await mayAskQuietly())) return "refused";
+  return askPosition(userId);
 }
 
 /** For tests. */
 export function forgetPlace(): void {
   remember(null);
+  asking = null;
+  prompting = false;
   unkept.clear();
 }

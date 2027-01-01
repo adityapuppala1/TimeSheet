@@ -100,6 +100,16 @@ export function sunAt(barPercent: number | null, hour: number): { x: number; y: 
   return { x, y: 1 - Math.sin(Math.PI * (0.1 + 0.8 * (x / 100))) };
 }
 
+/**
+ * The place of the sun by day, or the moon by night, on its own arc: 0 at the left end, 100 at the right. The day runs from six to seven in
+ * the evening, the night from there to six.
+ */
+export function arcPlace(hour: number): { x: number; moon: boolean } {
+  const moon = hour < 6 || hour >= 19;
+  const x = moon ? ((hour - 19 + 24) % 24) / 11 : (hour - 6) / 13;
+  return { x: x * 100, moon };
+}
+
 export type Festival = "diwali" | "holi" | "holiday";
 
 export function festivalOf(name: string): Festival {

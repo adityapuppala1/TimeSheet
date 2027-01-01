@@ -13,13 +13,14 @@ import { considerNotice, type NoticeLocks } from "../../lib/buddy/notices";
 import { useOffline } from "../../lib/buddy/outage";
 import { useBuddy, type Jump } from "../../lib/buddy/store";
 import { runInBackground } from "../../lib/run-in-background";
-import { useBuddyShell, useBuddyStatus } from "../../lib/buddy-shell";
+import { useBuddyShell, useBuddyStatus, useRulesAsked } from "../../lib/buddy-shell";
 import { useMediaQuery } from "../../lib/use-media-query";
 import { cn } from "../../lib/utils";
 import { useAuthStore } from "../../store/auth";
 import { buddyChatApi } from "../../services/buddy-chat-api";
 import { toast } from "../ui/toaster";
 import { ChatList } from "./ChatList";
+import { ChatRules } from "./ChatRules";
 import { Conversation } from "./Conversation";
 import { BUDDY_CONTACTS_KEY } from "./keys";
 import { NewChatSheet } from "./NewChatSheet";
@@ -94,6 +95,7 @@ function Dock() {
   const [adding, setAdding] = useState(false);
   const above = useAboveKeyboard(box, useMediaQuery("(max-width: 639px)"));
   const writable = useBuddy((s) => Boolean(s.status?.available));
+  const rules = useRulesAsked();
   const close = () => useBuddyShell.setState({ dockOpen: false });
   const expand = () => {
     close();
@@ -114,7 +116,8 @@ function Dock() {
   }, []);
 
   let body;
-  if (chatId) {
+  // "Read the rules" in an open chat brings them here, and the chat is there again afterwards.
+  if (chatId && rules !== "SHOW") {
     const covered = thread !== null;
     body = (
       <>
@@ -130,12 +133,11 @@ function Dock() {
       <>
         <div className="flex items-center gap-1 border-b border-border py-1.5 pl-3 pr-2">
           <h2 className="min-w-0 flex-1 truncate font-bold">Buddy Chat</h2>
-          {writable && <IconButton icon={SquarePen} label="New chat or group" onClick={() => setAdding(true)} />}
+          {writable && rules === null && <IconButton icon={SquarePen} label="New chat or group" onClick={() => setAdding(true)} />}
           <IconButton icon={Maximize2} label="Open the full page" onClick={expand} />
           <IconButton icon={X} label="Close the chat window" onClick={close} />
         </div>
-        <StatusLines />
-        <ChatList compact onOpen={open} />
+        {rules === "SHOW" ? <ChatRules /> : <><StatusLines /><ChatList compact onOpen={open} /></>}
       </>
     );
   }

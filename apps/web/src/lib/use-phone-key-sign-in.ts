@@ -3,23 +3,33 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { isMaintenanceLockoutError, type LoginResponse } from "../services/api";
 import { addThisPhone, declineOffer, deviceKeyProblem, mayOffer, PHONE_KEY_QUERY, signInWithPhone } from "./device-key";
-import { phoneKey } from "./phone-key";
+import { phoneKey, type PhoneKeyEntry } from "./phone-key";
 import { runInBackground } from "./run-in-background";
 import { useSendOnce } from "./use-send-once";
 
 export function usePhoneKeySignIn({ allowed, rememberMe, onSuccess }: { allowed: boolean; rememberMe: () => boolean; onSuccess: (data: LoginResponse) => void }) {
   const queryClient = useQueryClient();
   const here = useQuery({ queryKey: PHONE_KEY_QUERY, queryFn: phoneKey.state, retry: false });
-  const key = allowed ? (here.data?.key ?? null) : null;
+  const keys = allowed ? (here.data?.keys ?? []) : [];
+  const reload = () => runInBackground(queryClient.invalidateQueries({ queryKey: PHONE_KEY_QUERY }));
   const signIn = useMutation({
-    mutationFn: (keyId: string) => signInWithPhone(keyId, rememberMe()),
+    mutationFn: (key: PhoneKeyEntry) => signInWithPhone(key, rememberMe()),
     onSuccess,
-    // The key may be gone now, and the button with it. The words stay.
-    onError: () => runInBackground(queryClient.invalidateQueries({ queryKey: PHONE_KEY_QUERY }))
+    // The key may be gone now, and its card with it. The words stay.
+    onError: reload
   });
   const send = useSendOnce(signIn.mutateAsync);
   const failed = signIn.isError && !isMaintenanceLockoutError(signIn.error);
-  return { key, pending: signIn.isPending, problem: failed ? deviceKeyProblem(signIn.error) : null, signIn: () => key && send(key.keyId) };
+  return {
+    /** The accounts that can sign in on this phone, the last one used first. */
+    keys,
+    /** The one the phone is asking about now. */
+    pending: signIn.isPending ? signIn.variables.keyId : null,
+    problem: failed ? deviceKeyProblem(signIn.error) : null,
+    signIn: (key: PhoneKeyEntry) => send(key),
+    /** Off this phone only: the account's profile still lists the phone until it is removed there. */
+    forget: (key: PhoneKeyEntry) => runInBackground(phoneKey.forget(key.keyId).finally(reload))
+  };
 }
 
 /** The password stays in memory until the answer, and is needed once more to switch it on. */
@@ -35,7 +45,7 @@ export function usePhoneKeyOffer(goOn: (data: LoginResponse) => void) {
     goOn(data);
   };
   const add = useMutation({
-    mutationFn: ({ password, data }: Asked) => addThisPhone({ password, person: data.user.name, token: data.accessToken }),
+    mutationFn: ({ password, data }: Asked) => addThisPhone({ password, person: data.user, token: data.accessToken }),
     onSuccess: (_, { data }) => over(data)
   });
   const send = useSendOnce(add.mutateAsync);

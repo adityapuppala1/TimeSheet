@@ -1167,7 +1167,7 @@ function RelatedTicketsCard({ docId, canWrite }: { docId: string; canWrite: bool
           Related tickets
           <Badge variant="secondary">{list.length}</Badge>
         </CardTitle>
-        <CardDescription>Work this document informs. You see only tickets on projects you can open.</CardDescription>
+        <CardDescription>Work this document informs. You see only tickets on projects you can open. External people in the tickets' project can read this document once it is ready.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3">
         <div className="grid gap-1.5">
@@ -1260,7 +1260,8 @@ function MaterializeTicketsDialog({ docId, onClose }: { docId: string; onClose: 
         <DialogHeader>
           <DialogTitle>Propose tickets</DialogTitle>
           <DialogDescription>
-            Every feature becomes a draft ticket you review and accept individually in Proposals — nothing is created until then.
+            Every feature becomes a draft ticket you review and accept individually in Proposals — nothing is created until then. External people in the
+            project can then read this document.
           </DialogDescription>
         </DialogHeader>
         <Select value={projectId} onValueChange={setProjectId}>

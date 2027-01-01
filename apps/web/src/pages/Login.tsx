@@ -67,7 +67,7 @@ import { LOCAL_METHODS, SSO_PROVIDER_META, useSignIn, type LdapSignIn, type Sign
 import { radioIndexForKey } from "../lib/radio-group-keys";
 import { AuthBrandPanel } from "../components/marketing/AuthBrandPanel";
 import { FingerprintSignIn } from "../components/auth/FingerprintSignIn";
-import { PhoneKeyButton, PhoneKeyOffer } from "../components/auth/PhoneKeySignIn";
+import { PhoneKeyAccounts, PhoneKeyOffer } from "../components/auth/PhoneKeySignIn";
 
 /** Whatever the API said went wrong, kept on screen until the next attempt — and the ONLY
  *  announcement of it: `role="alert"` is read out the moment it renders. */
@@ -372,9 +372,9 @@ function DesktopSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
               )}
 
               {mfa.asked && <MfaCodeStep step={mfa} />}
-              {!mfa.asked && (signIn.phoneKey.key || signIn.phoneKey.problem) && (
+              {!mfa.asked && (signIn.phoneKey.keys.length > 0 || signIn.phoneKey.problem) && (
                 <div className="mt-5">
-                  <PhoneKeyButton phone={signIn.phoneKey} className="h-12 w-full" />
+                  <PhoneKeyAccounts phone={signIn.phoneKey} />
                 </div>
               )}
               <PhoneKeyOffer offer={signIn.offer} />
@@ -470,7 +470,7 @@ function DesktopSignIn({ signIn }: Readonly<{ signIn: SignIn }>) {
                     {/* The scanner is the submit control — see FingerprintSignIn.tsx for why it is
                         a real button rather than the status light it started as. */}
                     {/* Not beside a button that really reads a finger: two of them, and only one would. */}
-                    {signIn.phoneKey.key ? (
+                    {signIn.phoneKey.keys.length > 0 ? (
                       <Button type="submit" variant="outline" className="mt-1 h-12 w-full" disabled={pending} aria-busy={pending}>{pending ? "Signing in…" : "Sign in with password"}</Button>
                     ) : (
                       <FingerprintSignIn state={seal} disabled={pending} className="mt-1" />

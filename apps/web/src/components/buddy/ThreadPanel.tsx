@@ -2,6 +2,7 @@
 import { X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { BuddyMessageView } from "@timesheet/shared";
+import { useRulesAsked } from "../../lib/buddy-shell";
 import { closeThread, jumpDone, loadThread, openThread, pin, react, setSurface } from "../../lib/buddy/engine";
 import { sayError } from "../../lib/buddy/errors";
 import { continues } from "../../lib/buddy/format";
@@ -9,6 +10,7 @@ import { useBuddy } from "../../lib/buddy/store";
 import { runInBackground } from "../../lib/run-in-background";
 import { Button } from "../ui/button";
 import { toast } from "../ui/toaster";
+import { RulesNotice } from "./ChatRules";
 import { Composer } from "./Composer";
 import { DeleteMessage } from "./DeleteMessage";
 import { DropZone } from "./files/AttachTray";
@@ -68,6 +70,7 @@ export function ThreadPanel({ chatId, rootSeq, onClose }: Readonly<{ chatId: num
   const people = useBuddy((s) => s.people);
   const meId = useBuddy((s) => s.meId);
   const writable = useBuddy((s) => Boolean(s.status?.available));
+  const rulesFirst = useRulesAsked() !== null;
   const outbox = useBuddy((s) => s.outbox);
   const pending = outbox.filter((o) => o.chatId === chatId && o.threadSeq === rootSeq);
   const [editing, setEditing] = useState<BuddyMessageView | null>(null);
@@ -163,7 +166,8 @@ export function ThreadPanel({ chatId, rootSeq, onClose }: Readonly<{ chatId: num
           <PendingMessage key={item.clientId} item={item} />
         ))}
       </div>
-      {view && writable && !view.sendBlock && <Composer key={editing?.seq ?? "new"} chatId={chatId} threadSeq={rootSeq} placeholder="Reply in thread" editing={editing} onDone={() => setEditing(null)} />}
+      {view && writable && !view.sendBlock && rulesFirst && <RulesNotice />}
+      {view && writable && !view.sendBlock && !rulesFirst && <Composer key={editing?.seq ?? "new"} chatId={chatId} threadSeq={rootSeq} placeholder="Reply in thread" editing={editing} onDone={() => setEditing(null)} />}
       <DeleteMessage chatId={chatId} message={deleting} onClose={() => setDeleting(null)} />
       <ReportMessage chatId={chatId} message={reporting} onClose={() => setReporting(null)} />
       <ForwardDialog chatId={chatId} message={forwarding} onClose={() => setForwarding(null)} />

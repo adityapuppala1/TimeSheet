@@ -1081,7 +1081,7 @@ export function stop(keepWritten = false, signedOut = true) {
   set(emptyState(), true);
   clearSearch();
   clearGroupPictures();
-  useBuddyShell.setState({ unread: 0, mentions: 0, requests: 0, dockOpen: false, ...(keepWritten ? {} : { private: null }) });
+  useBuddyShell.setState({ unread: 0, mentions: 0, requests: 0, dockOpen: false, rulesLater: false, ...(keepWritten ? {} : { private: null }) });
 }
 
 export function start(options: { meId: string; status: BuddyStatus; recheck: () => Promise<BuddyStatus | undefined> }) {

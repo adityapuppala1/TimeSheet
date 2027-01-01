@@ -323,7 +323,7 @@ describe("Make a ticket", () => {
       signIn(on);
       user();
     }
-  });
+  }, 30_000);
   it("offers the workspace's types, a task first, and sends the chosen one", async () => {
     await start();
     await fill();

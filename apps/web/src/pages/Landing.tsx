@@ -40,6 +40,8 @@ import {
   Bot,
   Building2,
   CalendarCheck,
+  CloudSun,
+  Images,
   CalendarRange,
   ClipboardCheck,
   Clock,
@@ -497,6 +499,18 @@ const FEATURES: Feature[] = [
     group: "Track the work",
     title: "Birthdays, work anniversaries and a wishes wall",
     body: "A Celebrations page for the whole workspace: today's card, this week's cards that turn over to the message and the wishes, a calendar view that stacks busy days, and a table. One message per celebration, written once for everyone: by AI from a first name, the occasion and years of service only, or from hand-written templates, and any message that mentions an age is discarded. Anyone can leave a short wish; the person gets one notification, never an email. Day and month only; people who opt out are never shown. Off until an admin switches it on."
+  },
+  {
+    icon: CloudSun,
+    group: "Track the work",
+    title: "A Home that knows your day",
+    body: "Home opens under the sky of the hour, with the sun or moon on its arc and, once an admin allows it, the weather of where you are: city, feels like, wind, rain and the next hours. In the phone design, which a super admin switches on, it also greets people on their birthday or work anniversary and on the holidays of their own calendar, each with its own drawing. Admins can choose, edit or switch off the holiday ones."
+  },
+  {
+    icon: Images,
+    group: "Track the work",
+    title: "Announcements, surveys and lessons with pictures and video",
+    body: "Add up to six pictures, GIFs, videos and YouTube videos, each with a description for people who can't see it. Hashtags find what belongs together, and a mention tells a colleague once, in the app, if they may see the text. A YouTube video loads only after a tap, and only people who can see the text can open its files."
   },
   {
     icon: Workflow,

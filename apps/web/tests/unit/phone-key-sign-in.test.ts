@@ -14,8 +14,9 @@ import { deviceKeysApi } from "../../src/services/device-keys-api";
 import { useAuthStore } from "../../src/store/auth";
 
 const w = window as unknown as { TimeSphereKey?: unknown };
-const ANA = { user: { id: "u1", name: "Ana Roy", role: "EMPLOYEE" }, accessToken: "fresh" };
-const HERE = { keyId: "k1", workspaceId: "w1", name: "Ana Roy" };
+const ANA = { user: { id: "u1", name: "Ana Roy", email: "ana@example.com", role: "EMPLOYEE" }, accessToken: "fresh" };
+const HERE = { keyId: "k1", workspaceId: "w1", name: "Ana Roy", detail: "ana@example.com", person: "u1" };
+const BEN = { keyId: "k2", workspaceId: "w1", name: "Ben Shah", detail: "ben@example.com", person: "u2" };
 const LIST = { keys: [], most: 5, cantAdd: null, needsCode: false };
 const refusedWith = (code: string, message = "words of the server") => ({ response: { status: 401, data: { code, message } } });
 
@@ -34,7 +35,7 @@ const comes = async (check: () => void) => {
   }
   check();
 };
-const button = (name: RegExp) => [...document.querySelectorAll("button")].find((b) => name.test(b.textContent ?? ""));
+const button = (name: RegExp) => [...document.querySelectorAll("button")].find((b) => name.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
 const press = async (name: RegExp) => {
   for (let i = 0; i < 60 && !(button(name) && !button(name)!.disabled); i += 1) await settle();
   act(() => button(name)!.click());
@@ -103,7 +104,7 @@ describe("the offer after a password", () => {
     expect(deviceKeysApi.list).not.toHaveBeenCalled();
   });
   it("switches it on with the password that was typed, and only then goes in", async () => {
-    phone({ state: { available: "yes", key: null }, add: { publicKey: "pub", signature: "sig", device: "Pixel\u0007 9" } });
+    phone({ state: { available: "yes", keys: [] }, add: { publicKey: "pub", signature: "sig", device: "Pixel\u0007 9" } });
     vi.spyOn(deviceKeysApi, "addOptions").mockResolvedValue({ keyId: "k1", workspaceId: "w1", challenge: "c", expiresInSeconds: 120 });
     const add = vi.spyOn(deviceKeysApi, "add").mockResolvedValue({} as never);
     await show();
@@ -116,7 +117,7 @@ describe("the offer after a password", () => {
     expect(add).toHaveBeenCalledWith({ keyId: "k1", challenge: "c", kind: "APP_ANDROID", publicKey: "pub", signature: "sig", name: "Pixel 9" }, "fresh");
   });
   it("is not kept by the phone when the server refuses the key", async () => {
-    phone({ state: { available: "yes", key: null }, add: { publicKey: "pub", signature: "sig", device: "Pixel" } });
+    phone({ state: { available: "yes", keys: [] }, add: { publicKey: "pub", signature: "sig", device: "Pixel" } });
     vi.spyOn(deviceKeysApi, "addOptions").mockResolvedValue({ keyId: "k1", workspaceId: "w1", challenge: "c", expiresInSeconds: 120 });
     vi.spyOn(deviceKeysApi, "add").mockRejectedValue(refusedWith("X"));
     await show();
@@ -128,7 +129,7 @@ describe("the offer after a password", () => {
     await comes(() => expect(signedIn()).toBe("u1"));
   });
   it("comes once: after Not now that person is not asked again", async () => {
-    phone({ state: { available: "yes", key: null } });
+    phone({ state: { available: "yes", keys: [] } });
     await show();
     await signInWithPassword();
     await press(/Not now/);
@@ -138,9 +139,11 @@ describe("the offer after a password", () => {
     await comes(() => expect([signedIn(), button(/Switch it on/)]).toEqual(["u1", undefined]));
   });
   it.each([
-    ["the phone has no finger", { available: "none-enrolled", key: null }, LIST],
-    ["the workspace does not take it", { available: "yes", key: null }, { ...LIST, cantAdd: { code: "X", message: "off" } }],
-    ["a code would be needed", { available: "yes", key: null }, { ...LIST, needsCode: true }]
+    ["the phone has no finger", { available: "none-enrolled", keys: [] }, LIST],
+    ["the workspace does not take it", { available: "yes", keys: [] }, { ...LIST, cantAdd: { code: "X", message: "off" } }],
+    ["five others are on it", { available: "yes", keys: [2, 3, 4, 5, 6].map((n) => ({ ...BEN, keyId: `k${n}`, person: `u${n}` })) }, LIST],
+    ["an older app has somebody else's key", { available: "yes", key: BEN }, LIST],
+    ["a code would be needed", { available: "yes", keys: [] }, { ...LIST, needsCode: true }]
   ])("is not made when %s", async (_, state, list) => {
     phone({ state });
     vi.mocked(deviceKeysApi.list).mockResolvedValue(list);
@@ -152,52 +155,83 @@ describe("the offer after a password", () => {
 
 describe("the button", () => {
   const ready = (sign: object) => {
-    phone({ state: { available: "yes", key: HERE }, sign });
+    phone({ state: { available: "yes", keys: [HERE] }, sign });
     vi.spyOn(deviceKeysApi, "signInOptions").mockResolvedValue({ keyId: "k1", workspaceId: "w1", challenge: "c", expiresInSeconds: 120 });
   };
   it("is only there on a phone with a key", async () => {
-    phone({ state: { available: "yes", key: null } });
+    phone({ state: { available: "yes", keys: [] } });
     await show();
-    expect(button(/fingerprint/)).toBeUndefined();
+    expect(button(/Sign in as/)).toBeUndefined();
   });
   it("signs in with the phone's signature", async () => {
     ready({ signature: "sig" });
     const signIn = vi.spyOn(deviceKeysApi, "signIn").mockResolvedValue(ANA as never);
     await show();
-    await press(/Sign in with fingerprint/);
+    await press(/Sign in as Ana/);
     await comes(() => expect(signedIn()).toBe("u1"));
     expect(signIn).toHaveBeenCalledWith(expect.objectContaining({ keyId: "k1", challenge: "c", signature: "sig" }));
+  });
+  it("asks who it is when the phone has more than one account, and signs with that one's key", async () => {
+    phone({ state: { available: "yes", keys: [HERE, BEN] }, sign: { signature: "sig" } });
+    const options = vi.spyOn(deviceKeysApi, "signInOptions").mockResolvedValue({ keyId: "k2", workspaceId: "w1", challenge: "c", expiresInSeconds: 120 });
+    vi.spyOn(deviceKeysApi, "signIn").mockResolvedValue({ user: { id: "u2", name: "Ben Shah", email: "ben@example.com", role: "EMPLOYEE" }, accessToken: "fresh" } as never);
+    await show();
+    expect(host.textContent).toContain("Who is signing in?");
+    expect(host.textContent).toContain("ben@example.com");
+    expect(kinds()).not.toContain("sign");
+    await press(/Sign in as Ben/);
+    await comes(() => expect(signedIn()).toBe("u2"));
+    expect(options).toHaveBeenCalledWith("k2");
+    expect(sent.find((m) => m.kind === "sign")).toMatchObject({ keyId: "k2", challenge: "c" });
+    expect(kinds()).not.toContain("describe");
+  });
+  it("gives a key from an older app its email after the first sign-in", async () => {
+    phone({ state: { available: "yes", key: { keyId: "k1", workspaceId: "w1", name: "Ana Roy" } }, sign: { signature: "sig" } });
+    vi.spyOn(deviceKeysApi, "signInOptions").mockResolvedValue({ keyId: "k1", workspaceId: "w1", challenge: "c", expiresInSeconds: 120 });
+    vi.spyOn(deviceKeysApi, "signIn").mockResolvedValue(ANA as never);
+    await show();
+    await press(/Sign in as Ana/);
+    await comes(() => expect(sent.find((m) => m.kind === "describe")).toMatchObject({ keyId: "k1", detail: "ana@example.com", person: "u1" }));
+  });
+  it("takes one account off the phone", async () => {
+    phone({ state: { available: "yes", keys: [HERE, BEN] } });
+    await show();
+    await press(/^Edit$/);
+    await press(/Remove Ben Shah, ben@example.com/);
+    expect(kinds()).not.toContain("forget");
+    await press(/Take it off/);
+    await comes(() => expect(sent.find((m) => m.kind === "forget")).toMatchObject({ keyId: "k2" }));
   });
   it("says nothing when the person closed the question", async () => {
     ready({ ok: false, why: "cancelled" });
     await show();
-    await press(/Sign in with fingerprint/);
-    await comes(() => expect([kinds().slice(-2), button(/Sign in with fingerprint/)?.disabled]).toEqual([["sign", "state"], false]));
+    await press(/Sign in as Ana/);
+    await comes(() => expect([kinds().slice(-2), button(/Sign in as Ana/)?.disabled]).toEqual([["sign", "state"], false]));
     expect([document.querySelector("[role=alert]"), signedIn()]).toEqual([null, null]);
     expect(kinds()).not.toContain("forget");
   });
   it("goes when the phone has lost its key, and still says why", async () => {
     ready({ ok: false, why: "gone" });
     await show();
-    phone({ state: { available: "yes", key: null }, sign: { ok: false, why: "gone" } });
-    await press(/Sign in with fingerprint/);
+    phone({ state: { available: "yes", keys: [] }, sign: { ok: false, why: "gone" } });
+    await press(/Sign in as Ana/);
     await comes(() => expect(document.querySelector("[role=alert]")?.textContent).toMatch(/have changed/));
-    await comes(() => expect(button(/Sign in with fingerprint/)).toBeUndefined());
+    await comes(() => expect(button(/Sign in as Ana/)).toBeUndefined());
   });
   it("lets the phone forget a key the server refuses, and no other time", async () => {
     ready({ signature: "sig" });
     const signIn = vi.spyOn(deviceKeysApi, "signIn").mockRejectedValue(refusedWith(DEVICE_KEY_CODES.EXPIRED));
     await show();
-    await press(/Sign in with fingerprint/);
+    await press(/Sign in as Ana/);
     await comes(() => expect(document.querySelector("[role=alert]")).not.toBeNull());
     expect(kinds()).not.toContain("forget");
     signIn.mockRejectedValue(refusedWith(DEVICE_KEY_CODES.REFUSED));
-    await press(/Sign in with fingerprint/);
+    await press(/Sign in as Ana/);
     await comes(() => expect(kinds()).toContain("forget"));
   });
 });
 
 it("has words for every refusal of the phone, and none for a closed question", () => {
   expect(deviceKeyProblem(new PhoneKeyError("cancelled"))).toBeNull();
-  for (const why of ["wait", "locked", "gone", "busy", "failed", "unknown", "something new"]) expect(deviceKeyProblem(new PhoneKeyError(why as never)), why).toMatch(/\.$/);
+  for (const why of ["wait", "locked", "gone", "busy", "full", "failed", "unknown", "something new"]) expect(deviceKeyProblem(new PhoneKeyError(why as never)), why).toMatch(/\.$/);
 });

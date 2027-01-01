@@ -43,11 +43,12 @@ export function useHrBoard(enabled: boolean) {
 export function useHolidays(data: MyToday | null, clock: Date): { greeting: Greeting | null; tomorrow: { date: string; name: string } | null } {
   const allowed = useModuleAllowed("leave.requests");
   const leave = useLeaveEnabled();
-  const today = data?.dateKey ?? localDateKey(clock);
+  // The date where the person is; the punch day can be another one.
+  const today = localDateKey(clock);
   const next = addDayKeys(today, 1);
   const calendar = useMyHolidays(today, next, allowed && leave && Boolean(data));
   const list = calendar.data?.holidays ?? [];
-  const todayName = data?.status === "HOLIDAY" ? (data.holidayName ?? null) : null;
+  const todayName = data?.status === "HOLIDAY" && data.dateKey === today ? (data.holidayName ?? null) : null;
   const tomorrow = list.find((h) => h.date === next && (!h.isOptional || h.optedIn)) ?? null;
   return { greeting: holidayGreeting(todayName, list, today, next), tomorrow };
 }

@@ -21,13 +21,15 @@ const one = (id: string) => `${root}/${encodeURIComponent(id)}`;
 
 export const hrAnnouncementsApi = {
   mine: async () => (await api.get<HrMyAnnouncements>(`${root}/mine`)).data,
+  /** Those with this hashtag. The two numbers stay those of all. */
+  mineTagged: async (tag: string) => (await api.get<HrMyAnnouncements>(`${root}/mine`, { params: { tag } })).data,
   read: async (id: string) => (await api.post<HrMyAnnouncements>(`${root}/mine/${encodeURIComponent(id)}/read`, {})).data,
   confirm: async (id: string, round: number) => (await api.post<HrMyAnnouncements>(`${root}/mine/${encodeURIComponent(id)}/confirm`, { round })).data,
 
   settings: async () => (await api.get<HrAnnouncementSettings>(`${root}/settings`)).data,
   saveSettings: async (input: HrAnnouncementSettings) => (await api.put<HrAnnouncementSettings>(`${root}/settings`, input)).data,
 
-  list: async (page: number) => (await api.get<HrAnnouncementList>(root, { params: { page } })).data,
+  list: async (page: number, tag?: string) => (await api.get<HrAnnouncementList>(root, { params: tag ? { page, tag } : { page } })).data,
   options: async () => (await api.get<HrAudienceOptions & { emailByDefault: boolean }>(`${root}/options`)).data,
   count: async (audience: HrAudience) => (await api.post<{ people: number }>(`${root}/count`, { audience })).data.people,
   reword: async (body: string, tone: HrAnnouncementTone) => (await api.post<HrAnnouncementWording>(`${root}/wording`, { body, tone })).data.text,

@@ -16,6 +16,7 @@ import type { AttendanceSettings } from "../../services/attendance-api";
 import { StagedToggle } from "./attendance-fields";
 import { useStagedAttendance } from "./attendance-staged";
 import { ExitEncashmentField, ProbationFields } from "./HrPolicySections";
+import { WelcomeMomentsSettings } from "./WelcomeMomentsSettings";
 
 function Note({ children }: Readonly<{ children: ReactNode }>) {
   return (
@@ -67,20 +68,41 @@ export function useAttendancePeopleSections(readOnly: boolean, onRefused: (secti
     {
       id: "celebrations",
       group: "Performance and culture",
-      name: "Birthdays and anniversaries",
-      blurb: "The this-week strip and the Celebrations page.",
+      name: "Welcome moments on Home",
+      blurb: "Birthdays, work anniversaries and holidays on the phone Home.",
       Icon: Cake,
-      ...status("celebrations", Boolean(values?.celebrationsEnabled)),
+      ...status("celebrations", Boolean(values?.celebrationsEnabled || values?.holidayWelcomeEnabled)),
       render: body((v) => (
-        <StagedToggle
-          id="att-celebrations"
-          label="Show birthdays and work anniversaries this week"
-          hint="Off by default. A small strip on the Dashboard and the Team leave calendar, for the people each person can already see in the team view. Day and month only, never a year or an age; people can opt out on their Profile. Admins set join dates in User management."
-          checked={v.celebrationsEnabled}
-          disabled={disabled}
-          changed={changed("celebrationsEnabled")}
-          onChange={(on) => stage({ celebrationsEnabled: on })}
-        />
+        <div className="grid min-w-0 gap-3">
+          <StagedToggle
+            id="att-celebrations"
+            label="Show birthdays and work anniversaries this week"
+            hint="Off by default. A small strip on the Dashboard and the Team leave calendar, for the people each person can already see in the team view. Day and month only, never a year or an age; people can opt out on their Profile. Admins set join dates in User management."
+            checked={v.celebrationsEnabled}
+            disabled={disabled}
+            changed={changed("celebrationsEnabled")}
+            onChange={(on) => stage({ celebrationsEnabled: on })}
+          />
+          <StagedToggle
+            id="att-welcome-own"
+            label="Welcome people on their own day"
+            hint="The phone Home celebrates a person's own birthday or work anniversary, once on that day. Needs the switch above; people who opted out are left alone."
+            checked={v.ownDayWelcomeEnabled}
+            disabled={disabled}
+            changed={changed("ownDayWelcomeEnabled")}
+            onChange={(on) => stage({ ownDayWelcomeEnabled: on })}
+          />
+          <StagedToggle
+            id="att-welcome-holiday"
+            label="Welcome people on holidays"
+            hint="The phone Home greets people on a holiday of their own holiday calendar, with the design below. An optional holiday counts only for those who took it. Phone design only."
+            checked={v.holidayWelcomeEnabled}
+            disabled={disabled}
+            changed={changed("holidayWelcomeEnabled")}
+            onChange={(on) => stage({ holidayWelcomeEnabled: on })}
+          />
+          <WelcomeMomentsSettings readOnly={readOnly} />
+        </div>
       ))
     }
   ];

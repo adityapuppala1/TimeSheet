@@ -8,6 +8,7 @@ import { usePhoneFrame } from "../lib/phone-look";
 import type { HrMyLearning, HrMyLearningCourse } from "@timesheet/shared";
 import { HrProblem } from "../components/hiring/HrConflict";
 import { Load } from "../components/joining/joining-ui";
+import { TagFilter } from "../components/rich/TagFilter";
 import { useHrWrite } from "../components/joining/use-hr-write";
 import { download, ShareBar } from "../components/learning/LearnParts";
 import { HrField, HR_CARD_CLASS, HR_SELECT_CLASS } from "../components/people/hr-org-ui";
@@ -46,7 +47,7 @@ export function MyLearningPage() {
               {tabs.map(([key, label]) => <TabsTrigger key={key} value={key} className="min-h-[44px]">{label}</TabsTrigger>)}
             </HrTabsList>
             <TabsContent value="mine" className="mt-0 min-w-0"><Courses mine={mine} learner={learner} /></TabsContent>
-            {learner && <TabsContent value="catalogue" className="mt-0 min-w-0"><Catalogue /></TabsContent>}
+            {learner && <TabsContent value="catalogue" className="mt-0 min-w-0"><Catalogue tag={params.get("tag")} onClearTag={() => setParams({ tab: "catalogue" }, { replace: true })} /></TabsContent>}
             <TabsContent value="paths" className="mt-0 min-w-0"><Paths mine={mine} /></TabsContent>
             <TabsContent value="certificates" className="mt-0 min-w-0"><Certificates mine={mine} /></TabsContent>
           </Tabs>
@@ -133,16 +134,17 @@ function Suggestions({ mine }: Readonly<{ mine: HrMyLearning }>) {
   );
 }
 
-function Catalogue() {
+function Catalogue({ tag, onClearTag }: Readonly<{ tag: string | null; onClearTag: () => void }>) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [page, setPage] = useState(1);
   const term = useDebouncedValue(search.trim(), 250);
-  const query = { q: term || undefined, category: category || undefined, page: page > 1 ? String(page) : undefined };
+  const query = { q: term || undefined, category: category || undefined, tag: tag ?? undefined, page: page > 1 ? String(page) : undefined };
   const q = useQuery({ queryKey: [...HR_LEARNING_KEY, "catalogue", query], queryFn: () => hrLearningApi.catalogue(query), placeholderData: keepPreviousData, retry: false });
   const pages = q.data ? Math.max(1, Math.ceil(q.data.total / q.data.pageSize)) : 1;
   return (
     <div className="grid min-w-0 gap-4">
+      {tag !== null && <TagFilter tag={tag} onClear={onClearTag} />}
       <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <HrField label="Search">{(p) => <Input {...p} type="search" className="min-h-[44px]" maxLength={100} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />}</HrField>
         <HrField label="Category">
@@ -157,7 +159,7 @@ function Catalogue() {
       <Load q={q} fallback="The catalogue could not be loaded.">
         {(data) =>
           data.items.length === 0 ? (
-            <HrEmptyState title={term || category ? "No course matches" : "The catalogue is empty"} description={term || category ? "Try other words or another category." : "When HR opens courses to everybody, they show here."} />
+            <HrEmptyState title={term || category || tag ? "No course matches" : "The catalogue is empty"} description={term || category || tag ? "Try other words or another category, or remove the hashtag." : "When HR opens courses to everybody, they show here."} />
           ) : (
             <>
               <ul className={GRID}>

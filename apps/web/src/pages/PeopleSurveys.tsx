@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { hrSurveyAnsweredText, type HrSurveyRow, type HrSurveyView } from "@timesheet/shared";
 import { Load } from "../components/joining/joining-ui";
+import { TagFilter } from "../components/rich/TagFilter";
 import { HrEmptyState, HrPageHeader } from "../components/people/ui";
 import { SurveyDetail } from "../components/surveys/SurveyDetail";
 import { SurveyForm } from "../components/surveys/SurveyForm";
@@ -17,9 +18,10 @@ import { HR_SURVEYS_KEY, hrSurveysApi } from "../services/hr-surveys-api";
 export function PeopleSurveysPage() {
   const [params, setParams] = useSearchParams();
   const [form, setForm] = useState<HrSurveyView | "new" | null>(null);
-  const list = useQuery({ queryKey: [...HR_SURVEYS_KEY, "list"], queryFn: hrSurveysApi.list, retry: false });
+  const tag = params.get("tag") ?? undefined;
+  const list = useQuery({ queryKey: [...HR_SURVEYS_KEY, "list", tag ?? ""], queryFn: () => hrSurveysApi.list(tag), retry: false });
   const openId = params.get("id");
-  const open = (id: string | null) => setParams(id === null ? {} : { id }, { replace: true });
+  const open = (id: string | null) => setParams({ ...(tag && { tag }), ...(id !== null && { id }) }, { replace: true });
   return (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader
@@ -28,11 +30,15 @@ export function PeopleSurveysPage() {
         description="Up to ten questions, with or without names."
         actions={list.data?.can.write && <Button className="min-h-[44px]" onClick={() => setForm("new")}><Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />New survey</Button>}
       />
+      {tag && <TagFilter tag={tag} onClear={() => setParams({}, { replace: true })} />}
       <Load q={list} fallback="The surveys could not be loaded.">
-        {({ items }) => (items.length === 0 ? <HrEmptyState title="No surveys yet" description="Write the first one. It stays a draft until you publish it." /> : <Rows items={items} onOpen={open} />)}
+        {({ items }) => {
+          if (items.length > 0) return <Rows items={items} onOpen={open} />;
+          return tag ? <HrEmptyState title="No survey has this hashtag" description="Remove the filter to see all of them." /> : <HrEmptyState title="No surveys yet" description="Write the first one. It stays a draft until you publish it." />;
+        }}
       </Load>
       {openId && form === null && <SurveyDetail id={openId} onClose={() => open(null)} onEdit={setForm} />}
-      {form !== null && <SurveyForm item={form === "new" ? null : form} onClose={() => setForm(null)} onSaved={(s) => { setForm(null); open(s.id); }} />}
+      {form !== null && <SurveyForm item={form === "new" ? null : form} tagChoices={list.data?.items.flatMap((s) => s.tags)} onClose={() => setForm(null)} onSaved={(s) => { setForm(null); open(s.id); }} />}
     </div>
   );
 }

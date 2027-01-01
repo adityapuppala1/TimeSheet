@@ -139,7 +139,7 @@ describe("the chat page", () => {
     root = undefined;
     stop();
     expect(useBuddy.getState()).toMatchObject({ meId: "", list: [], windows: {}, views: {}, outbox: [] });
-    expect(useBuddyShell.getState()).toEqual({ private: null, unread: 0, mentions: 0, requests: 0, dockOpen: false });
+    expect(useBuddyShell.getState()).toEqual({ private: null, rulesLater: false, unread: 0, mentions: 0, requests: 0, dockOpen: false });
   });
 
   it("starts from nothing when another person signs in", async () => {

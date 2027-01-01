@@ -67,7 +67,7 @@ export function HrField({ label, required = false, error, help, children }: Read
 }
 
 /** A form inside an HrSheet with Cancel and a submit button. */
-export function HrSheetForm({ title, description, onClose, onSubmit, saving, problem, children, action = "Save" }: Readonly<{ title: string; description?: string; onClose: () => void; onSubmit: () => void; saving: boolean; problem: string | null; children: ReactNode; action?: string }>) {
+export function HrSheetForm({ title, description, onClose, onSubmit, saving, problem, children, action = "Save", hold }: Readonly<{ title: string; description?: string; onClose: () => void; onSubmit: () => void; saving: boolean; problem: string | null; children: ReactNode; action?: string; /** Saving waits for this, and the button says what. */ hold?: string }>) {
   const formId = useId();
   return (
     <HrSheet
@@ -78,7 +78,7 @@ export function HrSheetForm({ title, description, onClose, onSubmit, saving, pro
       footer={
         <>
           <Button type="button" variant="outline" className="min-h-[44px]" disabled={saving} onClick={onClose}>Cancel</Button>
-          <Button type="submit" form={formId} className="min-h-[44px]" disabled={saving}>{saving ? "Saving..." : action}</Button>
+          <Button type="submit" form={formId} className="min-h-[44px]" disabled={saving || hold !== undefined}>{saving ? "Saving..." : (hold ?? action)}</Button>
         </>
       }
     >

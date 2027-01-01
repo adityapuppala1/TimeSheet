@@ -6,7 +6,7 @@ import type { DeviceKeysView, DeviceKeyView } from "@timesheet/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Smartphone, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { addThisPhone, DEVICE_KEYS_QUERY, deviceKeyProblem, fingerOrFace, needsCodeNow, PHONE_KEY_QUERY, removePhone } from "../../lib/device-key";
+import { addThisPhone, DEVICE_KEYS_QUERY, deviceKeyProblem, fingerOrFace, needsCodeNow, PHONE_KEY_QUERY, removePhone, hasRoom } from "../../lib/device-key";
 import { formatDate } from "../../lib/format";
 import { hasPhoneKeys, phoneKey, type PhoneKeyState } from "../../lib/phone-key";
 import { runInBackground } from "../../lib/run-in-background";
@@ -24,6 +24,8 @@ export function useDeviceKeys() {
   const here = useQuery({ queryKey: PHONE_KEY_QUERY, queryFn: phoneKey.state, retry: false });
   return { list: list.data, here: here.data, show: Boolean(list.data) && (hasPhoneKeys() || (list.data?.keys.length ?? 0) > 0) };
 }
+
+const isHere = (here: PhoneKeyState | undefined, id: string) => Boolean(here?.keys.some((key) => key.keyId === id));
 
 function stateOf(item: DeviceKeyView): string {
   if (!item.works) return "Stopped, because the way you sign in has changed. Remove it, then add the phone again.";
@@ -51,12 +53,12 @@ function Phone({ item, isHere, onRemove, busy }: Readonly<{ item: DeviceKeyView;
 }
 
 function AddThisPhone({ needsCode }: Readonly<{ needsCode: boolean }>) {
-  const person = useAuthStore((s) => s.user?.name ?? "");
+  const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const add = useMutation({
-    mutationFn: () => addThisPhone({ password, code: code.trim() || undefined, person }),
+    mutationFn: () => addThisPhone({ password, code: code.trim() || undefined, person: { id: user?.id ?? "", name: user?.name ?? "", email: user?.email ?? "" } }),
     onSuccess: () => toast.success(`You can sign in with ${fingerOrFace()} now`),
     // The code is good once, also when the phone's question was closed.
     onSettled: () => {
@@ -94,10 +96,12 @@ function AddThisPhone({ needsCode }: Readonly<{ needsCode: boolean }>) {
 }
 
 function Adding({ list, here }: Readonly<{ list: DeviceKeysView; here: PhoneKeyState | undefined }>) {
-  if (!hasPhoneKeys() || !here || list.keys.some((key) => key.works && key.id === here.key?.keyId)) return null;
+  const person = useAuthStore((s) => s.user?.id ?? "");
+  if (!hasPhoneKeys() || !here || list.keys.some((key) => key.works && isHere(here, key.id))) return null;
   if (list.cantAdd) return <p className="text-sm text-muted-foreground">{list.cantAdd.message}</p>;
   if (here.available === "none-enrolled") return <p className="text-sm text-muted-foreground">Set up a fingerprint or face in your phone's settings first, then come back.</p>;
   if (here.available === "no") return <p className="text-sm text-muted-foreground">This phone has no fingerprint or face check that is strong enough for signing in.</p>;
+  if (here.many && !hasRoom(here, person)) return <p className="text-sm text-muted-foreground">This phone already has five accounts. Sign out and take one off under Edit on the sign-in page, then come back.</p>;
   return <AddThisPhone needsCode={list.needsCode} />;
 }
 
@@ -120,7 +124,7 @@ export function DeviceKeysPanel() {
       {list.keys.length > 0 && (
         <ul className="grid gap-2" aria-label="Phones that can sign you in">
           {list.keys.map((key) => (
-            <Phone key={key.id} item={key} isHere={key.id === here?.key?.keyId} busy={remove.isPending} onRemove={() => send(key.id)} />
+            <Phone key={key.id} item={key} isHere={isHere(here, key.id)} busy={remove.isPending} onRemove={() => send(key.id)} />
           ))}
         </ul>
       )}

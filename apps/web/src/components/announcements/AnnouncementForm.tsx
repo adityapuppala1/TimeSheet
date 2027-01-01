@@ -25,12 +25,16 @@ import { PlainText } from "./PlainText";
 import { SupportAiCard } from "../support/support-ui";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Textarea } from "../ui/textarea";
+import { RichComposer } from "../rich/RichComposer";
+import type { Rich } from "../rich/RichText";
+import { useAttachments } from "../rich/use-attachments";
 
 type Options = Awaited<ReturnType<typeof hrAnnouncementsApi.options>>;
 interface Props {
   item: HrAnnouncementView | null;
   aiHelp: boolean;
+  /** Hashtags used before, for suggestions. */
+  tagChoices?: readonly string[];
   onClose: () => void;
   onSaved: (a: HrAnnouncementView) => void;
 }
@@ -50,18 +54,21 @@ export function AnnouncementForm(props: Readonly<Props>) {
 const blank = (emailByDefault: boolean): HrAnnouncementInput => ({ title: "", body: "", audience: { kind: "ALL", ids: [] }, needsConfirm: false, sendEmail: emailByDefault, publishAt: null, expiresAt: null });
 const inputOf = (a: HrAnnouncementView): HrAnnouncementInput => ({ title: a.title, body: a.body, audience: { kind: a.audience.kind, ids: a.audience.ids }, needsConfirm: a.needsConfirm, sendEmail: a.sendEmail, publishAt: a.publishAt, expiresAt: a.expiresAt });
 
-function Form({ item, aiHelp, onClose, onSaved, options }: Readonly<Props & { options: Options }>) {
+function Form({ item, aiHelp, tagChoices = [], onClose, onSaved, options }: Readonly<Props & { options: Options }>) {
   const qc = useQueryClient();
   const [d, setD] = useState<HrAnnouncementInput>(() => (item ? inputOf(item) : blank(options.emailByDefault)));
   const [askAgain, setAskAgain] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const write = useHrWrite<HrAnnouncementView>("Could not save. Try again.");
+  const media = useAttachments("announcements", item?.media);
   const ids = { confirm: useId(), email: useId(), again: useId() };
   const set = (patch: Partial<HrAnnouncementInput>) => setD((now) => ({ ...now, ...patch }));
   const live = item?.state === "LIVE";
   const published = live || item?.state === "SCHEDULED";
   const submit = () => {
-    const parsed = hrAnnouncementInputSchema.safeParse(d);
+    const held = media.blocked();
+    if (held) return write.setProblem(held);
+    const parsed = hrAnnouncementInputSchema.safeParse({ ...d, media: media.value() });
     setErrors(parsed.success ? {} : fieldErrors(parsed.error.issues));
     if (!parsed.success) return write.setProblem("Check the marked fields.");
     write.run(
@@ -81,10 +88,18 @@ function Form({ item, aiHelp, onClose, onSaved, options }: Readonly<Props & { op
       saving={write.pending}
       problem={write.problem}
       action={published ? "Save" : "Save draft"}
+      hold={media.sending ? "Uploading..." : undefined}
     >
       <HrField label="Title" required error={errors.title}>{(p) => <Input {...p} className="min-h-[44px]" maxLength={HR_ANNOUNCEMENT_TITLE_MAX} value={d.title} onChange={(e) => set({ title: e.target.value })} />}</HrField>
-      <HrField label="Text" required error={errors.body} help="Line breaks stay. A web address becomes a link.">{(p) => <Textarea {...p} rows={9} maxLength={HR_ANNOUNCEMENT_BODY_MAX} value={d.body} onChange={(e) => set({ body: e.target.value })} />}</HrField>
-      {aiHelp && <Wording body={d.body} onUse={(body) => set({ body })} />}
+      <RichComposer
+        area="announcements"
+        media={media}
+        errors={errors}
+        textError={errors.body}
+        previewTitle={d.title}
+        text={{ value: d.body, onChange: (body) => set({ body }), label: "Text", required: true, help: "Line breaks stay. A web address becomes a link. @ names a person, # adds a hashtag.", rows: 9, maxLength: HR_ANNOUNCEMENT_BODY_MAX, saved: item?.people, tagChoices, mentionNote: d.audience.kind === "ALL" ? undefined : "only people in the audience are told. Saving checks this." }}
+      />
+      {aiHelp && <Wording body={d.body} rich={{ people: item?.people ?? [] }} onUse={(body) => set({ body })} />}
       <AudienceField value={d.audience} onChange={(audience) => set({ audience })} options={options} count={hrAnnouncementsApi.count} error={errors["audience.ids"]} />
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
         <HrField label="Publish on" error={errors.publishAt} help={live ? "It has started." : "Empty: when you press Publish."}>
@@ -102,7 +117,7 @@ function Form({ item, aiHelp, onClose, onSaved, options }: Readonly<Props & { op
 }
 
 /** Another wording of what stands in the field. Nothing changes until the person takes it over. */
-function Wording({ body, onUse }: Readonly<{ body: string; onUse: (text: string) => void }>) {
+function Wording({ body, rich, onUse }: Readonly<{ body: string; rich: Rich; onUse: (text: string) => void }>) {
   const [text, setText] = useState<string | null>(null);
   const ask = useHrWrite<string>("No other wording could be written. Try again.");
   const run = (tone: HrAnnouncementTone) => ask.run(() => hrAnnouncementsApi.reword(body.trim(), tone), setText);
@@ -123,7 +138,7 @@ function Wording({ body, onUse }: Readonly<{ body: string; onUse: (text: string)
     >
       <div aria-live="polite">
         {ask.pending && <p className="text-sm text-muted-foreground">Writing...</p>}
-        {text !== null && <PlainText text={text} />}
+        {text !== null && <PlainText text={text} rich={rich} />}
         {text === null && !ask.pending && <p className="text-sm text-muted-foreground">Write your text first. AI words it differently and adds nothing.</p>}
       </div>
       {ask.problem && <p role="alert" className="text-sm text-destructive">{ask.problem}</p>}

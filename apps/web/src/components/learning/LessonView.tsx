@@ -11,6 +11,7 @@ import { Load } from "../joining/joining-ui";
 import { useHrWrite } from "../joining/use-hr-write";
 import { HR_CARD_CLASS } from "../people/hr-org-ui";
 import { Button } from "../ui/button";
+import { MediaGallery } from "../rich/MediaGallery";
 import { DocumentViewer, linkedDocument, type ViewableDocument } from "../ui/document-viewer";
 import { toast } from "../ui/toaster";
 import { LessonText } from "./LearnParts";
@@ -66,7 +67,8 @@ function Body({ lesson, course, reopen }: Readonly<{ lesson: HrLearningLessonPag
       <h2 ref={heading} tabIndex={-1} className="focus-ring break-words rounded text-lg font-semibold">{lesson.title}</h2>
       {!theirs && <p className="text-sm text-muted-foreground">A preview from the catalogue. Nothing is recorded.</p>}
       {theirs && !running && <p className="text-sm text-muted-foreground">You have finished this course. You are looking at it again; nothing is recorded.</p>}
-      {lesson.kind === "TEXT" && lesson.body && <LessonText body={lesson.body} />}
+      <MediaGallery media={lesson.media} />
+      {lesson.kind === "TEXT" && lesson.body && <LessonText body={lesson.body} rich={{ people: lesson.people, tagHref: (tag) => `/app/learning?tab=catalogue&tag=${encodeURIComponent(tag)}` }} />}
       {lesson.kind === "VIDEO" && lesson.file && <VideoPlayer lessonId={lesson.id} src={fileUrl(lesson.file.url)!} title={lesson.title} start={lesson.positionSeconds} record={running} reopen={reopen} />}
       {lesson.kind === "DOCUMENT" && lesson.file && <DocumentLesson file={lesson.file} />}
       {lesson.kind === "LINK" && lesson.link && (

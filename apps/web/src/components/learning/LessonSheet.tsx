@@ -12,7 +12,9 @@ import { HrToggleRow } from "../people/HrSupportSettingsShared";
 import { Button } from "../ui/button";
 import { FileDropzone } from "../ui/file-dropzone";
 import { Input } from "../ui/input";
-import { Textarea } from "../ui/textarea";
+import { RichComposer } from "../rich/RichComposer";
+import { useAttachments } from "../rich/use-attachments";
+import { LessonText } from "./LearnParts";
 import { QuestionPicker } from "./QuestionPicker";
 
 const FILES: Partial<Record<HrLearningLessonKind, { kind: HrLearningFileKind; accept: Record<string, readonly string[]>; hint: string }>> = {
@@ -48,6 +50,7 @@ function useQuizDefaults(wanted: boolean): { passPercent: number; attempts: numb
 
 export function LessonSheet({ course, sectionId, lesson, onClose }: Readonly<{ course: HrLearningCourseEdit; sectionId: string; lesson: HrLearningLessonEdit | null; onClose: () => void }>) {
   const write = useCourseWrite(course);
+  const media = useAttachments("learning", lesson?.media);
   const defaults = useQuizDefaults(!lesson?.quiz);
   const [d, setD] = useState<Draft>({
     kind: lesson?.kind ?? "TEXT",
@@ -78,7 +81,7 @@ export function LessonSheet({ course, sectionId, lesson, onClose }: Readonly<{ c
   const current = lesson?.file && lesson.kind === d.kind ? lesson.file : null;
 
   const lessonOf = (fileId: string) => {
-    const base = { kind: d.kind, title: d.title, minutes: num(d.minutes), required: d.required };
+    const base = { kind: d.kind, title: d.title, minutes: num(d.minutes), required: d.required, media: media.value() };
     const preview = d.preview;
     switch (d.kind) {
       case "VIDEO":
@@ -96,6 +99,8 @@ export function LessonSheet({ course, sectionId, lesson, onClose }: Readonly<{ c
   };
   const submit = async () => {
     setRefused(null);
+    const held = media.blocked();
+    if (held) return write.setProblem(held);
     const chosen = upload ? files[0] : undefined;
     const known = chosen && uploaded?.file === chosen ? uploaded.view.id : (current?.id ?? "");
     // Checked before 25 MB are sent: a stand-in for the file that is still to come.
@@ -127,7 +132,7 @@ export function LessonSheet({ course, sectionId, lesson, onClose }: Readonly<{ c
   );
   const packagesOff = d.kind === "SCORM" ? course.packagesOff : null;
   return (
-    <HrSheetForm title={lesson ? "Edit the lesson" : "Add a lesson"} onClose={onClose} onSubmit={() => void submit()} saving={write.pending || sending} problem={refused ?? write.problem}>
+    <HrSheetForm title={lesson ? "Edit the lesson" : "Add a lesson"} onClose={onClose} onSubmit={() => void submit()} saving={write.pending || sending} hold={media.sending ? "Uploading..." : undefined} problem={refused ?? write.problem}>
       {write.conflict && <Button type="button" variant="outline" className="min-h-[44px] justify-self-start" onClick={write.reload}>Load the latest</Button>}
       <HrField label="Kind" required>
         {(p) => (
@@ -138,9 +143,16 @@ export function LessonSheet({ course, sectionId, lesson, onClose }: Readonly<{ c
       </HrField>
       <HrField label="Name" required error={errors.title}>{(p) => <Input {...p} className="min-h-[44px]" maxLength={150} value={d.title} onChange={(e) => set({ title: e.target.value })} />}</HrField>
       {whole("About how many minutes", d.minutes, "minutes", 600, "Optional.", (minutes) => set({ minutes }))}
-      {d.kind === "TEXT" && (
-        <HrField label="Text" required error={errors.body} help="# heading, - list, 1. numbered list, **bold**. No HTML.">{(p) => <Textarea {...p} rows={12} maxLength={HR_LEARNING_TEXT_MAX} value={d.body} onChange={(e) => set({ body: e.target.value })} />}</HrField>
-      )}
+      {/* Media stands above whatever the lesson is; only a text lesson has words for mentions and hashtags. */}
+      <RichComposer
+        area="learning"
+        media={media}
+        errors={errors}
+        textError={errors.body}
+        previewTitle={d.title}
+        renderText={(body, rich) => <LessonText body={body} rich={rich} />}
+        text={d.kind === "TEXT" ? { value: d.body, onChange: (body) => set({ body }), label: "Text", required: true, help: "# heading, - list, 1. numbered list, **bold**. @ names a person, #word is a hashtag. No HTML.", rows: 12, maxLength: HR_LEARNING_TEXT_MAX, saved: lesson?.people, tagChoices: course.sections.flatMap((s) => s.lessons).flatMap((l) => l.tags), mentionNote: "only people who have this course are told." } : undefined}
+      />
       {d.kind === "LINK" && <HrField label="Web address" required error={errors.link} help="Starts with https://.">{(p) => <Input {...p} type="url" inputMode="url" className="min-h-[44px]" maxLength={1000} value={d.link} onChange={(e) => set({ link: e.target.value })} />}</HrField>}
       {packagesOff && <p role="alert" className="rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm">{packagesOff}</p>}
       {upload && !packagesOff && (

@@ -3,7 +3,7 @@
  * WHEN: only while usePhoneFrame() says so, i.e. the workspace has the design on and the screen is below 1024px. Topbar and MobileNav
  * show their old selves otherwise. Movement, sheets and sizes are in phone-frame.css; what is in the menus is in lib/phone-nav.ts.
  */
-import { ArrowLeft, ChevronRight, Plus, Search, Sparkles } from "lucide-react";
+import { ArrowLeft, Search, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { activeTab, barePath, createItems, phoneTabs } from "../../lib/phone-nav";
@@ -14,11 +14,11 @@ import { cn } from "../../lib/utils";
 import { useAuthStore } from "../../store/auth";
 import { useAskPanel, useAskPanelOffered } from "../ContextualAiPanel";
 import { NotificationsBell } from "../NotificationsBell";
+import { CreateMenu } from "./CreateMenu";
 import { useShrunk } from "./move/use-shrunk";
 import { BrandMark, useVisibleNav } from "../Sidebar";
 import { BuddyNavMark } from "../buddy/BuddyShell";
 import { Button } from "../ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../ui/sheet";
 
 function useOpenPages(): ReadonlySet<string> {
   return new Set(useVisibleNav().map((item) => item.to));
@@ -104,38 +104,8 @@ export function PhoneTopbar({ onSearch }: Readonly<{ onSearch: () => void }>) {
 }
 
 /** The round button, or a plain one in the top bar as iPhones have it. */
-function CreateButton({ className, plain = false }: Readonly<{ className?: string; plain?: boolean }>) {
-  const items = createItems(useOpenPages());
-  const [open, setOpen] = useState(false);
-  if (items.length === 0) return null;
-  return (
-    <>
-      <Button variant={plain ? "ghost" : "default"} size="icon" className={className} onClick={() => setOpen(true)} aria-label="Create" aria-haspopup="dialog">
-        <Plus className="size-6!" />
-      </Button>
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="bottom" className="mx-auto max-w-lg overflow-y-auto">
-          <SheetHeader className="text-left">
-            <SheetTitle>Create</SheetTitle>
-            <SheetDescription className="sr-only">What you can start from here.</SheetDescription>
-          </SheetHeader>
-          <ul className="mt-2 divide-y divide-border">
-            {items.map((item) => (
-              <li key={item.label}>
-                <Link to={item.to} onClick={() => setOpen(false)} data-area={areaOf(item.to)} className="phone-row focus-ring">
-                  <span className="phone-row-icon">
-                    <item.icon />
-                  </span>
-                  <span className="min-w-0 flex-1 font-semibold">{item.label}</span>
-                  <ChevronRight aria-hidden="true" className="size-5 text-muted-foreground" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </SheetContent>
-      </Sheet>
-    </>
-  );
+function CreateButton(props: Readonly<{ className?: string; plain?: boolean }>) {
+  return <CreateMenu items={createItems(useOpenPages())} {...props} />;
 }
 
 /** While somebody types on a touch screen the keyboard needs the room. */

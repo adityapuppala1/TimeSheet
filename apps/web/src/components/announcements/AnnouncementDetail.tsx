@@ -16,6 +16,8 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toast } from "../ui/toaster";
 import { PlainText } from "./PlainText";
+import { MediaGallery } from "../rich/MediaGallery";
+import { NotTold } from "../rich/TagFilter";
 import { StateBadge } from "./StateBadge";
 
 export function AnnouncementDetail({ id, onClose, onEdit }: Readonly<{ id: string; onClose: () => void; onEdit: (a: HrAnnouncementView) => void }>) {
@@ -66,7 +68,9 @@ function Body({ a, onEdit, onClose }: Readonly<{ a: HrAnnouncementView; onEdit: 
         <StateBadge state={a.state} />
         {a.needsConfirm && <Badge variant="outline">Asks to confirm</Badge>}
       </div>
-      <PlainText text={a.body} />
+      <MediaGallery media={a.media} />
+      <PlainText text={a.body} rich={{ people: a.people, tagHref: (tag) => `/app/people/announcements?tag=${encodeURIComponent(tag)}` }} />
+      <NotTold people={a.people} />
       <Facts rows={[["For", a.audience.text], ["Written by", a.author], ["Shown from", a.publishAt ? longDateTime(a.publishAt) : "When it is published"], ["Shown until", a.expiresAt ? longDateTime(a.expiresAt) : "It is withdrawn"], ["Email", a.sendEmail ? "Yes" : "No"]]} />
       <div className="flex min-w-0 flex-wrap gap-2">
         {a.can.publish && <Button className="min-h-[44px]" disabled={write.pending} onClick={() => setAsked("publish")}>Publish</Button>}

@@ -23,7 +23,7 @@ import { runsByGroup, type TeamFiltersApi } from "../../lib/team-filters";
 import { TablePager } from "../UserBulkToolbar";
 import { GroupHeader } from "./TeamViews";
 import { TeamFilterBar } from "./TeamFilterBar";
-import { addDayKeys, mondayIndex, monthBounds, monthLabel, monthOf, shiftMonth, WEEKDAY_HEADERS, weekDays } from "../../lib/attendance-calendar";
+import { addDayKeys, mondayIndex, monthDays, monthLabel, monthOf, shiftMonth, WEEKDAY_HEADERS, weekDays } from "../../lib/attendance-calendar";
 import { cellFor, presenceOn, rollupPerson, rollupTeam, type Cell, type CellKind, type Lateness } from "../../lib/attendance-rollup";
 import { teamAttendanceCsv } from "../../lib/attendance-export";
 import { AUTO_CLOSED_LABEL, AUTO_CLOSED_TOOLTIP } from "../../lib/auto-punch-out";
@@ -102,11 +102,7 @@ export function TeamAttendanceCalendar({ lateness, filters }: Readonly<{ latenes
   const [span, setSpan] = useState<Span>("week");
   const [anchor, setAnchor] = useState(today);
   const days = useMemo(() => {
-    if (span === "week") return weekDays(anchor);
-    const { from, to } = monthBounds(monthOf(anchor));
-    const out: string[] = [];
-    for (let d = from; d <= to; d = addDayKeys(d, 1)) out.push(d);
-    return out;
+    return span === "week" ? weekDays(anchor) : monthDays(monthOf(anchor));
   }, [span, anchor]);
   const from = days[0];
   const to = days[days.length - 1];

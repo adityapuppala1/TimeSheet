@@ -48,6 +48,8 @@
   html[data-look="classic"][data-area]:not([data-area="home"], .dark) .phone-hero .phone-hero-button { background: #14203a; color: #fff; }
   /* A page without a head of its own: its colour comes down from the top bar and fades. */
   html[data-look="classic"][data-area]:not([data-area="home"], :has(.phone-hero)) .phone-top:not([data-scrolled]) { background: var(--wash); }
+  /* A reminder between the bar and the page lies in the same colour, not across it. */
+  html[data-look="classic"][data-area]:not([data-area="home"], :has(.phone-hero)) .phone-remind { background: var(--wash); }
   html[data-look="classic"][data-area]:not([data-area="home"], :has(.phone-hero)) .phone-body { background: linear-gradient(var(--wash), transparent) 0 0 / 100% 200px no-repeat; }
 
   /* Tiles. The ones that say good, late or refused keep the colour of that. */

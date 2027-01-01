@@ -5,6 +5,7 @@
 import { ArrowLeft, Info, Lock, MessageSquareText, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { useRulesAsked } from "../../../lib/buddy-shell";
 import { keyChanges, retry, showChat, usePrivate, type ChatRef, type KeptMessage, type KeyChanges, type PrivateChat as Chat } from "../../../lib/buddy/private";
 import { firstName } from "../../../lib/buddy/format";
 import { useOutage } from "../../../lib/buddy/outage";
@@ -16,6 +17,7 @@ import { cn } from "../../../lib/utils";
 import { Button } from "../../ui/button";
 import { BLOCK_TEXT } from "../BlockNotice";
 import { ChatList } from "../ChatList";
+import { RulesNotice } from "../ChatRules";
 import { NewChatSheet } from "../NewChatSheet";
 import { IconButton, PersonAvatar } from "../parts";
 import { useFillHeight } from "../use-fill-height";
@@ -116,6 +118,7 @@ function closedBecause(chat: Chat, switchedOff: boolean): string | null {
 
 function Conversation({ chat, onBack }: Readonly<{ chat: Chat; onBack?: () => void }>) {
   const { id, person } = chat.view;
+  const rulesFirst = useRulesAsked() !== null;
   const first = firstName(person.name);
   const switchedOff = usePrivate((s) => s.stopped || s.server?.mode === "STOPPED");
   const [comparing, setComparing] = useState(false);
@@ -181,9 +184,9 @@ function Conversation({ chat, onBack }: Readonly<{ chat: Chat; onBack?: () => vo
           <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> {first} hasn't set up Private chat yet. You can write once they have.
         </p>
       )}
-      {closed ? (
-        <ClosedBox>{closed}</ClosedBox>
-      ) : (
+      {closed && <ClosedBox>{closed}</ClosedBox>}
+      {!closed && rulesFirst && <RulesNotice />}
+      {!closed && !rulesFirst && (
         <TextBox chatId={id} userId={person.id} name={first} replyTo={replyTo} replyName={replyTo && replyTo.from !== person.id ? "yourself" : first} onDone={() => setReplyTo(null)} />
       )}
       <DeleteForBoth chatId={id} userId={person.id} name={first} message={removing} onClose={() => setRemoving(null)} />

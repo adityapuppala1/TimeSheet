@@ -6,6 +6,9 @@ import { useSearchParams } from "react-router";
 import type { HrMyAnnouncement, HrMyAnnouncements } from "@timesheet/shared";
 import { ReadBadge } from "../components/announcements/AnnouncementsCard";
 import { PlainText } from "../components/announcements/PlainText";
+import { MediaGallery } from "../components/rich/MediaGallery";
+import { TagFilter } from "../components/rich/TagFilter";
+import { Thumb } from "../components/rich/Thumb";
 import { Load } from "../components/joining/joining-ui";
 import { useHrWrite } from "../components/joining/use-hr-write";
 import { HrProblem } from "../components/hiring/HrConflict";
@@ -25,8 +28,12 @@ function summary(mine: HrMyAnnouncements | undefined): string {
 
 export function AnnouncementsPage() {
   const q = useQuery({ queryKey: HR_MY_ANNOUNCEMENTS_KEY, queryFn: hrAnnouncementsApi.mine, retry: false });
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const wanted = params.get("open");
+  const tag = params.get("tag");
+  const tagged = useQuery({ queryKey: [...HR_MY_ANNOUNCEMENTS_KEY, "tag", tag], queryFn: () => hrAnnouncementsApi.mineTagged(tag!), enabled: tag !== null, retry: false });
+  // Read and confirmed are kept with the whole list, so that is where the newest of each one is.
+  const shownOf = (all: HrMyAnnouncements) => (tag === null ? all.items : (tagged.data?.items ?? []).map((i) => all.items.find((a) => a.id === i.id) ?? i));
   return (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader title="Announcements" icon={Megaphone} description={summary(q.data)} />
@@ -35,13 +42,18 @@ export function AnnouncementsPage() {
           mine.items.length === 0 ? (
             <HrEmptyState title="There is no news" description="When HR publishes something for you, it shows here and on Home." />
           ) : (
-            <ul className="mx-auto grid w-full min-w-0 max-w-3xl gap-3">
-              {mine.items.map((item, i) => (
-                <li key={item.id} {...revealProps(i, "min-w-0")}>
-                  <Item item={item} startOpen={item.id === wanted} />
-                </li>
-              ))}
-            </ul>
+            <div className="mx-auto grid w-full min-w-0 max-w-3xl gap-3">
+              {tag !== null && <TagFilter tag={tag} onClear={() => setParams({}, { replace: true })} />}
+              {tag !== null && tagged.data?.items.length === 0 && <HrEmptyState title="No news with this hashtag" description="Remove the filter to see all of it." />}
+              {tag !== null && tagged.isError && <p role="alert" className="text-sm text-destructive">The filtered list could not be loaded.</p>}
+              <ul className="grid min-w-0 gap-3">
+                {shownOf(mine).map((item, i) => (
+                  <li key={item.id} {...revealProps(i, "min-w-0")}>
+                    <Item item={item} startOpen={item.id === wanted} />
+                  </li>
+                ))}
+              </ul>
+            </div>
           )
         }
       </Load>
@@ -69,7 +81,8 @@ function Item({ item, startOpen }: Readonly<{ item: HrMyAnnouncement; startOpen:
   return (
     <article ref={place} className={`${HR_CARD_CLASS} scroll-mt-20`}>
       <h2 className="min-w-0">
-        <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)} className="focus-ring flex min-h-[44px] w-full min-w-0 items-center gap-3 rounded text-left">
+        <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)} className="focus-ring flex min-h-[48px] w-full min-w-0 items-center gap-3 rounded text-left">
+          {!open && <Thumb media={item.media} />}
           <span className="grid min-w-0 flex-1 gap-0.5">
             <span className={`break-words text-base ${item.read ? "font-medium" : "font-semibold"}`}>{item.title}</span>
             <span className="text-xs font-normal text-muted-foreground">{longDateTime(item.publishedAt)}</span>
@@ -79,7 +92,8 @@ function Item({ item, startOpen }: Readonly<{ item: HrMyAnnouncement; startOpen:
         </button>
       </h2>
       <div id={bodyId} hidden={!open} className="grid min-w-0 gap-3">
-        <PlainText text={item.body} />
+        {open && <MediaGallery media={item.media} />}
+        <PlainText text={item.body} rich={{ people: item.people, tagHref: (t) => `/app/announcements?tag=${encodeURIComponent(t)}` }} />
         {item.expiresAt && <p className="text-xs text-muted-foreground">{`Shown until ${longDateTime(item.expiresAt)}`}</p>}
         {waits && (
           <div className="grid min-w-0 gap-2 border-t border-border pt-3">

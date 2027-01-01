@@ -1,5 +1,6 @@
 /** WHAT: what a festival hangs in the sun's band. Loaded only on such a day. */
 import type { Festival } from "./sky";
+import "./festival.css";
 
 const LANTERNS = ["#ff7a45", "#e0457b", "#ffb224"];
 const PUFFS = ["#ff4f81", "#ffc233", "#3fb8c5", "#7a55d6", "#33b27a"];

@@ -1,0 +1,135 @@
+/* The person's own day on the phone Home (MyDayStage.tsx). Only opacity and transform move, and everything comes to rest. */
+@media screen {
+  .md { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 6px 0 14px; text-align: center; color: var(--hero-ink); }
+  .md-scene { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; width: 100%; max-width: 380px; height: 200px; }
+  .md-bunting { position: absolute; top: 0; left: -16px; width: calc(100% + 32px); height: 52px; overflow: visible; }
+  .md-art { width: 100%; height: 174px; overflow: visible; }
+  .md-figure { font-family: var(--look-heading), sans-serif; font-weight: 800; }
+  .md-flame { transform-box: fill-box; transform-origin: 50% 100%; }
+  .md-glow { opacity: 0.6; }
+  .md-smoke { opacity: 0; }
+  .md-art[data-out] .md-flame, .md-art[data-out] .md-glow { opacity: 0; }
+  .md-star { fill: color-mix(in srgb, currentColor 28%, transparent); transform-box: fill-box; transform-origin: center; }
+  .md-art[data-lit] .md-star { fill: #ffd84d; stroke: #b98200; stroke-width: 1.5; }
+
+  .md-line { max-width: 34ch; font-size: 15px; font-weight: 700; line-height: 1.35; text-wrap: balance; overflow-wrap: anywhere; }
+  .b-sky-mid .md-line { color: var(--hero-ink); }
+  .md .md-blow { min-height: 48px; padding: 0 22px; border-radius: 24px; background: #fff; color: #14203a; font-size: 15px; font-weight: 700; box-shadow: 0 3px 0 rgb(0 0 0 / 0.16); }
+  .md-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .md-actions:empty { display: none; }
+  .md .md-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 16px; border-radius: 24px; background: rgb(255 255 255 / 0.16); border: 1px solid color-mix(in srgb, currentColor 30%, transparent); font-size: 14px; font-weight: 700; color: var(--hero-ink); }
+  .b-sky[data-light] .md .md-chip { background: rgb(255 255 255 / 0.55); }
+  .md-chip svg { width: 16px; height: 16px; }
+
+  .md-face { width: 30px; height: 30px; flex: none; color: #14203a; font-size: 11px; font-weight: 700; }
+  .md-face [data-slot="avatar-fallback"], .md-face > span { background: #cdbcff; color: #14203a; }
+  .md-faces { display: inline-flex; align-items: center; justify-content: center; }
+  .md-faces > * + * { margin-left: -4px; }
+  .md-faces .md-face { box-shadow: 0 0 0 2px #fffdf6; }
+  .md-faces b { min-width: 30px; font-size: 12px; }
+  .md-chip .md-face { width: 24px; height: 24px; font-size: 9.5px; }
+
+  /* Balloons and lanterns */
+  .md-balloons { position: absolute; inset: 0; }
+  .md-balloon { position: absolute; width: 64px; height: 110px; border-radius: 32px; touch-action: manipulation; color: var(--hero-ink); }
+  .md-balloon > span { position: relative; display: block; width: 64px; height: 102px; }
+  .md-balloon svg { width: 100%; height: 100%; overflow: visible; }
+  .md-balloon-face { position: absolute; left: 50%; top: 38px; display: grid; place-items: center; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: #fff; color: #c13f52; box-shadow: 0 0 0 2px #fff; }
+  .md-balloon-face .md-face { width: 34px; height: 34px; }
+  .md-balloon-face svg { width: 18px; height: 18px; }
+  .md-balloon[data-open] { opacity: 0.35; }
+  .md-wish { position: absolute; z-index: 5; left: 8px; right: 8px; top: 62px; display: flex; align-items: flex-start; gap: 11px; padding: 12px 6px 12px 14px; border-radius: 18px; background: #fff; color: #14203a; text-align: left; box-shadow: 0 12px 28px rgb(30 10 30 / 0.28); max-height: 150px; overflow-y: auto; }
+  .md-wish p { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+  .b-sky-mid .md-wish p, .b-sky-mid .md-wish span { color: #14203a; font-weight: 400; }
+  .md-wish b, .md-list b { display: block; font-weight: 700; }
+  .md-wish span, .md-list span { white-space: pre-line; }
+  .md-wish > button { flex: none; display: grid; place-items: center; width: 48px; height: 48px; margin: -10px 0; border-radius: 50%; }
+  .md-wish > button svg { width: 18px; height: 18px; }
+  .md-wish-heart { flex: none; color: #c13f52; }
+  .md-list { display: grid; gap: 12px; max-height: 50dvh; overflow-y: auto; }
+  .md-list li { display: flex; gap: 11px; font-size: 14px; line-height: 1.4; }
+  .md-list p { min-width: 0; overflow-wrap: anywhere; }
+  [data-phone-sheet] .md-all { display: flex; align-items: center; justify-content: center; min-height: 48px; font-weight: 700; color: hsl(var(--primary)); }
+
+  /* The card, pinned */
+  .md-mini { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 200px; min-height: 190px; margin-bottom: 8px; padding: 14px 12px; border-radius: 14px; background: #fffdf6; color: #14203a; box-shadow: 0 10px 24px rgb(30 10 10 / 0.25); transform: rotate(-3deg); }
+  .md-mini b { font-family: var(--look-heading), sans-serif; font-size: 21px; line-height: 1.1; }
+  .md-bloom { width: 86px; height: 76px; flex: none; }
+
+  /* The name written large, with the globe */
+  .md-written { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 100%; }
+  .md-written p { max-width: 100%; font-family: var(--look-heading), sans-serif; font-size: 58px; font-weight: 800; line-height: 1.05; color: var(--hero-ink); overflow-wrap: anywhere; }
+  .md-written p[data-long] { font-size: 34px; }
+  .md-written p[data-long="more"] { font-size: 22px; }
+  .md-written small { display: block; font-size: 20px; font-weight: 700; }
+  .md-globe { width: 100px; height: 100px; flex: none; }
+  .md-orbit { transform-box: view-box; transform-origin: 60px 60px; }
+
+  .md-burst { position: absolute; inset: -110px -16px -60px; z-index: 4; pointer-events: none; }
+  .md-burst .cele-burst, .md-over-burst .cele-burst { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+  .md-holiday { font-weight: 600; }
+  .md-holiday-room { position: absolute; inset: 0; display: grid; align-items: center; }
+
+  /* Over the whole screen */
+  .md-over { position: fixed; inset: 0; z-index: 60; overflow: hidden; outline: none; background: var(--md-cover); color: #fff; }
+  .md-over .md-skip { position: absolute; z-index: 5; top: calc(env(safe-area-inset-top, 0px) + 10px); right: 10px; min-width: 64px; min-height: 48px; padding: 0 18px; border-radius: 24px; background: rgb(255 255 255 / 0.9); color: #14203a; font-weight: 700; font-size: 14px; }
+  .md-envelope-room { position: absolute; inset: 0; display: grid; place-items: center; }
+  .md-envelope-room[data-detail="0"] { background-image: radial-gradient(rgb(255 255 255 / 0.12) 2px, transparent 3px); background-size: 26px 26px; }
+  .md-envelope-room[data-detail="1"] { background-image: repeating-linear-gradient(45deg, rgb(255 255 255 / 0.07) 0 10px, transparent 10px 26px); }
+  .md-envelope { position: relative; width: 250px; height: 166px; margin-top: 150px; border-radius: 12px; color: #14203a; }
+  .md-envelope > svg { position: absolute; inset: 0; width: 250px; height: 166px; overflow: visible; }
+  .md-envelope-front { z-index: 2; pointer-events: none; }
+  .md-flap { transform-origin: 125px 0; }
+  .md-gcard { position: absolute; left: 12px; top: 10px; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 226px; height: 300px; padding: 16px 14px; border-radius: 14px; background: #fffdf6; text-align: center; clip-path: inset(0 0 156px 0 round 14px); }
+  .md-gcard b { font-family: var(--look-heading), sans-serif; font-size: 22px; font-weight: 800; line-height: 1.1; overflow-wrap: anywhere; max-width: 100%; }
+  .md-gcard-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; font-size: 12.5px; line-height: 1.4; }
+  .md-gcard .md-faces { margin-top: auto; }
+  .md-envelope[data-opened] .md-flap { transform: scaleY(-1); }
+  .md-envelope[data-opened] .md-envelope-front { z-index: 0; }
+  .md-envelope[data-opened] .md-gcard { z-index: 3; transform: translateY(-212px) scale(1.18); clip-path: inset(-20px); }
+  .md-hint { position: absolute; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 36px); text-align: center; font-weight: 700; }
+  .md-over-burst { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+  .md-night { position: absolute; inset: 0; background: linear-gradient(#070d22, #15234f 70%, #2b3a72); }
+  .md-skyline { position: absolute; inset: auto 0 0; width: 100%; height: 150px; }
+  .md-fireworks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .md-told { position: absolute; left: 24px; right: 24px; top: 54%; display: grid; gap: 6px; text-align: center; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+  .md-told b { font-size: 19px; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .md[data-moving] .md-drop { transform-box: fill-box; transform-origin: 50% 100%; animation: md-drop 0.75s cubic-bezier(0.3, 1.5, 0.5, 1) both; }
+  .md[data-moving] .md-bunting { animation: md-hang 0.7s 0.15s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .md[data-moving] .md-flame { animation: md-flame 0.5s 10 alternate ease-in-out; }
+  .md[data-moving] .md-glow { animation: md-glow 1.25s 4 alternate; }
+  .md[data-moving] .md-art[data-out] .md-flame, .md[data-moving] .md-art[data-out] .md-glow { animation: none; transition: opacity 0.2s; }
+  .md[data-moving] .md-art[data-out] .md-drop { animation: none; }
+  .md[data-moving] .md-art[data-out] .md-smoke { animation: md-smoke 1.6s ease-out; }
+  .md[data-moving] .md-art[data-lit] .md-drop { animation: none; }
+  .md[data-moving] .md-art[data-lit] .md-star { animation: md-pop 0.45s calc(var(--i) * 0.22s) cubic-bezier(0.3, 1.6, 0.5, 1) both; }
+  .md-balloon[data-rise] { animation: md-up 1.5s calc(var(--i) * 0.13s) cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+  .md-balloon[data-rise] > span { animation: md-sway 1.7s calc(var(--i) * -0.4s) 4 alternate ease-in-out; }
+  .md[data-moving] .md-mini { animation: md-land 0.6s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .md[data-moving] .md-written { animation: md-land-flat 0.7s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .md[data-moving] .md-orbit { animation: md-orbit 4s linear; }
+  .md-wish { animation: md-in 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+  .md-over { animation: md-fade 0.35s both; }
+  .md-envelope { animation: md-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .md-flap { transition: transform 0.5s; }
+  .md-gcard { transition: transform 0.9s 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+  .md-envelope[data-opened] .md-envelope-front { transition: z-index 0s 0.5s; }
+  .md-told { animation: md-fade 0.6s 2.1s both; }
+}
+@keyframes md-drop { from { transform: translateY(-200px) scale(0.9, 1.1); } 55% { transform: none; } 70% { transform: scale(1.07, 0.92); } }
+@keyframes md-hang { from { transform: translateY(-70px); opacity: 0; } }
+@keyframes md-flame { from { transform: scale(1) rotate(-4deg); } to { transform: scale(0.86, 1.14) rotate(5deg); } }
+@keyframes md-glow { from { opacity: 0.6; } to { opacity: 0.95; } }
+@keyframes md-smoke { 20% { opacity: 0.8; } to { opacity: 0; transform: translateY(-38px); } }
+@keyframes md-pop { from { transform: scale(0.3); fill: transparent; } }
+@keyframes md-up { from { transform: translateY(520px); } }
+@keyframes md-sway { from { transform: translate(-3px, 3px) rotate(-2deg); } to { transform: translate(3px, -4px) rotate(3deg); } }
+@keyframes md-land { from { transform: translateY(-40px) rotate(6deg) scale(1.15); opacity: 0; } }
+@keyframes md-land-flat { from { transform: scale(0.85); opacity: 0; } }
+@keyframes md-orbit { to { transform: rotate(360deg); } }
+@keyframes md-in { from { transform: scale(0.85); opacity: 0; } }
+@keyframes md-fade { from { opacity: 0; } }
+@keyframes md-rise { from { transform: translateY(400px) rotate(-9deg); } }

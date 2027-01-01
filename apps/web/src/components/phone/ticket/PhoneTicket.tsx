@@ -26,6 +26,7 @@ import { safeHtml } from "../../../lib/safe-html";
 import type { TicketDetail, TicketLabelRow } from "../../../services/api";
 import { useAuthStore } from "../../../store/auth";
 import { IfModule } from "../../access/IfModule";
+import { useModuleAllowed } from "../../../lib/module-access";
 import { ProofingPanel } from "../../ProofingPanel";
 import { TicketApprovalsPanel } from "../../TicketApprovalsPanel";
 import { TicketCustomFields } from "../../TicketCustomFields";
@@ -272,6 +273,7 @@ function Labels({ view, ticket }: Readonly<{ view: TicketView; ticket: TicketDet
 /** What is looked at now and then: each folded, and read only when it is opened. */
 function More({ view, ticket }: Readonly<{ view: TicketView; ticket: TicketDetail }>) {
   const user = useAuthStore((s) => s.user);
+  const documentsShown = useModuleAllowed("planning.requirements") ? ticket.documents.length : 0;
   const canManage = Boolean(user?.permissions.includes(permissions.TICKETS_MANAGE));
   return (
     <div className="phone-section">
@@ -288,7 +290,7 @@ function More({ view, ticket }: Readonly<{ view: TicketView; ticket: TicketDetai
             <TicketCustomFields ticketId={ticket.id} ticketType={ticket.type} canEdit={view.canWork} drafts={view.drafts} />
           </div>
         </Fold>
-        <Fold title="Linked" count={ticket.links.length + ticket.documents.length} open={Boolean(view.drafts.values.link.targetKey || view.drafts.values.document)}>
+        <Fold title="Linked" count={ticket.links.length + documentsShown} open={Boolean(view.drafts.values.link.targetKey || view.drafts.values.document)}>
           <LinksPanel ticketId={ticket.id} links={ticket.links} onChanged={view.onChanged} onOpenTicket={view.onOpenTicket} drafts={view.drafts} />
           <RelatedDocumentsPanel ticketId={ticket.id} documents={ticket.documents} onChanged={view.onChanged} drafts={view.drafts} />
         </Fold>

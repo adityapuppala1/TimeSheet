@@ -1,25 +1,25 @@
 /** The weather in words. The chip shows only a picture and a figure, so these are what a screen reader says. */
-import type { OfficeWeather, WeatherCode, WeatherNote } from "@timesheet/shared";
+import type { LocalWeather, WeatherCode, WeatherNote } from "@timesheet/shared";
+import { clockIn } from "./readings";
 
 const WORDS: Readonly<Record<WeatherCode, string>> = { clear: "clear", cloud: "cloudy", rain: "rain", fog: "fog", heat: "very hot", snow: "snow", storm: "storm" };
 
-/** An hour of the forecast stands for two hours at most: after that it is no longer "now". */
-export const stillNow = (weather: OfficeWeather, now: number): boolean => now - Date.parse(weather.at) < 2 * 3_600_000;
+/** "Rain", "Very hot": the word beside the figure. */
+export const weatherWord = (code: WeatherCode): string => WORDS[code].charAt(0).toUpperCase() + WORDS[code].slice(1);
 
-export const weatherLabel = ({ code, temperature }: OfficeWeather, here: boolean): string => `Weather ${here ? "where you are" : "at your office"}: ${WORDS[code]}, ${temperature} degrees`;
+/** Figures stand for two hours at most: after that it is no longer "now". */
+export const stillNow = (weather: LocalWeather, now: number): boolean => now - Date.parse(weather.at) < 2 * 3_600_000;
 
-/** The person's own clock, as on the rest of Home. */
-function timeIn(iso: string, timeZone: string | null | undefined): string {
-  const time = (zone?: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: zone });
-  try {
-    return time(timeZone ?? undefined);
-  } catch {
-    return time();
-  }
+export function weatherLabel({ code, temperature, place, approx }: LocalWeather): string {
+  const city = place ? ` in ${place.city}` : "";
+  const roughly = approx ? ", approximate place" : "";
+  return `Weather where you are${city}: ${WORDS[code]}, ${temperature} degrees${roughly}`;
 }
 
 export function noteText(note: WeatherNote, timeZone: string | null | undefined, now: number): string {
-  const at = timeIn(note.at, timeZone);
+  // The end of the shift on the shift's clock; the weather's own times on the clock of where the person is.
+  const shift = note.kind === "RAIN_AT_END" || note.kind === "SNOW_AT_END";
+  const at = clockIn(note.at, shift ? timeZone : undefined);
   const ahead = Date.parse(note.at) > now;
   switch (note.kind) {
     case "RAIN_AT_END":

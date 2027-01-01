@@ -684,22 +684,22 @@ export function PracticeUpdatePage() {
           <CardDescription>Leave both blank for the last complete week (Monday to Sunday).</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-end gap-2.5">
-          <div className="grid gap-1.5">
+          <div className="grid w-full gap-1.5 sm:w-auto">
             <Label htmlFor="practice-from">From</Label>
             <Input
               id="practice-from"
               type="date"
-              className="w-44"
+              className="w-full sm:w-44"
               value={period?.from ?? ""}
               onChange={(event) => setPeriod({ from: event.target.value, to: period?.to ?? event.target.value })}
             />
           </div>
-          <div className="grid gap-1.5">
+          <div className="grid w-full gap-1.5 sm:w-auto">
             <Label htmlFor="practice-to">To</Label>
             <Input
               id="practice-to"
               type="date"
-              className="w-44"
+              className="w-full sm:w-44"
               value={period?.to ?? ""}
               onChange={(event) => setPeriod({ from: period?.from ?? event.target.value, to: event.target.value })}
             />

@@ -164,7 +164,8 @@ export function CelebrationsStrip() {
 
 export function CelebrationsProfileCard() {
   const qc = useQueryClient();
-  const mine = useQuery({ queryKey: ["attendance", "celebrations", "me"], queryFn: celebrationsApi.mine, retry: false });
+  const allowed = useModuleAllowed("celebrations");
+  const mine = useQuery({ queryKey: ["attendance", "celebrations", "me"], queryFn: celebrationsApi.mine, enabled: allowed, retry: false });
   const [dob, setDob] = useState("");
   // While People (HR) is on, the date of birth changes only through an approved request (plan 2 D9).
   // Until the status is known the field stays locked, so no one edits a date the module will then refuse.

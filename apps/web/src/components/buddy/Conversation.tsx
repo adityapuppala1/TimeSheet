@@ -2,6 +2,7 @@
 import { ArrowLeft, CircleAlert, Images, Info, Maximize2, Search, X } from "lucide-react";
 import { useState } from "react";
 import type { BuddyMessageView } from "@timesheet/shared";
+import { useRulesAsked } from "../../lib/buddy-shell";
 import { pin, react } from "../../lib/buddy/engine";
 import { sayError } from "../../lib/buddy/errors";
 import { firstName, nameOf } from "../../lib/buddy/format";
@@ -14,6 +15,7 @@ import { usePhoneFrame } from "../../lib/phone-look";
 import { SummaryPanel } from "./ai/SummaryPanel";
 import { useSummary } from "./ai/use-summary";
 import { BlockNotice } from "./BlockNotice";
+import { RulesNotice } from "./ChatRules";
 import { Composer } from "./Composer";
 import { DeleteMessage } from "./DeleteMessage";
 import { DropZone } from "./files/AttachTray";
@@ -79,6 +81,7 @@ export function Conversation({ chatId, onBack, onDetails, detailsOpen, onSearch,
   const missing = useBuddy((s) => s.missing[chatId]);
   const people = useBuddy((s) => s.people);
   const writable = useBuddy((s) => Boolean(s.status?.available));
+  const rulesFirst = useRulesAsked() !== null;
   const presence = usePresenceWords(view?.otherId);
   // Only when everybody in it is asked about, else it would be too few.
   const onlineCount = useBuddy((s) => (view && view.memberIds.length === view.memberCount ? view.memberIds.filter((id) => id !== s.meId && s.online.has(id)).length : 0));
@@ -165,7 +168,8 @@ export function Conversation({ chatId, onBack, onDetails, detailsOpen, onSearch,
           <TypingLine chatId={chatId} />
           {view && !writable && <p className="border-t border-border bg-muted/50 p-3 text-center text-sm">Messages can't be sent at the moment.</p>}
           {view && writable && view.sendBlock && <BlockNotice view={view} />}
-          {view && writable && !view.sendBlock && (
+          {view && writable && !view.sendBlock && rulesFirst && <RulesNotice />}
+          {view && writable && !view.sendBlock && !rulesFirst && (
             <Composer key={`${chatId}:${editing?.seq ?? "new"}`} chatId={chatId} placeholder={`Message ${view.name}`} replyTo={replyTo} editing={editing} onDone={done} />
           )}
         </div>

@@ -8,6 +8,7 @@ import { useHrmsStatus } from "../../lib/use-hrms";
 import { longDate } from "../../lib/local-moment";
 import { HR_MY_ANNOUNCEMENTS_KEY, hrAnnouncementsApi } from "../../services/hr-announcements-api";
 import { Badge } from "../ui/badge";
+import { Thumb } from "../rich/Thumb";
 
 const SHOWN = 3;
 const waits = (a: HrMyAnnouncement) => !a.read || (a.needsConfirm && a.confirmedAt === null);
@@ -32,6 +33,7 @@ export function AnnouncementsCard() {
         {waiting.slice(0, SHOWN).map((a) => (
           <li key={a.id} className="min-w-0">
             <Link to={`/app/announcements?open=${a.id}`} className="focus-ring flex min-h-[44px] min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded py-2 hover:underline">
+              <Thumb media={a.media} />
               <span className="min-w-0 flex-1 basis-40 break-words text-sm font-medium">{a.title}</span>
               <span className="flex items-center gap-2 text-xs text-muted-foreground">{longDate(a.publishedAt)}<ReadBadge item={a} /></span>
             </Link>

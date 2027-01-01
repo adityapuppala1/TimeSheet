@@ -7,13 +7,16 @@ upstream buddy_stream {
 
 # The usual log, without the chat and person numbers of Buddy Chat: with the times beside them, they would show
 # who talks to whom. The page address a browser sends along (the referer) holds them too.
+# The same for surveys: an address and a time beside one survey would show who answered an anonymous one.
 map $request_uri $logged_uri {
   default $request_uri;
   "~^(?<buddy_page>/(api/buddy|app/chat)[^/?]*)." $buddy_page/:private;
+  "~^(?<survey_page>/(api/hr/surveys|app/surveys|app/people/surveys)[^/?]*)." $survey_page/:private;
 }
 map $http_referer $logged_referer {
   default $http_referer;
   "~^(?<buddy_site>https?://[^/]+/app/chat[^/?]*)." $buddy_site/:private;
+  "~^(?<survey_site>https?://[^/]+/app/(people/)?surveys[^/?]*)." $survey_site/:private;
 }
 log_format without_chats '$remote_addr - $remote_user [$time_local] "$request_method $logged_uri $server_protocol" '
                          '$status $body_bytes_sent "$logged_referer" "$http_user_agent" "$http_x_forwarded_for"';
@@ -93,6 +96,22 @@ server {
     proxy_read_timeout 5m;
   }
 
+  # A picture or video for an announcement, a survey or a lesson: one file of at most 100 MB. Passed on as it comes, so this nginx writes none of it to its disk
+  # (a proxy in front may: docs/DEPLOYMENT.md, "Pictures and videos"), and the API answers only after the virus scan, which takes longer than nginx's usual minute for a long video.
+  location ~ ^/api/hr/(?:announcements|surveys|learning)/media$ {
+    proxy_pass http://${API_UPSTREAM};
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 101m;
+    proxy_request_buffering off;
+    proxy_send_timeout 5m;
+    proxy_read_timeout 5m;
+  }
+
   location /uploads/ {
     proxy_pass http://${API_UPSTREAM}/uploads/;
     proxy_set_header Host $host;
@@ -151,6 +170,9 @@ server {
     # they load a blob: URL in an <iframe>. Without it default-src applies and the browser shows a
     # broken-page icon instead of the PDF. The Vite dev server sends no CSP, so it only shows here.
     #
+    # frame-src https://www.youtube-nocookie.com is the player of a YouTube video in an announcement, a survey or a lesson.
+    # The page loads it only after a tap, and frame-src is the only place it is allowed in: no script, no picture, no request.
+    #
     # connect-src is templated because a SPLIT deployment (SPA on a CDN, API on its own
     # hostname — see VITE_API_URL in apps/web/Dockerfile) talks cross-origin, and a hardcoded
     # 'self' would break exactly that topology while looking correct in every other one. Empty
@@ -167,7 +189,7 @@ server {
     # (see APP_BASE_URL="auto" in config/env.ts), and that directive would rewrite every request
     # on such a box to https and break it. HSTS belongs on the TLS terminator instead — see
     # deploy/caddy/Caddyfile.domain.
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${CSP_IMG_SRC}; font-src 'self' data:; connect-src 'self' ${CSP_CONNECT_SRC}; worker-src 'self' blob:; media-src 'self' blob: ${CSP_CONNECT_SRC}; frame-src 'self' blob: ${LEARNING_SCORM_ORIGIN}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${CSP_IMG_SRC}; font-src 'self' data:; connect-src 'self' ${CSP_CONNECT_SRC}; worker-src 'self' blob:; media-src 'self' blob: ${CSP_CONNECT_SRC}; frame-src 'self' blob: https://www.youtube-nocookie.com ${LEARNING_SCORM_ORIGIN}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
     add_header X-Frame-Options "DENY" always;
 
     # The SPA serves user-supplied filenames nowhere, but it does serve a JS bundle — and a

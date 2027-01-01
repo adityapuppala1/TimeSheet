@@ -1,0 +1,58 @@
+/* The details of the weather (WeatherDetails.tsx). Loaded with them. Movement: transform and opacity only, for under five seconds. */
+.wxd { display: grid; min-width: 0; gap: 14px; margin-top: 12px; }
+.wxd > * { min-width: 0; }
+
+/* Every sky carries white words. */
+.wxd-stage { position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: flex-end; min-height: 180px; padding: 16px; border-radius: 16px; background: linear-gradient(#1459ab, #1d6cbd); color: #fff; }
+.wxd-stage[data-code="cloud"] { background: linear-gradient(#425b76, #526c86); }
+.wxd-stage[data-code="rain"] { background: linear-gradient(#263d55, #3b5870); }
+.wxd-stage[data-code="storm"] { background: linear-gradient(#1c2238, #373c59); }
+.wxd-stage[data-code="fog"] { background: linear-gradient(#4a5a66, #5c6d79); }
+.wxd-stage[data-code="snow"] { background: linear-gradient(#37597c, #4c6f93); }
+.wxd-stage[data-code="heat"] { background: linear-gradient(#8e3210, #a8460e); }
+.wxd-stage[data-night]:is([data-code="clear"], [data-code="cloud"], [data-code="heat"]) { background: linear-gradient(#0b1330, #24315e); }
+.wxd-art { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+/* The clouds keep to the right of the big figure. */
+.wxd-art .wx-cloud { margin: -40px 0 0 34%; }
+.wxd-art .wx-fall { top: 44px; }
+.wxd-art .wx-fog, .wxd-art .wx-heat { margin-top: -30px; }
+.wxd-sun { position: absolute; top: 28px; right: 36px; width: 56px; height: 56px; border-radius: 50%; background: #ffd75e; box-shadow: 0 0 0 14px rgb(255 215 94 / 0.25), 0 0 0 32px rgb(255 215 94 / 0.1); }
+.wxd-stage[data-night] .wxd-sun { width: 44px; height: 44px; background: #fdf6e0; box-shadow: 0 0 0 12px rgb(253 246 224 / 0.14), 0 0 0 26px rgb(253 246 224 / 0.06); }
+.wxd-stars { position: absolute; inset: 0; background-image: radial-gradient(circle at 22px 26px, #fff 1.4px, transparent 2px), radial-gradient(circle at 96px 70px, #fff 1px, transparent 1.6px), radial-gradient(circle at 150px 18px, #fff 1.8px, transparent 2.4px), radial-gradient(circle at 58px 112px, #fff 1px, transparent 1.6px); background-size: 180px 130px; opacity: 0.75; }
+
+.wxd-figure { display: flex; align-items: center; gap: 10px; font-size: 56px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.wxd-figure svg { width: 40px; height: 40px; }
+.wxd-word { margin-top: 4px; font-size: 18px; font-weight: 700; }
+.wxd-rest { font-size: 14px; font-weight: 500; }
+.wxd-where { display: grid; font-size: 13px; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+.wxd-where b { font-size: 15px; color: hsl(var(--foreground)); }
+.wxd-note { font-size: 14px; font-weight: 600; }
+
+.wxd-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.wxd-facts > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.wxd-facts > div { min-width: 0; padding: 10px 12px; border-radius: 12px; background: hsl(var(--muted) / 0.6); }
+.wxd-facts dt { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: hsl(var(--muted-foreground)); }
+.wxd-facts dt svg { flex: none; width: 15px; height: 15px; }
+.wxd-facts dd b { display: block; margin-top: 2px; font-size: 18px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.wxd-facts dd span { display: block; font-size: 12.5px; color: hsl(var(--muted-foreground)); }
+
+.wxd-head { margin-bottom: 6px; font-size: 14px; font-weight: 700; }
+.wxd-hours { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding-bottom: 6px; border-radius: 12px; }
+.wxd-hours li { position: relative; flex: 1 0 60px; display: grid; justify-items: center; gap: 6px; padding: 10px 4px; border-radius: 12px; background: hsl(var(--muted) / 0.6); font-size: 12.5px; white-space: nowrap; scroll-snap-align: start; }
+.wxd-hours svg { width: 20px; height: 20px; }
+.wxd-hours b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.wxd-credits { display: grid; gap: 6px; font-size: 12px; line-height: 1.5; color: hsl(var(--muted-foreground)); }
+.wxd-credits a { text-decoration: underline; text-underline-offset: 3px; }
+
+@media (min-width: 560px) {
+  .wxd-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .wxd-facts > div:last-child:nth-child(odd) { grid-column: auto; }
+  .wxd-facts > div:last-child:nth-child(3n + 1) { grid-column: 1 / -1; }
+  .wxd-facts > div:last-child:nth-child(3n + 2) { grid-column: span 2; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wxd-sun { animation: wxd-glow 1.5s ease-in-out 3 alternate; }
+  .wxd-stars { animation: wxd-twinkle 1.5s ease-in-out 3 alternate; }
+}
+@keyframes wxd-glow { from { transform: scale(0.9); } }
+@keyframes wxd-twinkle { from { opacity: 0.35; } }

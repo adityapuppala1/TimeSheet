@@ -42,12 +42,24 @@ function Sheet({ className, width, height, children }: Readonly<{ className: str
 }
 
 const DROPS = [[8, 12], [31, 88], [52, 40], [75, 118], [97, 66], [118, 20], [140, 100]] as const;
-function Rain({ ink, heavy }: Readonly<{ ink: CloudInk; heavy: boolean }>) {
+export type Strength = "light" | "medium" | "heavy";
+
+/** From the millimetres of the coming hour: under half is drizzle, four and more pours. */
+export function strengthOf(code: WeatherCode, mm: number | undefined): Strength {
+  if (code === "storm" || (mm ?? 0) >= 4) return "heavy";
+  return mm !== undefined && mm < 0.5 ? "light" : "medium";
+}
+
+/** Near and far drops. Drizzle has the far ones only. */
+const LONG: Readonly<Record<Strength, readonly [number, number]>> = { light: [0, 6], medium: [14, 9], heavy: [20, 14] };
+
+function Rain({ ink, strength }: Readonly<{ ink: CloudInk; strength: Strength }>) {
   const drops = (long: number) => <path d={DROPS.map(([x, y]) => `M${x} ${y}v${long}`).join("")} stroke={ink.drop} strokeWidth="2" strokeLinecap="round" />;
+  const [near, far] = LONG[strength];
   return (
     <div className="wx-fall">
-      <Sheet className="wx-near" width={152} height={140}>{drops(heavy ? 20 : 14)}</Sheet>
-      <Sheet className="wx-far" width={113} height={140}>{drops(heavy ? 14 : 9)}</Sheet>
+      {near > 0 && <Sheet className="wx-near" width={152} height={140}>{drops(near)}</Sheet>}
+      <Sheet className="wx-far" width={113} height={140}>{drops(far)}</Sheet>
     </div>
   );
 }
@@ -72,16 +84,16 @@ function Lines({ className, ink, tops, wavy }: Readonly<{ className: string; ink
   ));
 }
 
-const drawing: Readonly<Record<Drawn, (ink: CloudInk) => ReactNode>> = {
+const drawing: Readonly<Record<Drawn, (ink: CloudInk, strength: Strength) => ReactNode>> = {
   cloud: (ink) => FEW.map((at) => <Cloud key={at.x} at={at} ink={ink} />),
-  rain: (ink) => [<Rain key="rain" ink={ink} heavy={false} />, ...FEW.map((at) => <Cloud key={at.x} at={at} ink={ink} />)],
-  storm: (ink) => [<Rain key="rain" ink={ink} heavy />, ...MANY.map((at) => <Cloud key={at.x} at={at} ink={ink} />)],
+  rain: (ink, strength) => [<Rain key="rain" ink={ink} strength={strength} />, ...FEW.map((at) => <Cloud key={at.x} at={at} ink={ink} />)],
+  storm: (ink) => [<Rain key="rain" ink={ink} strength="heavy" />, ...MANY.map((at) => <Cloud key={at.x} at={at} ink={ink} />)],
   snow: (ink) => [<Snow key="snow" ink={ink} />, ...FEW.slice(0, 2).map((at) => <Cloud key={at.x} at={at} ink={ink} />)],
   fog: (ink) => <Lines className="wx-fog" ink={ink} tops={[62, 84, 106, 128, 150]} wavy={false} />,
   heat: (ink) => <Lines className="wx-heat" ink={ink} tops={[74, 90, 106]} wavy />
 };
 
-export default function WeatherScene({ code, look, light }: Readonly<{ code: Drawn; look: PhoneLook; light: boolean }>) {
+export default function WeatherScene({ code, look, light, mm }: Readonly<{ code: Drawn; look: PhoneLook; light: boolean; mm?: number }>) {
   const [plays, setPlays] = useState(() => !calm());
   useEffect(() => {
     const rest = window.setTimeout(() => setPlays(false), PLAYS_MS);
@@ -90,7 +102,7 @@ export default function WeatherScene({ code, look, light }: Readonly<{ code: Dra
   const ink = CLOUDS[look === "classic" && light ? "light" : look][code === "rain" || code === "storm" ? "wet" : "dry"];
   return (
     <div className="wx" data-code={code} data-plays={plays ? "" : undefined} aria-hidden="true">
-      {drawing[code](ink)}
+      {drawing[code](ink, strengthOf(code, mm))}
     </div>
   );
 }

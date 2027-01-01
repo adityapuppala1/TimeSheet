@@ -159,7 +159,7 @@ describe("what the pages may load", () => {
     const template = readFileSync(path.join(WEB, "nginx.conf.template"), "utf8");
     const policies = [...template.matchAll(/add_header Content-Security-Policy "([^"]*)"/g)].map(([, policy]) => policy);
     expect(policies).toContain(
-      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${CSP_IMG_SRC}; font-src 'self' data:; connect-src 'self' ${CSP_CONNECT_SRC}; worker-src 'self' blob:; media-src 'self' blob: ${CSP_CONNECT_SRC}; frame-src 'self' blob: ${LEARNING_SCORM_ORIGIN}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${CSP_IMG_SRC}; font-src 'self' data:; connect-src 'self' ${CSP_CONNECT_SRC}; worker-src 'self' blob:; media-src 'self' blob: ${CSP_CONNECT_SRC}; frame-src 'self' blob: https://www.youtube-nocookie.com ${LEARNING_SCORM_ORIGIN}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     );
   });
 });

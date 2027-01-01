@@ -1,0 +1,109 @@
+/* Celebration cards of the phone design. --cele-h is the person's own hue; --cele-ink the occasion's colour. Motion at the end. */
+.cele-card, .cele-small { --cele-s: 62%; --cele-cover: hsl(var(--cele-h) var(--cele-s) 88%); --cele-cover-2: hsl(var(--cele-h) var(--cele-s) 95%); --cele-face: hsl(var(--cele-h) var(--cele-s) 97%); --cele-face-ink: hsl(var(--cele-h) 55% 28%); --cele-ink: hsl(342 72% 38%); position: relative; min-width: 0; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: 20px; background: hsl(var(--card)); box-shadow: 0 6px 18px -12px rgb(15 23 42 / 0.45); }
+:is(.cele-card, .cele-small)[data-kind="ANNIVERSARY"] { --cele-ink: hsl(30 92% 29%); }
+html[data-look="professional"] :is(.cele-card, .cele-small) { --cele-s: 32%; }
+.dark :is(.cele-card, .cele-small) { --cele-cover: hsl(var(--cele-h) var(--cele-s) 24%); --cele-cover-2: hsl(var(--cele-h) var(--cele-s) 14%); --cele-face: hsl(var(--cele-h) var(--cele-s) 30%); --cele-face-ink: hsl(var(--cele-h) 80% 92%); --cele-ink: hsl(342 90% 78%); }
+.dark :is(.cele-card, .cele-small)[data-kind="ANNIVERSARY"] { --cele-ink: hsl(42 92% 66%); }
+.cele-card { display: flex; flex-direction: column; }
+/* As tall as the tallest beside it. Alone it stands under its heading, where 100% would reach over the next one. */
+.cele-row .cele-card { height: 100%; }
+.cele-burst { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; }
+
+.cele-stage { position: relative; height: 252px; overflow: hidden; background: radial-gradient(circle at 50% 52%, var(--cele-cover-2) 0 22%, var(--cele-cover) 72%); }
+.cele-portrait { position: absolute; left: 50%; top: 48px; width: 168px; height: 168px; margin-left: -84px; border-radius: 50%; z-index: 2; transition: transform 140ms; }
+.cele-portrait:active { transform: scale(0.96); }
+.cele-portrait:focus-visible, .cele-open:focus-visible::after, .cele-github:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+.cele-photo { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; border: 5px solid hsl(var(--card)); border-radius: 50%; background: var(--cele-face); color: var(--cele-face-ink); font-weight: 700; letter-spacing: 0.02em; box-shadow: 0 10px 24px -10px rgb(15 23 42 / 0.5); }
+.cele-photo img { width: 100%; height: 100%; object-fit: cover; }
+.cele-portrait .cele-photo { font-size: 52px; }
+.cele-seal { display: grid; place-content: center; justify-items: center; border: 3px solid hsl(var(--card)); border-radius: 50%; color: #fff; line-height: 1; }
+[data-kind="BIRTHDAY"] .cele-seal { background: #c2255c; }
+[data-kind="ANNIVERSARY"] .cele-seal { background: radial-gradient(circle at 35% 30%, #ffe8a3, #f2bd30 55%, #c98a06); color: #3d2800; box-shadow: 0 0 0 2px #c98a06; }
+.cele-stage > .cele-seal { position: absolute; z-index: 3; left: 50%; top: 190px; width: 58px; height: 58px; margin-left: 30px; pointer-events: none; }
+.cele-seal svg { width: 26px; height: 26px; }
+.cele-seal b { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.cele-seal small { font-size: 10.5px; font-weight: 700; }
+
+/* Birthday: bunting on a string, two balloons each side. */
+.cele-bunting { position: absolute; inset: 0 0 auto; display: flex; justify-content: space-between; border-top: 2px solid hsl(var(--foreground) / 0.25); padding: 0 4px; pointer-events: none; }
+.cele-bunting i { width: 22px; height: 26px; background: #f0567a; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.cele-bunting i:nth-child(3n+2) { background: #ffb020; }
+.cele-bunting i:nth-child(3n) { background: #23b5a8; }
+.cele-balloon { position: absolute; width: 38px; height: 46px; border-radius: 50% 50% 50% 50% / 46% 46% 54% 54%; background: radial-gradient(circle at 32% 28%, rgb(255 255 255 / 0.65), transparent 32%), var(--b); pointer-events: none; }
+.cele-balloon::after { content: ""; position: absolute; left: 50%; top: 100%; width: 1.5px; height: 58px; background: hsl(var(--foreground) / 0.3); }
+.cele-balloon[data-at="1"] { --b: #f0567a; left: 7%; top: 62px; }
+.cele-balloon[data-at="2"] { --b: #ffb020; left: 16%; top: 112px; scale: 0.72; }
+.cele-balloon[data-at="3"] { --b: #6c7cff; right: 8%; top: 52px; }
+.cele-balloon[data-at="4"] { --b: #23b5a8; right: 17%; top: 108px; scale: 0.72; }
+
+/* Anniversary: rays, a gold ring drawn in two halves, ribbon tails. */
+.cele-rays { position: absolute; left: 50%; top: 132px; width: 440px; height: 440px; margin: -220px 0 0 -220px; border-radius: 50%; background: repeating-conic-gradient(rgb(201 138 6 / 0.16) 0 7deg, transparent 7deg 18deg); mask-image: radial-gradient(circle, #000 25%, transparent 68%); pointer-events: none; }
+.cele-ring { position: absolute; inset: -11px; pointer-events: none; }
+.cele-ring i { position: absolute; top: 0; bottom: 0; width: 50%; overflow: hidden; }
+.cele-ring i:first-child { right: 0; }
+.cele-ring i:last-child { left: 0; }
+.cele-ring i::after { content: ""; position: absolute; top: 0; width: 200%; height: 100%; box-sizing: border-box; border: 6px solid transparent; border-radius: 50%; }
+.cele-ring i:first-child::after { right: 0; border-top-color: #d99a0b; border-right-color: #d99a0b; rotate: 45deg; }
+.cele-ring i:last-child::after { left: 0; border-bottom-color: #d99a0b; border-left-color: #d99a0b; rotate: 45deg; }
+.cele-tails { position: absolute; left: 50%; top: 186px; width: 70px; height: 66px; margin-left: -35px; pointer-events: none; }
+.cele-tails i { position: absolute; top: 0; width: 28px; height: 66px; background: #b4236a; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%); }
+.cele-tails i:first-child { left: 4px; rotate: 20deg; }
+.cele-tails i:last-child { right: 4px; rotate: -20deg; background: #8f1a55; }
+
+.cele-body { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 16px 16px; text-align: center; }
+.cele-when { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--cele-ink); font-size: 15px; font-weight: 700; }
+.cele-when svg { flex: none; width: 18px; height: 18px; }
+.cele-card h3 { font-size: 23px; font-weight: 750; line-height: 1.22; letter-spacing: -0.01em; max-width: 100%; overflow-wrap: anywhere; }
+.cele-open { font: inherit; color: inherit; text-align: inherit; max-width: 100%; overflow-wrap: anywhere; }
+/* The name's button covers the words under the portrait, so the card itself opens. */
+.cele-open::after { content: ""; position: absolute; inset: 0; border-radius: 14px; }
+.cele-body:has(.cele-open:active), .cele-small:has(.cele-open:active) { background: hsl(var(--muted)); }
+.cele-job { font-size: 15.5px; font-weight: 600; overflow-wrap: anywhere; }
+.cele-team { font-size: 13.5px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+.cele-github { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; min-width: 48px; max-width: 100%; font-size: 13.5px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+.cele-facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 6px; }
+.cele-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border: 1px solid hsl(var(--border)); border-radius: 999px; font-size: 12.5px; font-weight: 600; }
+.cele-note { display: grid; justify-items: center; gap: 4px; margin-top: 8px; font-size: 14px; line-height: 1.5; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+.cele-ai { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; }
+.cele-body > :nth-last-child(2) { margin-bottom: 12px; }
+.cele-body .cele-action { position: relative; z-index: 1; width: 100%; min-height: 50px; margin-top: auto; font-size: 16px; }
+/* Several today: the next card peeks in from the side. */
+.cele-row { display: flex; gap: 10px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; position: relative; padding-bottom: 14px; margin-bottom: -10px; }
+.cele-row::-webkit-scrollbar { display: none; }
+.cele-row > li { flex: 0 0 calc(100% - 36px); min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
+.cele-pager { display: flex; align-items: center; justify-content: center; gap: 18px; }
+.cele-pager button { width: 48px; height: 48px; border-radius: 50%; }
+.cele-pager p { min-width: 56px; text-align: center; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.cele-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.cele-small { display: flex; align-items: stretch; min-height: 112px; }
+.cele-side { position: relative; flex: none; width: 104px; display: grid; place-items: center; overflow: hidden; background: var(--cele-cover); }
+.cele-side .cele-photo { position: relative; inset: auto; width: 68px; height: 68px; border-width: 3px; font-size: 23px; }
+.cele-side .cele-bunting i { width: 12px; height: 13px; }
+.cele-side .cele-seal { position: absolute; left: 60px; top: calc(50% + 8px); width: 36px; height: 36px; border-width: 2px; }
+.cele-side .cele-seal svg { width: 17px; height: 17px; }
+.cele-side .cele-seal b { font-size: 15px; }
+.cele-side .cele-seal small { display: none; }
+.cele-info { flex: 1; min-width: 0; align-self: center; display: grid; gap: 1px; padding: 12px 4px 12px 14px; }
+.cele-info h3 { font-size: 17px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.cele-info .cele-when { justify-content: flex-start; margin-top: 3px; font-size: 14px; }
+.cele-go { flex: none; align-self: center; width: 20px; height: 20px; margin-right: 10px; color: hsl(var(--muted-foreground)); }
+
+/* Arriving, once. Without motion everything above is already the finished card. */
+@media (prefers-reduced-motion: no-preference) {
+  .cele-card, .cele-small { animation: cele-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .cele-bunting { animation: cele-drop 600ms cubic-bezier(0.3, 1.4, 0.5, 1) both; }
+  .cele-balloon { animation: cele-float 1100ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .cele-balloon:is([data-at="2"], [data-at="4"]) { animation-delay: 160ms; }
+  .cele-stage > .cele-seal { animation: cele-pop 420ms 500ms cubic-bezier(0.3, 1.5, 0.5, 1) both; }
+  .cele-rays { animation: cele-turn 1400ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .cele-ring i:first-child::after { animation: cele-half 450ms 150ms linear both; }
+  .cele-ring i:last-child::after { animation: cele-half 450ms 600ms linear both; }
+  .cele-tails { animation: cele-drop 500ms 700ms cubic-bezier(0.3, 1.4, 0.5, 1) both; }
+}
+@keyframes cele-in { from { opacity: 0; transform: translateY(12px); } }
+@keyframes cele-drop { from { opacity: 0; transform: translateY(-26px); } }
+@keyframes cele-float { from { opacity: 0; transform: translateY(150px); } }
+@keyframes cele-pop { from { opacity: 0; transform: scale(0.3) rotate(-40deg); } }
+@keyframes cele-turn { from { opacity: 0; transform: rotate(-50deg) scale(0.6); } }
+@keyframes cele-half { from { transform: rotate(-180deg); } }

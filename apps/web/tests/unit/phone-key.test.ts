@@ -21,24 +21,24 @@ function android(answers: (message: { id: number; kind: string }) => object) {
 describe("the phone's sign-in key", () => {
   it("is not there in a browser", async () => {
     expect(hasPhoneKeys()).toBe(false);
-    expect(await phoneKey.state()).toEqual({ available: "no", key: null });
-    await expect(phoneKey.sign("abc")).rejects.toMatchObject({ why: "unknown" });
+    expect(await phoneKey.state()).toEqual({ available: "no", keys: [], many: false });
+    await expect(phoneKey.sign("k1", "abc")).rejects.toMatchObject({ why: "unknown" });
   });
   it("gives each question its own answer on Android", async () => {
     android((m) => (m.kind === "state" ? { ok: true, available: "yes", key: null } : { ok: true, signature: "sig" }));
-    const [state, signature] = await Promise.all([phoneKey.state(), phoneKey.sign("abc")]);
+    const [state, signature] = await Promise.all([phoneKey.state(), phoneKey.sign("k1", "abc")]);
     expect(state.available).toBe("yes");
     expect(signature).toBe("sig");
   });
   it("says why the phone refused", async () => {
     android(() => ({ ok: false, why: "gone" }));
-    await expect(phoneKey.sign("abc")).rejects.toBeInstanceOf(PhoneKeyError);
-    await expect(phoneKey.sign("abc")).rejects.toMatchObject({ why: "gone" });
+    await expect(phoneKey.sign("k1", "abc")).rejects.toBeInstanceOf(PhoneKeyError);
+    await expect(phoneKey.sign("k1", "abc")).rejects.toMatchObject({ why: "gone" });
   });
   it("asks the iPhone app with the same words", async () => {
     const postMessage = vi.fn().mockResolvedValue({ ok: true, signature: "sig" });
     w.webkit = { messageHandlers: { timesphereKey: { postMessage } } };
-    expect(await phoneKey.sign("abc")).toBe("sig");
-    expect(postMessage).toHaveBeenCalledWith({ kind: "sign", challenge: "abc" });
+    expect(await phoneKey.sign("k1", "abc")).toBe("sig");
+    expect(postMessage).toHaveBeenCalledWith({ kind: "sign", keyId: "k1", challenge: "abc" });
   });
 });

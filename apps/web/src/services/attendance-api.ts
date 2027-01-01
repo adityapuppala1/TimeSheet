@@ -63,6 +63,9 @@ export interface AttendanceSettings {
   kioskEnabled: boolean;
   /** 7.0.0 birthday / work-anniversary strip. OFF by default. */
   celebrationsEnabled: boolean;
+  /** Welcome moments on the phone Home: a person's own day, and the holidays. */
+  ownDayWelcomeEnabled: boolean;
+  holidayWelcomeEnabled: boolean;
   /** 7.0.0 overtime: hours above the expected day and week. OFF by default. */
   overtimeEnabled: boolean;
   overtimeDailyThresholdHours: number;

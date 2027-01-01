@@ -12,6 +12,7 @@ import { useAccountActions } from "../components/AccountMenu";
 import { navLabel, NavLinkRow, SECTION_ORDER, useVisibleNav } from "../components/Sidebar";
 import { PhoneGlobe } from "../components/phone/globe/PhoneGlobe";
 import { ThemeButton } from "../components/phone/home/LookFace";
+import { AppVersion } from "../components/phone/me/AppVersion";
 import { MeFigures, MeHero, MeSections } from "../components/phone/me/MeParts";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
@@ -97,6 +98,7 @@ export function PhoneMePage() {
         ))}
         <button type="button" className="phone-row focus-ring text-destructive-ink" onClick={account.signOut}><RowBody icon={LogOut} label="Sign out" end={null} /></button>
       </Group>
+      <AppVersion />
     </div>
   );
 }

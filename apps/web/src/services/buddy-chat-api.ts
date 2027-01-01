@@ -7,6 +7,7 @@ import type {
   BuddyCatchUpInput,
   BuddyChangesPage,
   BuddyChoicesInput,
+  BuddyRulesInput,
   BuddyChoicesView,
   BuddyDecisionInput,
   BuddyFileStartInput,
@@ -178,6 +179,9 @@ export const buddyChatApi = {
   aiReceiver: async () => (await api.get<BuddyAiReceiver>("/buddy/ai/receiver")).data,
 
   notice: async (id: number, seq: number) => (await api.get<BuddyNoticeAnswer>(`${message(id, seq)}/notice`)).data,
+  acceptRules: async (body: BuddyRulesInput) => {
+    await api.put("/buddy/rules", body);
+  },
   choices: async () => (await api.get<BuddyChoicesView>("/buddy/choices")).data,
   saveChoices: async (body: BuddyChoicesInput) => (await api.put<BuddyChoicesView>("/buddy/choices", body)).data,
 

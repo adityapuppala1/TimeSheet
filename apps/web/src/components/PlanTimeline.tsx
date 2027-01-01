@@ -25,6 +25,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ChevronDown, ChevronRight, Diamond, Flag, GripVertical, Link2, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { axisRange } from "../lib/plan-axis";
 import { cn } from "../lib/utils";
 import { planApi, type PlanDependencyRow, type PlanItemRow, type PlanTimeline as PlanTimelineData } from "../services/api";
 import { Badge } from "./ui/badge";
@@ -205,8 +206,9 @@ export function PlanTimeline({
       if (item.baselineEnd && toDay(item.baselineEnd) > max) max = toDay(item.baselineEnd);
     }
     const pad = PAD_DAYS[zoom];
-    const start = addDays(min, -pad);
-    return { axisStart: start, totalDays: Math.max(30, daysBetween(start, max) + pad * 2) };
+    const shown = axisRange(min, max, toDay(new Date().toISOString()));
+    const start = addDays(shown.min, -pad);
+    return { axisStart: start, totalDays: Math.max(30, daysBetween(start, shown.max) + pad * 2) };
   }, [data.items, zoom]);
 
   const chartWidth = totalDays * dayWidth;

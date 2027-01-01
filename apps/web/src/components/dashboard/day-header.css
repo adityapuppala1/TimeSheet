@@ -1,0 +1,77 @@
+/* The head of the dashboard (DayHeader.tsx). The words may stand on any of the sky's four colours (tests/unit/phone-home-sky.test.ts). */
+@media screen {
+  .dh { position: relative; isolation: isolate; overflow: hidden; display: grid; min-width: 0; min-height: 190px; grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto); grid-template-rows: 1fr auto; grid-template-areas: "who heavens weather" "foot foot foot"; gap: 10px 24px; padding: 20px 24px 16px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: linear-gradient(var(--dh-top), var(--dh-low)); color: var(--hero-ink); }
+  .dh-hills { position: absolute; left: 0; right: 0; bottom: 0; z-index: -1; width: 100%; height: 86px; }
+  .dh-sky-weather { position: absolute; inset: -34px 130px 52px 44%; z-index: -1; overflow: hidden; pointer-events: none; mask-image: linear-gradient(90deg, transparent, #000 18%, #000 85%, transparent); }
+  .dh-sky-weather .wx-fall { top: 84px; }
+  .dh:has(.wx:is([data-code="rain"], [data-code="storm"], [data-code="snow"], [data-code="fog"])) .dh-sun { opacity: 0.4; }
+
+  .dh-who { grid-area: who; display: flex; align-items: flex-start; gap: 14px; min-width: 0; max-width: 30rem; }
+  .dh-face { width: 48px; height: 48px; flex: none; box-shadow: 0 0 0 2px rgb(255 255 255 / 0.7); color: hsl(var(--foreground)); }
+  .dh h1 { font-size: 28px; font-weight: 800; line-height: 1.15; letter-spacing: -0.015em; overflow-wrap: anywhere; }
+  .dh-date { margin-top: 4px; font-size: 15px; font-weight: 600; color: var(--hero-soft); }
+  .dh h2 { margin-top: 2px; font-size: 13px; font-weight: 500; color: var(--hero-soft); }
+  .dh-greeting { margin-top: 6px; font-size: 14px; font-weight: 700; }
+
+  .dh-heavens { grid-area: heavens; position: relative; z-index: -1; min-height: 92px; margin-inline: 20px; }
+  .dh-arc { position: absolute; inset: 14px 0 auto; width: 100%; height: 84px; overflow: visible; fill: none; stroke: var(--hero-ink); opacity: 0.35; }
+  .dh-arc path { stroke-width: 3; stroke-linecap: round; stroke-dasharray: 0 10; vector-effect: non-scaling-stroke; }
+  /* `top` is a share of the arc's own height, not of the column's. */
+  .dh-sun { position: absolute; width: 30px; height: 30px; margin: -1px 0 0 -15px; border-radius: 50%; background: #ffd75e; box-shadow: 0 0 0 10px rgb(255 215 94 / 0.35), 0 0 0 22px rgb(255 215 94 / 0.14); }
+  .dh-sun[data-moon] { width: 24px; height: 24px; margin: 2px 0 0 -12px; background: #fdf6e0; box-shadow: 0 0 0 9px rgb(253 246 224 / 0.18), 0 0 0 20px rgb(253 246 224 / 0.08); }
+
+  .dh-weather { grid-area: weather; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; justify-items: end; align-content: start; gap: 2px; max-width: 17rem; text-align: right; }
+  .dh-weather:empty { display: none; }
+  .dh-reading { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; justify-items: end; gap: 2px; max-width: 100%; min-height: 48px; border-radius: 10px; text-align: right; }
+  .dh-place { display: flex; align-items: center; gap: 5px; max-width: 100%; font-size: 14px; font-weight: 700; }
+  .dh-place svg { flex: none; width: 14px; height: 14px; }
+  .dh-city { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dh-at { font-size: 11px; font-weight: 500; color: var(--hero-soft); font-variant-numeric: tabular-nums; }
+  .dh-now { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .dh-now svg { width: 30px; height: 30px; }
+  .dh-degrees { font-size: 42px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .dh-word { font-size: 15px; font-weight: 600; color: var(--hero-soft); }
+  .dh-feels { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 10px; font-size: 13px; font-weight: 600; color: var(--hero-soft); font-variant-numeric: tabular-nums; }
+  .dh-note { font-size: 13px; font-weight: 600; }
+
+  /* The figures left, the page's controls right. Without room the figures take a line of their own above. */
+  .dh-foot { grid-area: foot; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; }
+  .dh-facts-room { flex: 1 1 19rem; min-width: 0; container-type: inline-size; }
+  /* One line: a figure without room wraps below it and is not seen. The details have them all. */
+  .dh-facts { display: flex; flex-wrap: wrap; align-content: flex-start; max-width: 100%; height: 34px; overflow: hidden; border-radius: 10px; text-align: left; }
+  .dh-fact { display: grid; flex: none; height: 34px; grid-template-columns: auto auto; align-items: center; column-gap: 6px; padding-inline: 12px; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .dh-fact:first-child { padding-left: 2px; }
+  .dh-fact + .dh-fact { border-left: 1px solid color-mix(in srgb, var(--hero-ink) 28%, transparent); }
+  .dh-fact svg { grid-row: span 2; width: 17px; height: 17px; }
+  .dh-value { font-size: 14px; font-weight: 700; }
+  .dh-label { font-size: 11px; font-weight: 500; color: var(--hero-soft); }
+  .dh-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; margin-left: auto; color: hsl(var(--foreground)); }
+  /* Solid grounds for the controls: a sky behind a see-through one would not carry its words. */
+  .dh-actions > * { background-color: hsl(var(--background)); }
+  .dh-actions > a.bg-primary { background-color: hsl(var(--primary)); }
+}
+@media screen and (min-width: 1280px) {
+  .dh { min-height: 210px; }
+}
+@media screen and (max-width: 767px) {
+  .dh { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who weather" "foot foot"; padding: 16px; }
+  .dh-heavens, .dh-face { display: none; }
+  .dh h1 { font-size: 22px; }
+  .dh-facts-room { flex-basis: 100%; }
+  .dh-actions { flex: 1 1 100%; justify-content: stretch; }
+}
+@media screen and (max-width: 479px) {
+  .dh { grid-template-columns: minmax(0, 1fr); grid-template-areas: "who" "weather" "foot"; }
+  .dh-weather { justify-items: start; text-align: left; }
+  .dh-reading { justify-items: start; text-align: left; }
+  .dh-feels { justify-content: flex-start; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .dh-sun { animation: dh-rise 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+  .dh-who, .dh-weather { animation: dh-in 0.4s ease-out both; }
+}
+@keyframes dh-rise { from { transform: translateY(18px); opacity: 0; } }
+@keyframes dh-in { from { transform: translateY(6px); opacity: 0; } }
+@media print {
+  .dh-hills, .dh-sky-weather, .dh-heavens, .dh-actions { display: none; }
+}

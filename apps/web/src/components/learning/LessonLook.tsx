@@ -8,6 +8,7 @@ import { HrSheet } from "../people/ui";
 import { Button } from "../ui/button";
 import { DocumentViewer, linkedDocument, type ViewableDocument } from "../ui/document-viewer";
 import { useState } from "react";
+import { MediaGallery } from "../rich/MediaGallery";
 import { LessonText } from "./LearnParts";
 import { ScormFrame } from "./ScormFrame";
 
@@ -25,7 +26,8 @@ function Body({ page }: Readonly<{ page: HrLearningLessonPage }>) {
   const file = page.file;
   return (
     <div className="grid min-w-0 gap-3">
-      {page.kind === "TEXT" && page.body && <LessonText body={page.body} />}
+      <MediaGallery media={page.media} />
+      {page.kind === "TEXT" && page.body && <LessonText body={page.body} rich={{ people: page.people }} />}
       {page.kind === "LINK" && page.link && <a href={page.link} target="_blank" rel="noopener noreferrer" className="focus-ring min-h-[44px] break-all rounded text-sm font-medium text-primary underline">{page.link}</a>}
       {page.kind === "VIDEO" && file && <video className="aspect-video w-full rounded-lg bg-black" controls playsInline preload="metadata" src={fileUrl(file.url)} aria-label={page.title} />}
       {page.kind === "DOCUMENT" && file && <Button variant="outline" className="h-auto min-h-[44px] justify-self-start whitespace-normal break-all text-left" onClick={() => setViewing(linkedDocument(file.name, fileUrl(file.url)!))}>{`Open ${file.name}`}</Button>}

@@ -7,6 +7,7 @@ import type { HrAnnouncementList, HrAnnouncementRow, HrAnnouncementView } from "
 import { AnnouncementDetail } from "../components/announcements/AnnouncementDetail";
 import { AnnouncementForm } from "../components/announcements/AnnouncementForm";
 import { StateBadge } from "../components/announcements/StateBadge";
+import { TagFilter } from "../components/rich/TagFilter";
 import { HrPager } from "../components/hiring/HrPager";
 import { Load } from "../components/joining/joining-ui";
 import { HrEmptyState, HrPageHeader } from "../components/people/ui";
@@ -20,9 +21,16 @@ export function PeopleAnnouncementsPage() {
   const [params, setParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [form, setForm] = useState<HrAnnouncementView | "new" | null>(null);
-  const list = useQuery({ queryKey: [...HR_ANNOUNCEMENTS_KEY, "list", page], queryFn: () => hrAnnouncementsApi.list(page), placeholderData: keepPreviousData, retry: false });
+  const tag = params.get("tag") ?? undefined;
+  const list = useQuery({ queryKey: [...HR_ANNOUNCEMENTS_KEY, "list", page, tag ?? ""], queryFn: () => hrAnnouncementsApi.list(page, tag), placeholderData: keepPreviousData, retry: false });
   const openId = params.get("id");
-  const open = (id: string | null) => setParams(id === null ? {} : { id }, { replace: true });
+  const open = (id: string | null) => setParams({ ...(tag && { tag }), ...(id !== null && { id }) }, { replace: true });
+  // The first page again when the filter changes.
+  const [was, setWas] = useState(tag);
+  if (was !== tag) {
+    setWas(tag);
+    setPage(1);
+  }
   return (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader
@@ -31,19 +39,21 @@ export function PeopleAnnouncementsPage() {
         description="News for everybody, or for some departments, sites or roles."
         actions={list.data?.can.write && <Button className="min-h-[44px]" onClick={() => setForm("new")}><Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />New announcement</Button>}
       />
+      {tag && <TagFilter tag={tag} onClear={() => setParams({}, { replace: true })} />}
       <Load q={list} fallback="The announcements could not be loaded.">
-        {(found) => <Rows list={found} page={page} onPage={setPage} onOpen={open} />}
+        {(found) => <Rows list={found} tagged={tag !== undefined} page={page} onPage={setPage} onOpen={open} />}
       </Load>
       {openId && form === null && <AnnouncementDetail id={openId} onClose={() => open(null)} onEdit={setForm} />}
-      {form !== null && <AnnouncementForm item={form === "new" ? null : form} aiHelp={list.data?.aiHelp ?? false} onClose={() => setForm(null)} onSaved={(a) => { setForm(null); open(a.id); }} />}
+      {form !== null && <AnnouncementForm item={form === "new" ? null : form} aiHelp={list.data?.aiHelp ?? false} tagChoices={list.data?.items.flatMap((i) => i.tags)} onClose={() => setForm(null)} onSaved={(a) => { setForm(null); open(a.id); }} />}
     </div>
   );
 }
 
 const ROW = "grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 p-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)_9rem_8rem]";
 
-function Rows({ list, page, onPage, onOpen }: Readonly<{ list: HrAnnouncementList; page: number; onPage: (page: number) => void; onOpen: (id: string) => void }>) {
+function Rows({ list, page, tagged, onPage, onOpen }: Readonly<{ list: HrAnnouncementList; tagged: boolean; page: number; onPage: (page: number) => void; onOpen: (id: string) => void }>) {
   const phone = usePhoneFrame();
+  if (list.total === 0 && tagged) return <HrEmptyState title="No announcement has this hashtag" description="Remove the filter to see all of them." />;
   if (list.total === 0) return <HrEmptyState title="No announcements yet" description="Write the first one. It stays a draft until you publish it." />;
   if (phone) {
     return (

@@ -22,6 +22,7 @@ import { SurveysCard } from "../components/surveys/SurveysCard";
 import { CelebrationsStrip } from "../components/attendance/Celebrations";
 import { useQuery } from "@tanstack/react-query";
 import { PageHeader } from "../components/PageHeader";
+import { DayHeader } from "../components/dashboard/DayHeader";
 import { Enter } from "../components/ui/enter";
 import {
   AlertTriangle,
@@ -213,6 +214,7 @@ function tilesFor<T extends { label: string }>(security: boolean, tiles: T[]): T
 export function Dashboard() {
   const user = useAuthStore((s) => s.user);
   const isAdmin = user?.permissions.includes("reports:view");
+  const phoneFrame = usePhoneFrame();
   const { teamView, cardAudience, hoursWhat } = overviewScope(user?.permissions);
   /** Which parts of this page the role may use; everything is true when nothing is switched off. */
   const home = homeModules(user);
@@ -515,45 +517,51 @@ export function Dashboard() {
   const todayLabel = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   const firstName = user?.name?.split(" ")[0] ?? "there";
 
+  const headerActions = (
+    <>
+      {/* Governs EVERY card below, which is why it sits in the page header rather than on one
+          of them. The same calendar the day timeline uses, so between-dates selection behaves
+          identically in both places. */}
+      <DateRangePicker
+        id="dashboard-range"
+        value={range}
+        onChange={setRange}
+        allowAllTime={false}
+        className="w-full sm:w-60"
+        dayAnnotations={dayAnnotations}
+      />
+      {home.approveButton && (
+        <Button asChild variant="outline">
+          <Link to="/app/approvals"><CheckCircle2 className="h-4 w-4" />Approvals</Link>
+        </Button>
+      )}
+      <Show when={home.log}>
+        <Button asChild>
+          <Link to="/app/timesheet"><CalendarPlus2 className="h-4 w-4" />Log new entry</Link>
+        </Button>
+      </Show>
+    </>
+  );
+
   return (
     <div className="grid gap-5">
-      {/* The dashboard is the app's landmark — the place every crumb would lead back to — so it
-          carries no breadcrumb of its own. */}
-      <PageHeader
-        breadcrumb={false}
-        title={isAdmin ? "Admin command center" : `Good day, ${firstName}`}
-        description={
-          <span className="flex items-center gap-1.5">
-            <CalendarClock className="h-3.5 w-3.5" />
-            {todayLabel} — role-aware productivity, submissions, and operational signals.
-          </span>
-        }
-        actions={
-          <>
-          {/* Governs EVERY card below, which is why it sits in the page header rather than on one
-              of them. The same calendar the day timeline uses, so between-dates selection behaves
-              identically in both places. */}
-          <DateRangePicker
-            id="dashboard-range"
-            value={range}
-            onChange={setRange}
-            allowAllTime={false}
-            className="w-full sm:w-60"
-            dayAnnotations={dayAnnotations}
-          />
-          {home.approveButton && (
-            <Button asChild variant="outline">
-              <Link to="/app/approvals"><CheckCircle2 className="h-4 w-4" />Approvals</Link>
-            </Button>
-          )}
-          <Show when={home.log}>
-            <Button asChild>
-              <Link to="/app/timesheet"><CalendarPlus2 className="h-4 w-4" />Log new entry</Link>
-            </Button>
-          </Show>
-          </>
-        }
-      />
+      {/* The dashboard is the app's landmark, so it carries no breadcrumb. On a computer it opens under the sky of the hour; the figures
+          view of the phone frame keeps the phone's own page head. */}
+      {phoneFrame ? (
+        <PageHeader
+          breadcrumb={false}
+          title={isAdmin ? "Admin command center" : `Good day, ${firstName}`}
+          description={
+            <span className="flex items-center gap-1.5">
+              <CalendarClock className="h-3.5 w-3.5" />
+              {todayLabel} — role-aware productivity, submissions, and operational signals.
+            </span>
+          }
+          actions={headerActions}
+        />
+      ) : (
+        <DayHeader role={isAdmin ? "Admin command center" : undefined} actions={headerActions} />
+      )}
 
       <AnnouncementsCard />
       <SurveysCard />

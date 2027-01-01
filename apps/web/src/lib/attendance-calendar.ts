@@ -60,6 +60,9 @@ export function buildMonthGrid<T>(month: string, today: string, lookup: (dateKey
   return rows;
 }
 
+/** Every day of the month. Counted, not compared: after 9999-12-31 the keys sort before it. */
+export const monthDays = (month: string): string[] => Array.from({ length: Number(monthBounds(month).to.slice(-2)) }, (_, i) => `${month}-${pad(i + 1)}`);
+
 /** Monday of the week containing `dateKey`. */
 export const weekStart = (dateKey: string) => addDayKeys(dateKey, -mondayIndex(dateKey));
 

@@ -24,7 +24,7 @@
   .pw-globe { z-index: 1; border-radius: 50%; box-shadow: 0 0 56px rgb(255 178 36 / 0.45); --card: 190 62% 34%; --background: 195 70% 13%; --foreground: 0 0% 100%; --muted-foreground: 190 30% 72%; --primary: 40 100% 57%; }
   html[data-look="classic"] .pw-globe { --card: 213 60% 46%; --background: 224 50% 17%; --muted-foreground: 214 45% 76%; }
 
-  .pw-words { position: relative; display: grid; gap: 12px; width: 100%; max-width: 420px; margin-inline: auto; padding: 36px 24px calc(24px + env(safe-area-inset-bottom)); text-align: center; background: linear-gradient(transparent, var(--h4) 34px); }
+  .pw-words { position: relative; display: grid; gap: 12px; width: 100%; padding: 36px max(24px, 50% - 186px) calc(24px + env(safe-area-inset-bottom)); text-align: center; background: linear-gradient(transparent, var(--h4) 34px); }
   .pw-words h2 { font-family: var(--look-heading), sans-serif; font-size: 30px; font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; text-wrap: balance; }
   .pw-words p { font-size: 15.5px; line-height: 1.4; }
   .pw-looks { padding: 12px; border-radius: 18px; background: hsl(var(--card)); color: hsl(var(--card-foreground)); text-align: left; }

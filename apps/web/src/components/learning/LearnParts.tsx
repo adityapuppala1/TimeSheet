@@ -5,6 +5,7 @@ import { HR_LEARNING_LESSON_LABELS, type HrLearningLessonKind, type HrLearningLe
 import { LESSON_STATE_LABELS, sharePercent, shareText, textBlocks } from "../../lib/hr-learning";
 import { serverMessage } from "../../lib/payroll";
 import { PlainText } from "../announcements/PlainText";
+import { RichPieces, type Rich } from "../rich/RichText";
 import { Progress } from "../ui/progress";
 import { toast } from "../ui/toaster";
 
@@ -33,18 +34,19 @@ export function StateIcon({ state }: Readonly<{ state: HrLearningLessonState }>)
 export const lessonMeta = (l: { kind: HrLearningLessonKind; minutes: number | null; required: boolean }) =>
   [HR_LEARNING_LESSON_LABELS[l.kind], l.minutes ? `${l.minutes} min` : null, l.required ? null : "Optional"].filter(Boolean).join(" · ");
 
-/** **bold** inside a line; web addresses can be opened. */
-function Line({ text }: Readonly<{ text: string }>) {
-  return <>{text.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 === 1 ? <strong key={i}>{part}</strong> : <Fragment key={i}>{part}</Fragment>))}</>;
+/** **bold** inside a line; web addresses can be opened, and with `rich` mentions and hashtags. */
+function Line({ text, rich }: Readonly<{ text: string; rich?: Rich }>) {
+  const plain = (part: string) => (rich ? <RichPieces text={part} rich={rich} /> : part);
+  return <>{text.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 === 1 ? <strong key={i}>{plain(part)}</strong> : <Fragment key={i}>{plain(part)}</Fragment>))}</>;
 }
-export function LessonText({ body }: Readonly<{ body: string }>) {
+export function LessonText({ body, rich }: Readonly<{ body: string; rich?: Rich }>) {
   return (
     <div className="grid min-w-0 gap-3 text-sm leading-6">
       {textBlocks(body).map((b, i) => {
         if (b.kind === "heading") return <h3 key={i} className="break-words text-base font-semibold">{b.text}</h3>;
-        if (b.kind === "text") return /\*\*/.test(b.text) ? <p key={i} className="whitespace-pre-line break-words"><Line text={b.text} /></p> : <PlainText key={i} text={b.text} />;
+        if (b.kind === "text") return /\*\*/.test(b.text) ? <p key={i} className="whitespace-pre-line break-words"><Line text={b.text} rich={rich} /></p> : <PlainText key={i} text={b.text} rich={rich} />;
         const List = b.kind === "bullets" ? "ul" : "ol";
-        return <List key={i} className={`grid gap-1 pl-5 ${b.kind === "bullets" ? "list-disc" : "list-decimal"}`}>{b.items.map((item, at) => <li key={at} className="break-words"><Line text={item} /></li>)}</List>;
+        return <List key={i} className={`grid gap-1 pl-5 ${b.kind === "bullets" ? "list-disc" : "list-decimal"}`}>{b.items.map((item, at) => <li key={at} className="break-words"><Line text={item} rich={rich} /></li>)}</List>;
       })}
     </div>
   );

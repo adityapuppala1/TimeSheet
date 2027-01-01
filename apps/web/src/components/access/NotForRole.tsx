@@ -32,9 +32,17 @@ export function NotForRole() {
         title={text.title}
         description={text.description}
         action={
-          <Button asChild className="min-h-[44px]">
-            <Link to="/app">Go to Home</Link>
-          </Button>
+          <div className="flex flex-wrap justify-center gap-2">
+            {/* Older notices and mails about an approval step lead to the Workflows page. */}
+            {location.pathname === "/app/studio" && why === "role" && (
+              <Button asChild variant="outline" className="min-h-[44px]">
+                <Link to="/app/workflow-approvals">Steps waiting for you</Link>
+              </Button>
+            )}
+            <Button asChild className="min-h-[44px]">
+              <Link to="/app">Go to Home</Link>
+            </Button>
+          </div>
         }
       />
     </div>

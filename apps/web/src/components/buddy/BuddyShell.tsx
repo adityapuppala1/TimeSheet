@@ -5,7 +5,7 @@
 import { MessageSquareText } from "lucide-react";
 import { lazy, Suspense } from "react";
 import { useLocation } from "react-router";
-import { useBuddyOn, useBuddyShell, useBuddyStatus } from "../../lib/buddy-shell";
+import { useBuddyOn, useBuddyShell, useBuddyStatus, useRulesAsked } from "../../lib/buddy-shell";
 import { runInBackground } from "../../lib/run-in-background";
 import { cn } from "../../lib/utils";
 import { useAuthStore } from "../../store/auth";
@@ -15,6 +15,7 @@ import { Button } from "../ui/button";
 const BuddyRuntime = lazy(() => import("./BuddyRuntime").then((m) => ({ default: m.BuddyRuntime })));
 const ChatPage = lazy(() => import("../../pages/BuddyChat").then((m) => ({ default: m.BuddyChatPage })));
 const BuddiesPage = lazy(() => import("../../pages/BuddyPeople").then((m) => ({ default: m.BuddyPeoplePage })));
+const ChatRules = lazy(() => import("./ChatRules").then((m) => ({ default: m.ChatRules })));
 const PrivatePage = lazy(() => import("./private/PrivateGate").then((m) => ({ default: m.PrivateGate })));
 const SafetyPage = lazy(() => import("../../pages/BuddySafety").then((m) => ({ default: m.BuddySafetyPage })));
 const InvestigationReadPage = lazy(() => import("../../pages/BuddyInvestigationRead").then((m) => ({ default: m.BuddyInvestigationReadPage })));
@@ -86,6 +87,7 @@ export function BuddyHost() {
 export function BuddyRoute({ page }: Readonly<{ page: "chat" | "buddies" | "private" }>) {
   const status = useBuddyStatus();
   const on = useBuddyOn();
+  const rules = useRulesAsked();
   if (status.isPending) return <AppLoader label="Loading Buddy Chat…" />;
   // An answer from before is good enough: losing the server for a moment does not take the page away.
   if (status.isError && !status.data) {
@@ -97,6 +99,7 @@ export function BuddyRoute({ page }: Readonly<{ page: "chat" | "buddies" | "priv
     );
   }
   if (!on) return <p className="p-8 text-center text-muted-foreground">Buddy Chat is not available for your account.</p>;
+  if (rules === "SHOW") return <ChatRules />;
   if (page === "private") return <PrivatePage />;
   return page === "chat" ? <ChatPage /> : <BuddiesPage />;
 }

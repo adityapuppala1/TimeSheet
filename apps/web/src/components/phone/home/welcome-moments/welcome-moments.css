@@ -1,0 +1,66 @@
+/* The welcome of a holiday. Movement is transform and opacity only, ends within about five seconds and never loops. */
+@media screen {
+  .wm { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; text-align: center; }
+  .wm[data-still] { position: relative; inset: auto; width: 100%; height: 300px; border-radius: 20px; }
+  .wm-words { position: relative; z-index: 1; padding: max(72px, calc(env(safe-area-inset-top) + 64px)) 20px 0; overflow-wrap: anywhere; }
+  .wm[data-still] .wm-words { padding: 16px 16px 8px; }
+  .wm-greeting { margin: 0; font-size: 30px; line-height: 1.15; font-weight: 800; }
+  .wm-line { margin: 8px auto 0; max-width: 34ch; font-size: 15px; line-height: 1.4; font-weight: 500; }
+  .wm[data-still] .wm-greeting { font-size: 22px; }
+  .wm[data-still] .wm-line { margin-top: 4px; font-size: 13px; }
+  .wm-stage { position: relative; flex: 1; min-height: 0; }
+  .wm-picture { display: block; width: 100%; height: 100%; overflow: visible; }
+  .wm-stage .wm-picture { position: absolute; inset: 0; }
+  .wm-stage .wm-picture { touch-action: manipulation; }
+  .wm-figure { font-family: inherit; font-variant-numeric: tabular-nums; }
+  .wm-foot { position: relative; z-index: 1; display: flex; justify-content: center; align-items: center; min-height: 72px; padding: 8px 16px max(16px, env(safe-area-inset-bottom)); }
+  .wm-button { min-height: 48px; min-width: 160px; padding: 0 22px; border: 0; border-radius: 999px; background: #fff; color: #14203a; font-size: 15px; font-weight: 700; box-shadow: 0 6px 18px rgb(0 0 0 / 0.25); }
+  .dark .wm-art { filter: brightness(0.93); }
+  .wm-art :is(.wm-pop, .wm-rise, .wm-climb, .wm-burst, .wm-grow, .wm-beat, .wm-ring, .wm-turn, .wm-turn-back, .wm-flicker) { transform-box: fill-box; transform-origin: center; }
+  .wm-art .wm-grow { transform-box: view-box; transform-origin: 0 0; }
+  .wm-lift { transition: none; }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  [data-live] .wm-pop { animation: wm-pop 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) var(--d, 0s) backwards; }
+  [data-live] .wm-rise { animation: wm-rise 0.9s cubic-bezier(0.2, 0.9, 0.3, 1) var(--d, 0s) backwards; }
+  [data-live] .wm-climb { animation: wm-climb 2.6s cubic-bezier(0.2, 0.8, 0.3, 1) var(--d, 0s) backwards; }
+  [data-live] .wm-fall { animation: wm-fall 3s cubic-bezier(0.3, 0.6, 0.5, 1) var(--d, 0s) backwards; }
+  [data-live] .wm-burst { animation: wm-burst 0.9s cubic-bezier(0.1, 0.8, 0.3, 1) var(--d, 0s) backwards; }
+  [data-live] .wm-grow { animation: wm-grow 0.8s cubic-bezier(0.2, 1.2, 0.4, 1) var(--d, 0s) backwards; }
+  [data-live] .wm-draw { stroke-dasharray: 1 1; animation: wm-draw 1.4s ease-out var(--d, 0s) backwards; }
+  [data-live] .wm-flicker { animation: wm-flicker 0.4s ease-in-out 8 alternate; transform-origin: 50% 100%; }
+  [data-live] .wm-sway { transform-origin: 0 -40px; animation: wm-sway 1.2s ease-in-out var(--d, 0s) 4 alternate; }
+  [data-live] .wm-swing { transform-origin: 0 0; animation: wm-sway 1.1s ease-in-out var(--d, 0s) 4 alternate; }
+  [data-live] .wm-drift { animation: wm-drift 3.6s ease-out var(--d, 0s) backwards; }
+  [data-live] .wm-turn { animation: wm-turn 4s cubic-bezier(0.2, 0.6, 0.3, 1) backwards; }
+  [data-live] .wm-turn-back { animation: wm-turn 4s cubic-bezier(0.2, 0.6, 0.3, 1) reverse backwards; }
+  [data-live] .wm-sweep { transform-origin: 0 0; animation: wm-sweep 2.2s cubic-bezier(0.4, 0, 0.2, 1) backwards; }
+  [data-live] .wm-pour { animation: wm-pour 1.2s ease-out backwards; }
+  [data-live] .wm-beat { animation: wm-beat 0.35s ease-out 3; }
+  [data-live] .wm-ring { transform-origin: 0 0; animation: wm-ring 0.5s ease-in-out 3; }
+  [data-live] .wm-lift { transition: transform 0.9s ease-out; }
+  [data-live][data-motion="rise"] .wm-main { animation: wm-rise 1.1s ease-out backwards; }
+  [data-live][data-motion="fall"] .wm-main { animation: wm-settle 1.1s ease-out backwards; }
+  [data-live][data-motion="drift"] .wm-main { animation: wm-drift 2.4s ease-out backwards; }
+  [data-live][data-motion="glow"] .wm-main { animation: wm-fade 2s ease-in backwards; }
+  [data-live][data-motion="burst"] .wm-main { animation: wm-fade 0.5s ease-out backwards; }
+  [data-live][data-motion="spin"] .wm-main { transform-box: fill-box; transform-origin: center; animation: wm-spin-in 1.4s cubic-bezier(0.2, 0.9, 0.3, 1) backwards; }
+}
+@keyframes wm-pop { from { transform: scale(0.2); opacity: 0; } }
+@keyframes wm-rise { from { transform: translateY(40px); opacity: 0; } }
+@keyframes wm-settle { from { transform: translateY(-30px); opacity: 0; } }
+@keyframes wm-climb { from { transform: translate(-40px, 150px); opacity: 0; } 20% { opacity: 1; } }
+@keyframes wm-fall { from { transform: translateY(-260px); opacity: 0; } 15% { opacity: 1; } }
+@keyframes wm-burst { from { transform: scale(0.1); opacity: 0; } 25% { opacity: 1; } }
+@keyframes wm-grow { from { transform: scale(0); } }
+@keyframes wm-draw { from { stroke-dashoffset: 1; opacity: 0; } 5% { opacity: 1; } to { stroke-dashoffset: 0; } }
+@keyframes wm-flicker { from { transform: scale(1, 1); } to { transform: scale(0.9, 1.12); } }
+@keyframes wm-sway { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+@keyframes wm-drift { from { transform: translateX(-34px); opacity: 0.2; } }
+@keyframes wm-fade { from { opacity: 0; } }
+@keyframes wm-turn { from { transform: rotate(-720deg); } }
+@keyframes wm-spin-in { from { transform: rotate(-110deg) scale(0.4); opacity: 0; } }
+@keyframes wm-sweep { from { transform: rotate(-150deg); } }
+@keyframes wm-pour { from { transform: scaleY(0.1); opacity: 0; transform-origin: 0 -86px; } }
+@keyframes wm-beat { 50% { transform: scale(1.04, 0.96); } }
+@keyframes wm-ring { 25% { transform: rotate(16deg); } 75% { transform: rotate(-16deg); } }

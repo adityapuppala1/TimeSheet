@@ -12,13 +12,16 @@ import { AudienceField } from "../people/AudienceField";
 import { HrToggleRow } from "../people/HrSupportSettingsShared";
 import { HrField, HrSheetForm, HR_SELECT_CLASS } from "../people/hr-org-ui";
 import { Input } from "../ui/input";
-import { Textarea } from "../ui/textarea";
+import { RichComposer } from "../rich/RichComposer";
+import { useAttachments } from "../rich/use-attachments";
 import { newQuestion, QuestionEditor } from "./QuestionEditor";
 import { SurveyPromise } from "./SurveyPromise";
 
 type Options = Awaited<ReturnType<typeof hrSurveysApi.options>>;
 interface Props {
   item: HrSurveyView | null;
+  /** Hashtags used before, for suggestions. */
+  tagChoices?: readonly string[];
   onClose: () => void;
   onSaved: (s: HrSurveyView) => void;
 }
@@ -44,15 +47,18 @@ function blank(anonymous: boolean): HrSurveyInput {
 }
 const inputOf = (s: HrSurveyView): HrSurveyInput => ({ title: s.title, intro: s.intro, questions: s.questions, anonymous: s.anonymous, breakdown: s.breakdown, audience: { kind: s.audience.kind, ids: s.audience.ids }, opensAt: s.opensAt, closesAt: s.closesAt ?? "" });
 
-function Form({ item, onClose, onSaved, options }: Readonly<Props & { options: Options }>) {
+function Form({ item, tagChoices = [], onClose, onSaved, options }: Readonly<Props & { options: Options }>) {
   const qc = useQueryClient();
   const [d, setD] = useState<HrSurveyInput>(() => (item ? inputOf(item) : blank(options.anonymousByDefault)));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const write = useHrWrite<HrSurveyView>("Could not save. Try again.");
+  const media = useAttachments("surveys", item?.media);
   const anonymous = useId();
   const set = (patch: Partial<HrSurveyInput>) => setD((now) => ({ ...now, ...patch }));
   const submit = () => {
-    const parsed = hrSurveyInputSchema.safeParse(d);
+    const held = media.blocked();
+    if (held) return write.setProblem(held);
+    const parsed = hrSurveyInputSchema.safeParse({ ...d, media: media.value() });
     setErrors(parsed.success ? {} : fieldErrors(parsed.error.issues));
     if (!parsed.success) return write.setProblem("Check the marked fields.");
     write.run(
@@ -73,9 +79,17 @@ function Form({ item, onClose, onSaved, options }: Readonly<Props & { options: O
       saving={write.pending}
       problem={write.problem}
       action={scheduled ? "Save" : "Save draft"}
+      hold={media.sending ? "Uploading..." : undefined}
     >
       <HrField label="Title" required error={errors.title}>{(p) => <Input {...p} className="min-h-[44px]" maxLength={150} value={d.title} onChange={(e) => set({ title: e.target.value })} />}</HrField>
-      <HrField label="Introduction" error={errors.intro} help="Say what you do with the answers.">{(p) => <Textarea {...p} rows={3} maxLength={2000} value={d.intro} onChange={(e) => set({ intro: e.target.value })} />}</HrField>
+      <RichComposer
+        area="surveys"
+        media={media}
+        errors={errors}
+        textError={errors.intro}
+        previewTitle={d.title}
+        text={{ value: d.intro, onChange: (intro) => set({ intro }), label: "Introduction", help: "Say what you do with the answers. @ names a person, # adds a hashtag.", rows: 3, maxLength: 2000, saved: item?.people, tagChoices, mentionNote: d.audience.kind === "ALL" ? undefined : "only people in the audience are told. Saving checks this." }}
+      />
       <HrToggleRow id={anonymous} label="Anonymous" hint="It can't be changed once the survey is open." checked={d.anonymous} onChange={(on) => set({ anonymous: on })} />
       <div className="grid min-w-0 gap-1.5">
         <p className="text-xs text-muted-foreground">People read this before the first question:</p>

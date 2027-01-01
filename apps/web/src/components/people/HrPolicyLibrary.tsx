@@ -173,7 +173,7 @@ export function HrPolicyLibrary() {
         <section aria-label="Company policies" className="grid min-w-0 gap-3">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-semibold">Company policies</h2>
-            <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <div className="contents min-w-0 flex-wrap items-center gap-3 sm:flex">
               {canConfig && (
                 <div className="flex min-h-[44px] items-center gap-2">
                   <Checkbox id="hr-policies-archived" checked={showArchived} onCheckedChange={(v) => setShowArchived(v === true)} />

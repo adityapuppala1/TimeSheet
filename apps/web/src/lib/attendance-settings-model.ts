@@ -92,6 +92,8 @@ export const FIELD_LABELS: Partial<Record<keyof AttendanceSettings, string>> = {
   streetMapAttribution: "Street map attribution",
   kioskEnabled: "Kiosk punch-in",
   celebrationsEnabled: "Birthdays and anniversaries",
+  ownDayWelcomeEnabled: "Own-day welcome on the phone Home",
+  holidayWelcomeEnabled: "Holiday welcome on the phone Home",
   overtimeEnabled: "Overtime",
   overtimeDailyThresholdHours: "Overtime: daily threshold",
   overtimeWeeklyThresholdHours: "Overtime: weekly threshold",
@@ -406,7 +408,7 @@ const KEYS_BY_SECTION: Record<string, ReadonlyArray<keyof AttendanceSettings>> =
   wfh: ["wfhEnabled", "wfhDaysPerQuarter", "wfhWorkModes", "wfhRequiresApproval", "wfhOverQuotaRule"],
   probation: ["probationEnabled", "probationMonths", "probationReminderDays"],
   encashment: ["exitEncashmentMaxDays"],
-  celebrations: ["celebrationsEnabled"]
+  celebrations: ["celebrationsEnabled", "ownDayWelcomeEnabled", "holidayWelcomeEnabled"]
 };
 
 export function sectionOfSetting(key: keyof AttendanceSettings): string | undefined {

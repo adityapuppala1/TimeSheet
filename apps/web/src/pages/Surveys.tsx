@@ -7,6 +7,9 @@ import { usePhoneFrame } from "../lib/phone-look";
 import { useSearchParams } from "react-router";
 import { hrSurveyProblems, type HrMySurvey, type HrMySurveys, type HrSurveyAnswerItem } from "@timesheet/shared";
 import { PlainText } from "../components/announcements/PlainText";
+import { MediaGallery } from "../components/rich/MediaGallery";
+import { TagFilter } from "../components/rich/TagFilter";
+import { Thumb } from "../components/rich/Thumb";
 import { HrProblem } from "../components/hiring/HrConflict";
 import { Load } from "../components/joining/joining-ui";
 import { useHrWrite } from "../components/joining/use-hr-write";
@@ -26,7 +29,11 @@ const summary = (mine: HrMySurveys | undefined) => (mine?.waiting ? waitingText(
 
 export function SurveysPage() {
   const q = useQuery({ queryKey: HR_MY_SURVEYS_KEY, queryFn: hrSurveysApi.mine, retry: false });
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const tag = params.get("tag");
+  const tagged = useQuery({ queryKey: [...HR_MY_SURVEYS_KEY, "tag", tag], queryFn: () => hrSurveysApi.mineTagged(tag!), enabled: tag !== null, retry: false });
+  // Sending answers refreshes the whole list, so the newest of each one is there.
+  const shownOf = (all: HrMySurveys) => (tag === null ? all.items : (tagged.data?.items ?? []).map((i) => all.items.find((s) => s.id === i.id) ?? i));
   return (
     <div className="grid min-w-0 gap-5">
       <HrPageHeader title="Surveys" icon={ClipboardList} description={summary(q.data)} />
@@ -35,11 +42,16 @@ export function SurveysPage() {
           mine.items.length === 0 ? (
             <HrEmptyState title="No survey is open" description="When HR asks you something, it shows here until it closes." />
           ) : (
-            <ul className="mx-auto grid w-full min-w-0 max-w-3xl gap-3">
-              {mine.items.map((s, i) => (
-                <li key={s.id} {...revealProps(i, "min-w-0")}><Survey s={s} startOpen={s.id === params.get("open") || mine.items.length === 1} /></li>
-              ))}
-            </ul>
+            <div className="mx-auto grid w-full min-w-0 max-w-3xl gap-3">
+              {tag !== null && <TagFilter tag={tag} onClear={() => setParams({}, { replace: true })} />}
+              {tag !== null && tagged.data?.items.length === 0 && <HrEmptyState title="No survey with this hashtag" description="Remove the filter to see all of them." />}
+              {tag !== null && tagged.isError && <p role="alert" className="text-sm text-destructive">The filtered list could not be loaded.</p>}
+              <ul className="grid min-w-0 gap-3">
+                {shownOf(mine).map((s, i) => (
+                  <li key={s.id} {...revealProps(i, "min-w-0")}><Survey s={s} startOpen={s.id === params.get("open") || mine.items.length === 1} /></li>
+                ))}
+              </ul>
+            </div>
           )
         }
       </Load>
@@ -53,7 +65,8 @@ function Survey({ s, startOpen }: Readonly<{ s: HrMySurvey; startOpen: boolean }
   return (
     <article className={HR_CARD_CLASS} aria-labelledby={title}>
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-        <div className="grid min-w-0 gap-0.5">
+        {(s.answered || !open) && <Thumb media={s.media} />}
+        <div className="grid min-w-0 flex-1 gap-0.5">
           <h2 id={title} className="break-words text-base font-semibold">{s.title}</h2>
           <p className="text-xs text-muted-foreground">{`Open until ${longDateTime(s.closesAt)}`}</p>
         </div>
@@ -105,7 +118,9 @@ function AnswerForm({ s }: Readonly<{ s: HrMySurvey }>) {
         if (!phone || at >= s.questions.length - 1) check();
       }}
     >
-      {s.intro && <PlainText text={s.intro} />}
+      {/* On a phone they stand above the first question and do not come back with every one. */}
+      {(!phone || at === 0) && <MediaGallery media={s.media} />}
+      {s.intro && <PlainText text={s.intro} rich={{ people: s.people, tagHref: (t) => `/app/surveys?tag=${encodeURIComponent(t)}` }} />}
       <SurveyPromise anonymous={s.anonymous} />
       {phone ? (
         <PhoneSurveySteps total={s.questions.length} at={at} onAt={setAt} problem={<HrProblem text={send.problem} onReload={send.conflict ? reload : undefined} />} sending={send.pending} onSend={check}>

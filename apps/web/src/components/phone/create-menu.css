@@ -1,0 +1,51 @@
+/* "Create" of the phone design, see CreateMenu.tsx. --x and --y: the middle of the button. --way: -1 up, 1 down. --side: -1 words left, 1 right. */
+@media screen {
+  .fan-shade { position: fixed; inset: 0; z-index: 50; background: rgb(8 18 30 / 0.62); backdrop-filter: blur(6px); }
+  .fan { position: fixed; inset: 0; z-index: 50; outline: none; }
+  .fan-list { position: absolute; inset: 0 0 auto; height: calc(var(--y) + 34px); padding-bottom: 68px; display: flex; flex-direction: column-reverse; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
+  .fan:not([data-up]) .fan-list { inset: calc(var(--y) - 34px) 0 0; height: auto; padding: 68px 0 0; flex-direction: column; }
+  .fan-list > li { flex: none; display: flex; height: var(--step); align-items: center; }
+  .fan[data-left] .fan-list > li { justify-content: flex-end; padding-right: calc(100vw - var(--x) - 26px + var(--bend)); }
+  .fan:not([data-left]) .fan-list > li { padding-left: calc(var(--x) - 26px + var(--bend)); }
+  .fan-item { display: flex; align-items: center; gap: 12px; border-radius: 26px; touch-action: manipulation; }
+  .fan[data-left] .fan-item { flex-direction: row-reverse; }
+  .fan-icon { flex: none; display: grid; place-items: center; width: 52px; height: min(52px, var(--step) - 4px); border-radius: 50%; background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); box-shadow: 0 6px 18px rgb(0 0 0 / 0.3); }
+  .fan-icon svg { width: 23px; height: 23px; }
+  html[data-look="classic"] .fan-icon { background: var(--area, var(--area-home)); color: var(--area-ink); }
+  .fan-word { padding: 7px 14px; border-radius: 999px; background: hsl(var(--card)); color: hsl(var(--card-foreground)); font-size: 15px; font-weight: 600; line-height: 1.25; white-space: nowrap; box-shadow: 0 4px 14px rgb(0 0 0 / 0.22); }
+  .fan-item:active .fan-icon { transform: scale(0.92); }
+  .fan-close { position: absolute; left: calc(var(--x) - 28px); top: calc(var(--y) - 28px); display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: hsl(var(--card)); color: hsl(var(--card-foreground)); box-shadow: 0 6px 18px rgb(0 0 0 / 0.3); }
+  .fan-close svg { width: 26px; height: 26px; transform: rotate(135deg); }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .fan-shade { animation: fan-fade 0.22s ease-out; }
+  .fan-shade[data-state="closed"] { animation: fan-gone 0.24s ease-in forwards; }
+  /* Only holds the layer until everything inside is back. */
+  .fan[data-state="closed"] { animation: fan-stay 0.3s linear forwards; }
+  .fan-icon svg, .fan-close svg { will-change: transform; }
+
+  .fan-list > li { animation: fan-out 0.46s cubic-bezier(0.2, 1.25, 0.35, 1) calc(var(--i) * 34ms) backwards; }
+  .fan-icon { transition: transform 0.12s; animation: fan-turn 0.56s cubic-bezier(0.2, 1.1, 0.35, 1) calc(var(--i) * 34ms) backwards; }
+  .fan-word { animation: fan-word 0.24s ease-out calc(var(--i) * 34ms + 170ms) backwards; }
+  .fan-close svg { animation: fan-cross 0.42s cubic-bezier(0.2, 1.3, 0.35, 1); }
+
+  .fan[data-state="closed"] .fan-list > li { animation: fan-in 0.2s cubic-bezier(0.5, 0, 0.75, 0) calc((var(--count) - 1 - var(--i)) * 14ms) forwards; }
+  .fan[data-state="closed"] .fan-icon { animation: none; }
+  .fan[data-state="closed"] .fan-word { animation: fan-gone 0.1s forwards; }
+  .fan[data-state="closed"] .fan-close svg { animation: fan-plus 0.24s ease-out forwards; }
+
+  /* From the button: as far as this one stands away from it, and across the curve on the way. */
+  @keyframes fan-out {
+    from { opacity: 0; transform: translate(calc(var(--side) * var(--bend) * -1), calc(var(--way) * (var(--i) + 1) * var(--step) * -1)) scale(0.3); }
+    45% { opacity: 1; transform: translate(calc(var(--side) * 26px), calc(var(--way) * (var(--i) + 1) * var(--step) * -0.3)) scale(0.85); }
+  }
+  @keyframes fan-in { to { opacity: 0; transform: translate(calc(var(--side) * var(--bend) * -1), calc(var(--way) * (var(--i) + 1) * var(--step) * -1)) scale(0.3); } }
+  @keyframes fan-turn { from { transform: rotate(-300deg); } }
+  @keyframes fan-word { from { opacity: 0; transform: translateX(calc(var(--side) * -14px)); } }
+  @keyframes fan-cross { from { transform: rotate(0deg); } }
+  @keyframes fan-plus { to { transform: rotate(0deg); } }
+  @keyframes fan-fade { from { opacity: 0; } }
+  @keyframes fan-gone { to { opacity: 0; } }
+  @keyframes fan-stay { to { opacity: 1; } }
+}

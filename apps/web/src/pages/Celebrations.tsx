@@ -205,7 +205,7 @@ export function CelebrationsPage() {
               title="Celebrations are switched off"
               description={
                 role === "SUPER_ADMIN"
-                  ? "Switch them on under Workspace settings → People (HR) → Birthdays and anniversaries."
+                  ? "Switch them on under Workspace settings → People (HR) → Welcome moments on Home."
                   : "Your workspace has not switched on birthdays and work anniversaries."
               }
             />
@@ -312,7 +312,7 @@ function PhoneSections({ data, tab, openKey, onOpenKey }: Readonly<{ data: PageD
   const open = items.find((i) => keyOf(i) === openKey) ?? null;
   return (
     <>
-      <PhoneCelebrations items={items} today={data.today ?? ""} onOpen={(i) => onOpenKey(keyOf(i))} />
+      <PhoneCelebrations items={items} today={data.today ?? ""} onOpen={(i) => onOpenKey(keyOf(i))} paused={open !== null} extra={(i) => <NewWishesPill item={i} />} />
       <OccasionDialog item={open} today={data.today ?? ""} wishes={open?.section !== "COMING_UP"} onClose={() => onOpenKey(null)} />
     </>
   );

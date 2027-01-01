@@ -9,12 +9,14 @@ const one = (id: string) => `${root}/${encodeURIComponent(id)}`;
 
 export const hrSurveysApi = {
   mine: async () => (await api.get<HrMySurveys>(`${root}/mine`)).data,
+  /** Those with this hashtag. `waiting` stays that of all. */
+  mineTagged: async (tag: string) => (await api.get<HrMySurveys>(`${root}/mine`, { params: { tag } })).data,
   answer: async (id: string, input: HrSurveyAnswers) => (await api.post<HrMySurveys>(`${root}/mine/${encodeURIComponent(id)}/answers`, input)).data,
 
   settings: async () => (await api.get<HrSurveySettings>(`${root}/settings`)).data,
   saveSettings: async (input: HrSurveySettings) => (await api.put<HrSurveySettings>(`${root}/settings`, input)).data,
 
-  list: async () => (await api.get<HrSurveyList>(root)).data,
+  list: async (tag?: string) => (await api.get<HrSurveyList>(root, { params: tag ? { tag } : {} })).data,
   options: async () => (await api.get<HrAudienceOptions & { anonymousByDefault: boolean }>(`${root}/options`)).data,
   count: async (audience: HrAudience) => (await api.post<{ people: number }>(`${root}/count`, { audience })).data.people,
   get: async (id: string) => (await api.get<HrSurveyView>(one(id))).data,
