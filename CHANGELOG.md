@@ -10,6 +10,11 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+## 9.1.0 — Buddy Chat, a phone design, and Home with your own weather — 2027-01-01
+
+New modules are **off until they are switched on**, but a few things change for everyone on upgrade. Read **Upgrading**
+before you update: there are database migrations, and the backup comes first.
+
 ### ✨ Home on a computer
 
 - The dashboard opens under the sky of the hour, with the greeting, the sun or moon on its arc and the weather, as the phone Home does. Super admins are pointed to the weather setting while it is off.

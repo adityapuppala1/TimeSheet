@@ -96,7 +96,7 @@ images in `apps/web/public/product/` feed the landing page and the in-app Help m
 
 ## By the numbers
 
-Counted from the tree on main (recounted 2027-01-01, for the next release), not estimated — regenerate any of these with the one-liners in
+Counted from the tree on main (recounted 2027-01-01, for 9.1.0), not estimated — regenerate any of these with the one-liners in
 [CONTRIBUTING.md](CONTRIBUTING.md#regenerating-readmes-by-the-numbers) rather than trusting a figure
 that looks stale.
 
