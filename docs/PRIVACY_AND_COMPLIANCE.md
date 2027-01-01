@@ -184,11 +184,18 @@ When an exit has been accepted, the person is deactivated by a job that runs eve
 - **Exports:** there is no candidate self-export. HR can download a candidate's data for them (masked, audited, shown in the data access log as "Candidate copy").
 - **Deactivation** uses the person's own time zone. Someone who has not set one is judged on the server's time zone (section 9).
 
-**Weather on the phone Home** (off until a super admin switches it on)
+**Weather on Home** (off until a super admin switches it on; each person can switch it off for themselves)
 
-- The server sends the rounded position of a work site or the office to the Norwegian weather institute, and for people who choose "Where I am" that of their phone, rounded to about
-  11 km. No name goes with it. A phone's position is stored nowhere, no colleague or administrator sees it, and it has nothing to do with punches. In a remote area with one
-  person, 11 km can still say who is there. <!-- code: services/weather/ -->
+- **Position.** The person's browser or phone asks them whether the app may know where they are. With a yes, the position is rounded to about
+  1 km on the device and sent to your server, which asks the **Norwegian Meteorological Institute** (`api.met.no`) for the forecast of the point of a
+  grid of about 11 km nearest to it. No name goes with it, only your contact: `WEATHER_CONTACT`, or the address of your server. It sees your server's
+  internet address, never the person's, and keeps its access logs in Norway (<https://docs.api.met.no/doc/TermsOfService>). A server with the key of a paid
+  plan asks **Open-Meteo** instead, which keeps server logs that can contain coordinates for up to 90 days (<https://open-meteo.com/en/terms>).
+- **Without a position** (refused, or none) your server sends the person's **internet address** to **GeoJS** to learn a rough city. Business use is allowed. GeoJS says it
+  keeps no access logs. Switch this off with `WEATHER_IP_LOOKUP=false`. Behind a VPN or a mobile network the city can be wrong.
+- Neither a position nor the looked-up place is stored, no colleague or administrator sees it, and it has nothing to do with punches. In a remote
+  area with one person, 1 km can still say who is there. The city's name is looked up on your own server in a list from GeoNames.
+  <!-- code: services/weather/ -->
 
 **Hosting**
 

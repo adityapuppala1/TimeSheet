@@ -220,13 +220,17 @@ The workspace's own logo and display name — what makes the product read as the
 - `GET /branding/phone-design`, `PUT /branding/phone-design` `{ enabled, look, fixed }` — SUPER_ADMIN. The new phone design: on or off,
   the look people start with (`professional` or `classic`), and whether it holds for everybody. Everybody else gets it with
   their own session, as `phoneDesign`. Audited.
-- `POST /weather` — anybody signed in. The weather on the phone Home: `{}` for the caller's own work site or the office, or
-  `{ latitude, longitude }` of their phone, rounded to one decimal there and again here. A body and not the address, so that it is in no access log.
-  Answers `{ code, temperature, night, note?, at }` or 204: off, no place, or no forecast younger than six hours. `code`: `clear`, `cloud`,
-  `rain`, `fog`, `heat`, `snow`, `storm`. `note`: `RAIN_AT_END` or `SNOW_AT_END` (when the caller's shift ends today), `HEAT` (until), `STORM` (from), each with
-  `at`. 422 `WEATHER_BAD_PLACE`; 429 `WEATHER_TOO_MANY_PLACES` after six new places in an hour. A phone's position is never stored.
-- `GET /weather/settings`, `PUT /weather/settings` `{ enabled, office: { latitude, longitude } | null }` — SUPER_ADMIN. 409 `WEATHER_NO_CONTACT`
-  while the server has no `WEATHER_CONTACT`. Everybody else gets `weather: true | false` with their own session. Audited, without the position.
+- `POST /weather` — anybody signed in. The weather where the person is: `{ latitude, longitude }` of their device, rounded to two decimals there
+  and again here (a body and not the address, so that it is in no access log), or `{}` for a rough place from their internet address. Never the
+  office's. Answers `{ source, code, temperature, night, at, coordinates, approx, note? }` or 204: off, no place, or no forecast that is still good.
+  `source`: who gave the forecast, `met` (the Norwegian Meteorological Institute) or `open-meteo` (servers with its key); its credit must be shown with the details.
+  `code`: `clear`, `cloud`, `rain`, `fog`, `heat`, `snow`, `storm`. The forecast is that of the nearest point of a 0.1° grid; `coordinates` are those sent. Also, each only when known: `accuracyKm` (rough place), `place { city,
+  region?, country }`, `feelsLike`, `today { high, low, rest? }` (`rest: true`: of what is left of the day), `humidity` (%), `wind { speed, from? }` (m/s, degrees), `rain { hour, six?, chance? }`
+  (mm, %; no chance from `met`), `uv` (from `met` only under a clear sky), `uvMax` (not from `met`), `sunrise` and `sunset` (the next of each), `hours` (up to eight of `{ at, code, night, temperature }`). `note`:
+  `RAIN_AT_END` or `SNOW_AT_END` (when the caller's shift ends today), `HEAT` (until), `STORM` (from), each with `at`. 422 `WEATHER_BAD_PLACE`;
+  429 `WEATHER_TOO_MANY_PLACES` after twelve new places in an hour. A position is never stored.
+- `GET /weather/settings`, `PUT /weather/settings` `{ enabled }` — SUPER_ADMIN. Everybody else gets `weather: true | false` with their own
+  session. Audited.
 - `PATCH /branding` `{ displayName }` — SUPER_ADMIN; `null`/empty restores the product name.
 
 **Why the read half is unauthenticated, and why the bytes are not under `/uploads`:** the logo has
@@ -292,6 +296,17 @@ halves of that (`tests/unit/branding-storage.test.ts`).
   and AI identities) and can be neither chosen nor changed: `409 ACCOUNT_TYPE_SYSTEM`. `POST /users` and `PATCH /users/:id` accept
   `accountType` (EMPLOYEE or EXTERNAL); setting it is for SUPER_ADMIN, otherwise `403 ACCOUNT_TYPE_FORBIDDEN` (sending the stored value
   back is no change). A change is audited as `user.account_type_changed` with the user id, the field and the two values.
+  - **What an EXTERNAL account with the EMPLOYEE role can't open:** the org chart and people search, celebrations, setting a stand-in
+    for leave, ticket, cost and security reports, blueprints, AI agents and workflows (`services/external-access.ts`):
+    `403 CLOSED_FOR_EXTERNAL`. `deniedModules` of `/auth/me` names these modules, so menus, Ask AI, MCP and notices follow.
+    Open inside them is what is its own anyway: `/team/reports` (and `hours-trend`), `/team/sla-summary`, `/team/escalations`,
+    `/team/timesheet-anomalies`, `/reports/employee-summary`, `GET /leave/delegations` and its `revoke`, `GET /flows/waiting` and
+    `POST /flows/runs/:runId/decision`.
+  - **Limited to the projects it is a member of** (`services/project-only.ts`), otherwise **404**: requirements documents (the
+    document's project; without one, every related ticket must be in its projects) and goals (every link must be such a project or a
+    ticket in it). Without a project neither is shown. A document is shown once it is `READY`, without the interview and the uploaded
+    source, and only its reading addresses answer. Search, Ask AI and a ticket's `documents` follow. With any higher role it has
+    what that role gives.
   - From EXTERNAL to EMPLOYEE the same save must carry `joinDate`, the day they are employed from: otherwise
     `422 EMPLOYED_FROM_REQUIRED`. Leave, attendance and payroll count from that day.
   - `GET /users/:id/account-type-impact` *(SUPER_ADMIN)* → what stops counting when the account becomes External, for the warning in the
@@ -369,8 +384,8 @@ since been deactivated.
 - `GET /projects`
 - `POST /projects`
 - `PATCH /projects/:id`
-- `POST /projects/:id/modules`
-- `POST /modules/:id/submodules`
+- `POST /projects/:id/modules` `{ name }` — 1 to 160 characters, otherwise **422**; **404** for an unknown or deleted project
+- `POST /projects/modules/:id/submodules` `{ name }` — the same; **404** for an unknown module
 
 ### Activity types
 
@@ -937,6 +952,8 @@ clamp and the audit trail are the existing ones — the Studio adds no new write
 
 - `GET /flows/runs?flowId=&limit=` — what the flows have actually DONE: each run with its subject,
   status, one-line summary and every step's outcome. `tickets:view`, like the flow list.
+- `GET /flows/waiting` — the steps waiting for the caller: `{ id, subjectLabel, startedAt, awaitingOrder, flow: { name, emoji } }`.
+  The page `/app/workflow-approvals`, where the notice and the mail lead.
 - `POST /flows/runs/:runId/decision` `{ approved }` — clear a gate. **Not SUPER_ADMIN**: the step named
   a person, and that person is who may clear it. Enforced server-side, so the route is the door and not
   the lock. `409` if the run is not waiting, `403` if somebody else was asked.
@@ -1259,7 +1276,8 @@ entitlement, except the budget panel which needs only `reports:view`.
 
 - `GET /approvals/ticket/:ticketId`, `POST /approvals`, `DELETE /approvals/:id` —
   `approvals:manage` to create. Each step names **exactly one** approver, internal or guest,
-  never both and never neither. Guest tokens are never returned to the panel.
+  never both and never neither. Guest tokens are never returned to the panel. All three are for people who can see the ticket's
+  project, otherwise **403**; an unknown approval is **404**.
 - `POST /approvals/steps/:stepId/decide` — the decision belongs to the named approver and nobody
   else, not an admin and not the requester. Out-of-turn is **409**, already-decided is **409**.
 - `POST /approvals/steps/:stepId/resend` — mints a fresh guest link and kills the previous one.
@@ -2036,6 +2054,7 @@ All three routes are for a SUPER_ADMIN by the role they work in now.
 | Code | Status | When |
 | --- | --- | --- |
 | `MODULE_OFF_FOR_ROLE` | 403 | The active role has lost the module of this route. |
+| `CLOSED_FOR_EXTERNAL` | 403 | An EXTERNAL account with the EMPLOYEE role asks for something that is for the company's own people. |
 | `MODULE_NOT_IN_PLAN` | 403 | The plan leaves the module out (`PlanTierLimit.subModuleDenies`, `Organization.subModuleOverrides`). Super admins too. |
 | `ACCESS_CHECK_UNAVAILABLE` | 503 | The choices could not be read and there is no earlier copy. Super admins pass. |
 
@@ -2787,7 +2806,7 @@ project-scoping; voiding is `SUPER_ADMIN`.
 | `POST /attestations` | Issues (persists). Body: `{ projectId, periodStart, periodEnd }` as `YYYY-MM-DD`. Returns 422 if the period mixes currencies. |
 | `GET /attestations?projectId=…` | Project-scoped list. `projectId` is required — there is no cross-project listing. |
 | `GET /attestations/:id` | The frozen payload as a JSON download, plus `payloadHash` (SHA-256) for tamper checking. |
-| `GET /attestations/:id.pdf` | Same content as a PDF. |
+| `GET /attestations/:id.pdf` | Same content as a PDF. `422 ATTESTATION_INCOMPLETE` when the stored record lacks something the PDF needs. Like every PDF here `503 PDF_BUSY` after 20 seconds of waiting: three are drawn at a time per process. |
 | `POST /attestations/:id/void` | `SUPER_ADMIN`. Requires a reason. **Never deletes** — a client may already hold a copy. |
 
 The payload deliberately contains **no** face embeddings, image paths, similarity scores,
@@ -3984,6 +4003,39 @@ Off by default (`celebrationsEnabled` in `PUT /api/attendance/admin/settings`, a
 - `PATCH /api/users/:id` accepts `joinDate` (USERS_MANAGE) and `dateOfBirth` (SUPER_ADMIN only, `403` otherwise).
   `GET /api/users/:id/celebrations` → `{ joinDate, celebrationsOptOut }`, plus `dateOfBirth` for a super admin.
 - No other response carries `dateOfBirth`: the tenant Prisma client omits it unless a query selects it.
+- `GET /api/attendance/celebrations/my-day` → `{ date, own: [{ kind, design: "candles" | "card" | "balloons" | "sky",
+  variation: 0..11, years?, line, note, wishCount }], holiday }`, for the phone Home. `own` is the caller's own
+  occasion of today (both when they fall on one day), and empty on every other day, while celebrations are off or after
+  opting out. Nothing about anyone else: the design is worked out from the workspace and the date so that no two
+  celebrants of a day share one, and it is never the design of the same occasion a year before. `note` is the stored
+  celebration note, or a template; no AI call is made.
+
+#### Welcome moments on the phone Home
+
+- `GET /api/attendance/celebrations/my-day` → `{ date, own: [{ kind, design, variation, years?, line, note, wishCount }], holiday }`. `own`: the
+  caller's own birthday or work anniversary today (the Celebrations page on, `ownDayWelcomeEnabled`, not opted out). `holiday`:
+  `{ key, name, date, recipe } | null`, today's holiday of the caller's own calendar (Attendance or Leave on, `holidayWelcomeEnabled`), an
+  optional one only when they took it. Nothing about anybody else, and no AI call. The route is open to every role: one that has lost
+  Celebrations gets `own: []` and the holiday. `date` and `own` follow the server's time zone, like the Celebrations page; `holiday` the
+  caller's own. A part that fails is left out and logged.
+- A `recipe` is `{ scene, palette, motifs, motion, tone, greeting, line }` from the fixed lists in `packages/shared/src/welcome-moments.ts`, which
+  also holds the designs that come with the app and the one check (`checkHolidayRecipe`) of server and browser. A design belongs to a
+  holiday by its name, without years, punctuation and small differences in spelling.
+- Both switches are on by default and saved with `PUT /api/attendance/admin/settings`.
+
+Whoever manages the holiday calendars (a super admin, or an HR Admin holding `hr:config`; changes need the `attendanceEnabled` plan), under
+`/api/attendance/admin/welcome-moments`. Each change answers the changed card, is audited as `attendance.welcome_*`, and is `404` for a holiday that is
+in no calendar of this or the next year.
+
+- `GET /` → `{ ownDayWelcomeEnabled, holidayWelcomeEnabled, celebrationsEnabled, aiOff, holidays: [{ key, title, dates: [{ date, optional,
+  calendars }], enabled, source: "BUILT_IN" | "AI" | "ADMIN", recipe, generic, draft, creating, problem, hasBuiltIn, solemn, updatedAt }] }`.
+- `PUT /:key` `{ enabled?, recipe? }`; `422 WELCOME_RECIPE` names what is wrong. `POST /:key/built-in` puts the app's design back.
+- `POST /:key/ai` `{ wish? }` (up to 200 characters) makes a draft that only admins see. `403 WELCOME_AI_OFF`, `402` over the budget,
+  `409 WELCOME_AI_BUSY` while one is being made, `409 WELCOME_DRAFT_CHANGED` when the answer came too late to be kept, `502` without a usable answer; the design in use stays. 10 a minute for each person.
+- `POST /ai-missing` → `202 { started, left }`: drafts in the background for up to 20 holidays that only have the general design.
+- `POST /:key/draft/use` `{ updatedAt }` puts the draft in use, `409 WELCOME_DRAFT_CHANGED` when it is no longer the one on screen.
+  `DELETE /:key/draft` throws it away.
+- The AI capability is `holiday_welcome_design` (`holidayWelcomeDesignsEnabled`). It gets the holiday's name and the wish, as data.
 
 #### Celebrations page and wishes (V28)
 
@@ -4396,6 +4448,10 @@ Mounted at `/api/buddy`. The contract of the status and the settings is `package
 - `GET /status`: every signed-in person, never a refusal for the module being off. `{ available, readOnly, reason, can: { createGroups, sendFiles, useAi, linkCards }, limits }`. `useAi` has one answer for each helper: `{ catchUp, improveText, translate, draftTicket }`.
   `reason` is `OFF` (the switch), `ROLE`, `ACCOUNT` (only accounts tagged Employee can use it: never an External or system account, or an AI teammate), `SERVER` (no keys, or not the ones this workspace was set up with) or `NOT_IN_PLAN`.
   All four must agree, and they are asked in that order on every request. `limits` is null while it is not available.
+  `askRules` is there, and true, until the person accepted the rules as they are now.
+- `PUT /rules` `{ version }`: accepts the rules (`packages/shared/src/buddy-rules.ts`), 204. 422 for any other version. Until then everything that puts something in front of
+  other people answers 403 `BUDDY_RULES`: messages, edits, reactions, forwards, pins, files, typing, group names and pictures, new groups, adding people, invitations, and opening or writing a private chat.
+  Reading, reporting, blocking, deleting and leaving go on.
 - `GET /settings` (super admin): `{ version, updatedAt, settings, plan, locks, people, approvers, approversProposal, unreadable, unreadableAlerts, keys }`. `settings` holds the choices as they
   were made; `plan` what the plan allows now; `locks` the switches that can't be turned on now, each with `by` (`LATER`, `PLAN` or `SERVER`)
   and a sentence to show. Nothing is stored until the first save (`version` 0). `keys` says whether this server's keys open the chats, whoever asks:
@@ -5490,6 +5546,47 @@ Errors: `HR_BENEFIT_NOT_FOUND` (404), `HR_BENEFIT_CHANGED`, `HR_BENEFIT_STATE`, 
 `HR_BENEFIT_NOT_ELIGIBLE`, `HR_BENEFIT_NOT_OFFERED`, `HR_BENEFIT_NOT_EMPLOYEE`, `HR_BENEFIT_COST_CHANGED` and `HR_BENEFIT_MONTH_CLOSED` (409),
 `HR_BENEFIT_INVALID` (400 or 422), `HR_BENEFIT_OWN` (403); on the payroll export `HR_PAYROLL_BENEFITS_FORBIDDEN` (403),
 `HR_PAYROLL_BENEFIT_CURRENCIES` (409) and `HR_PAYROLL_BENEFITS_CORRECTIONS` (422).
+
+### Pictures, videos, hashtags and mentions
+
+The same in announcements (`body`), the introduction of a survey (`intro`) and lessons (`body` of a `TEXT` lesson; media beside every kind). The
+contract is `packages/shared/src/hrms-media.ts`. `<area>` is `announcements`, `surveys` or `learning`; the module, its sub-module in Roles & access
+and the rules of that area apply.
+
+| Route under `/api/hr/<area>` | Who | Purpose |
+|---|---|---|
+| `POST /media` | HR | One file as the body, `Content-Type: application/octet-stream`. Answers `{ fileId, kind, mime, sizeBytes, width, height, url }`. Unsaved, it goes after a day |
+| `GET /media/:fileId` | HR | A file of this area, or your own upload that is not saved yet |
+| `GET /mine/media/:fileId` | signed in | Only while you can see an announcement, survey or lesson that has it. A lesson of a course in progress has to be opened first |
+| `GET /mention-people` (`q`) | HR | Up to 20 employees: `id`, `name`, `jobTitle`, `avatarUrl` |
+
+**Media.** `media` in a save is the whole list in order, at most 6: `{ kind: "IMAGE" or "VIDEO", fileId, alt, decorative }` or
+`{ kind: "YOUTUBE", link, alt, decorative }`. `alt` may be empty only with `decorative: true`. Left out, the list stays as it is. It changes the `version` like
+any other field. Only whoever uploaded a file can add it. Pictures (JPEG, PNG, GIF, WebP) up to 10 MB, drawn anew without what the camera wrote
+into them; videos (MP4, WebM) up to 100 MB. The place a phone writes into a video, and its other notes there, are overwritten; what some action cameras and drones
+record as a track of its own, second by second, stays, and so does whatever can be seen or heard. The content decides the type. With
+the virus scanner on, no answer means no file; with it off, these files are taken unchecked, as for other HR uploads (`POST /learning/files`, the file of
+a lesson itself, is refused then: `HR_LEARNING_NO_SCANNER`). 20 uploads a minute for each person, one at a time, and four on each API server; otherwise
+`429 HR_DOCUMENT_RATE_LIMITED` or `503 HR_DOCUMENT_BUSY`, with `Retry-After`. An upload may take 30 minutes, after the first five with at least 512 KB in every two. Of YouTube only the id and the
+start second are stored, and the server never asks it for anything.
+
+An `<img>` and a `<video>` send no sign-in header, so a `GET` of an area sets the cookie `hrMedia` (HttpOnly, SameSite=Strict, this area only, 12 hours and never longer than the session). It
+says whose session asks for a file, and nothing else can be done with it; the session and the right to see the item are checked for every request, which does not count as activity of the person. Files answer one
+`Range`, and `304` to the `ETag` after that check.
+
+**Texts.** A mention is `@[user id]`, and `@[former]` once that person was erased. A hashtag is `#` and 2 to 40 letters, digits or `_` of any
+script. An answer has `media`, `tags` and `people` (`id`, `name`, `avatarUrl`, `left`) beside the text; for HR `people` also has `inAudience`. Names
+are looked up each time; whoever left is "Former user". `?tag=` filters `GET /mine` and `GET /` of announcements and surveys, and `GET /mine/catalogue` of learning
+(courses with a lesson that has it). `unread`, `toConfirm` and `waiting` always count everything.
+
+Whoever is mentioned and can see the item is told once, in the app and on their devices: with the message about the item, or on its own when an edit named
+them later, or they got the course later. There is never an extra email, and never a second notice after an edit. Somebody who can't see it is not told.
+
+Withdrawing an announcement or removing a lesson lets its files go; deleting a draft also removes its links, hashtags and mentions.
+
+Errors: `HR_MEDIA_NOT_FOUND` (404), `HR_MEDIA_TYPE` (415), `HR_MEDIA_TOO_LARGE` (413, `details.maxMb`), `HR_MEDIA_INVALID` (422), `HR_MEDIA_REFUSED` (422: damaged, or a
+virus in a video), `HR_MEDIA_NOT_SCANNED` (503), `HR_MEDIA_RATE_LIMITED` (429), `HR_MENTION_UNKNOWN` and `HR_MENTION_TOO_MANY` (422, 50 at most), and those of
+every HR upload.
 
 ### Learning courses
 

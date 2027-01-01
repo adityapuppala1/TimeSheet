@@ -55,6 +55,8 @@ images in `apps/web/public/product/` feed the landing page and the in-app Help m
 | **People (HR) (opt-in, plan-tiered)** | An HR module that stays off until a workspace switches it on, with the HR, HR Admin and Recruiter roles. Team: encrypted employee profiles where a second person checks every bank, ID or legal-name change, a private encrypted document store with verification and expiry reminders (one document per type; a person asks HR to replace or remove one), policy and privacy-notice acknowledgements, joining checklists with pre-joiners converted to accounts, retention reviews with a two-person erase, and a Download my data export for each person (open to every plan). Team also covers hiring (jobs, careers page, interviews, offers, five open jobs at once), a joining page, performance reviews, HR help with private reports, an equipment register and announcements. Enterprise adds positions, expense claims, pay records, surveys, training, probation reviews and extension requests, exits with notice rules and deactivation on the last day, learning courses, benefits, and a payroll hand-off (a two-person month lock and provider export files, built from attendance). Ask AI has no tool that reads HR records, and a data access log shows HR Admins who revealed or exported whose data. Job boards, background checks and e-signature are recorded by hand: no vendor connector ships yet. Needs `HR_DATA_KEYS` and a backed-up `STORAGE_HR_DIR`; see [the privacy and compliance guide](docs/PRIVACY_AND_COMPLIANCE.md). |
 | **Buddy Chat (opt-in, off by default)** | Chat between colleagues, Team and Enterprise: one to one and groups, threads, reactions, mentions, checklists, stickers, search, files checked for viruses before anyone else sees them, ticket and sprint links as cards, "Make a ticket", AI help that is off until switched on, reports with named reviewers, retention and a totals-only dashboard. No role opens a chat it is not in, apart from investigations where a workspace switches them on. Encrypted in transit and in storage. Needs `BUDDY_DATA_KEYS`; files need the virus scanner. |
 | **Installable app and notifications** | Install from the browser on a phone or computer under your own name and logo. Notifications on devices are off until a super admin allows them and each person switches them on; they name no content. Needs https and `WEB_PUSH_PRIVATE_KEY`. |
+| **Phone design and phone app (opt-in, off by default)** | Pages made for a phone in two looks, Professional and Classic, switched on by a super admin. Home shows the weather of where the person is, and greets them on their own day and on the holidays of their calendar. The Android app is yours to build and sign from `mobile/`, with sign-in by fingerprint or face; it is in no app store, and the iPhone project has never been built. |
+| **Pictures, videos, hashtags and mentions** | Announcements, surveys and lessons take up to six pictures, GIFs, videos and YouTube videos, with #hashtags and @mentions. Only who can see the text can open its files. |
 | **Benefits and learning courses (opt-in, Enterprise)** | Benefit plans with yearly windows, life events, family members, nominees and a monthly insurer file. Courses with video, documents, text, links, quizzes and SCORM packages, learning paths and certificates. |
 | **Salary and tax for India (a trial, off by default)** | A month's salary from dated rules, prepared by one person and approved by another, with tax regime choice, declarations and proofs, a final settlement for leavers, the yearly statutory bonus, year-end and opening figures, PDF payslips (and My salary, off by default), and files for the bank, provident fund, State Insurance and professional tax with an accounts journal. **No payroll professional has checked it**, it is in no plan until a platform admin adds it, and it moves no money and files nothing. The files are for checking only until official layouts are entered. Don't pay people from it. |
 | **Investigations in Buddy Chat (Enterprise, off by default)** | For a serious case, named chats and dates can be read for 14 days at most, after two different approvers agree; every opening is logged. Approvers are proposed by one super admin and confirmed by a second, independent one, then wait three days. Needs a password sign-in, and not every workspace can use it. Get legal advice before using it. |
@@ -94,19 +96,19 @@ images in `apps/web/public/product/` feed the landing page and the in-app Help m
 
 ## By the numbers
 
-Counted from the tree on main (recounted 2026-12-29, for the next release), not estimated — regenerate any of these with the one-liners in
+Counted from the tree on main (recounted 2027-01-01, for the next release), not estimated — regenerate any of these with the one-liners in
 [CONTRIBUTING.md](CONTRIBUTING.md#regenerating-readmes-by-the-numbers) rather than trusting a figure
 that looks stale.
 
 | | |
 |---|---|
-| REST routes | **1,320** across 126 controllers |
-| Prisma models / enums | **371** / 92, plus **238** tenant migrations and 49 control-plane migrations |
-| Services / cron workers | **340** / 58 |
-| Web pages | **216** |
-| Unit tests | **12,245** across 755 files (`npm test -w apps/api`), plus **2,833** in `apps/web` |
+| REST routes | **1,371** across 135 controllers |
+| Prisma models / enums | **401** / 92, plus **248** tenant migrations and 51 control-plane migrations |
+| Services / cron workers | **354** / 58 |
+| Web pages | **225** |
+| Unit tests | **13,400** across 797 files (`npm test -w apps/api`), plus **3,549** in `apps/web` |
 | End-to-end specs | **38** Playwright specs, run across desktop, phone, tablet, laptop, 4K, Firefox and WebKit |
-| Editable email templates | **126**, every one of them with preview, test send, revert and per-template delivery analytics |
+| Editable email templates | **128**, every one of them with preview, test send, revert and per-template delivery analytics |
 | RBAC permissions | **30**, over 8 roles — plus **5** platform-console capabilities over 5 operator roles |
 | Lint | **0 errors**, **665** warnings held under a per-rule ceiling that can only fall — see below |
 

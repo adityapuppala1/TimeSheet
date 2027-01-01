@@ -59,7 +59,7 @@
       "semver": "^7.8.6"
     },
     "archiver-utils": {
-      "glob": "^14.0.9"
+      "glob": "^15.0.20"
     },
     "exceljs": {
       "uuid": "^11.1.1",

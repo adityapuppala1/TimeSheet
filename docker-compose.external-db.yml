@@ -77,9 +77,11 @@ services:
       WEB_PUSH_PRIVATE_KEY: ${WEB_PUSH_PRIVATE_KEY:-}
       WEB_PUSH_CONTACT: ${WEB_PUSH_CONTACT:-}
       SERVICE_WORKER_ENABLED: ${SERVICE_WORKER_ENABLED:-true}
-      # The weather on the phone Home. Off without a contact.
+      # The weather on Home. Nothing has to be set (.env.example).
       WEATHER_CONTACT: ${WEATHER_CONTACT:-}
+      WEATHER_API_KEY: ${WEATHER_API_KEY:-}
       WEATHER_API_URL: ${WEATHER_API_URL:-}
+      WEATHER_IP_LOOKUP: ${WEATHER_IP_LOOKUP:-true}
       ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-15m}
       REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-14}
       # Minutes without activity before a session can no longer be refreshed. 0 = off.

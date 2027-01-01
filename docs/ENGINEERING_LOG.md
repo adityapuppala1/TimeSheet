@@ -3613,10 +3613,12 @@ shipped.
 
 #### Still open after this pass
 
-- [ ] **DNS rebinding remains possible in principle.** `assertPublicEgressTarget` resolves and
-  validates; `fetch` then resolves again. Closing the window needs an agent that pins the validated
-  IP for the connection. Documented in the file rather than left implicit, because the alternative is
-  someone later reading the guard as airtight.
+- [x] **DNS rebinding** (closed 2027-01-01). `assertPublicEgressTarget` resolved and validated;
+  `fetch` then resolved again. Every call to an address somebody typed now goes through
+  `egressFetch` (`utils/egress.ts`), whose connection is made by a lookup that refuses private
+  addresses, and which follows no redirect. `tests/unit/egress-rebinding.test.ts` runs each feature
+  against a name that changes its answer. The one exception is the directory (LDAP) address, which
+  is normally on a private network.
 - [ ] **`helm lint` still could not run** — helm is not installed on this machine. Substituted, as in
   the v2.4.0 pass: all 62 `.Values` references across the 14 templates were resolved against
   `values.yaml` (every one resolves, including the new `env.allowPrivateNetworkEgress`), and both

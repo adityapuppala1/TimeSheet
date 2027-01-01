@@ -1078,7 +1078,11 @@ fetched model list or the remote error text; the webhook test/retry routes retur
 non-`http(s)` schemes, URLs with embedded credentials, and any target that resolves to a private,
 loopback, link-local, CGNAT or reserved address. It **resolves DNS** and requires *every* returned
 address to be public, because a hostname's text proves nothing — `internal.attacker.com` with an
-`A` record of `127.0.0.1` passes any string check.
+`A` record of `127.0.0.1` passes any string check. The same check is made again by the connection
+itself (`egressFetch`), so a name that changes its answer in between (DNS rebinding) is refused too.
+Redirects are not followed: a webhook or AI endpoint that answers 3xx counts as a failed call, so
+enter its final address. Platform alert webhooks, sign-in providers' tests and model downloads use
+the same gate.
 
 - **Default is `false` (closed).** Same posture as `TRUST_PROXY_HOPS`: the safe value ships and a
   deployment whose topology needs the other one opts in.
@@ -1093,6 +1097,12 @@ in `values.yaml` (Helm), or `apps/api/.env` for a manual/systemd install. Read o
 changing it needs an api restart. `install.sh` / `install.ps1` ask on a fresh install (default no),
 and `npm run doctor` warns when it is on and the deployment looks internet-facing — a public
 `WEB_ORIGIN`, or `NODE_ENV=production`.
+
+**What does not pass this check:** the LDAP directory, and the SMTP and IMAP servers a workspace admin names. They are
+not URLs, and a company's directory or mail server normally stands on its own network, so a private address is the
+ordinary case there. It means that a workspace admin can make the API open a connection to an inner host and port. If you
+host workspaces for other companies, keep the API from your inner hosts with a firewall or network policy that lets it
+reach only what it needs (database, storage, your own mail relay).
 
 > A rejected target surfaces as a readable 422 on the settings form, and for a live webhook as
 > `blocked` in that webhook's delivery status with the reason attached — not a silent failure.
@@ -1135,6 +1145,25 @@ drawing and the browser makes no external request. If you switch it on, add the 
 `img-src` only, e.g. `CSP_IMG_SRC="https://tile.openstreetmap.org"` (or your own tile server's
 origin, `https://*.example.com` for a `{s}` subdomain template). Nothing else needs to change: the
 tiles are plain images, so `connect-src` and `script-src` stay as they are.
+
+`frame-src` names `https://www.youtube-nocookie.com` for YouTube videos in announcements, surveys and
+lessons. The player is loaded only after a tap, the server never asks YouTube for anything, and no
+other directive names it. A network that blocks YouTube loses these videos and nothing else.
+
+**Pictures and videos** of announcements, surveys and lessons are uploaded in one request to `/api/hr/*/media`, a video
+with up to 100 MB. The web container and the chart are set up for it. Your own proxy in front must
+
+- let a request body of 101 MB through;
+- wait 300 seconds for an answer and for each piece (nginx: `proxy_read_timeout 300s; proxy_send_timeout 300s;`), because
+  the API answers only after the virus scan. The API gives such an upload half an hour, and every other request 5 minutes
+  as before;
+- not collect the request first, if no unencrypted copy may touch a disk. The API and the web container write none. nginx and
+  ingress-nginx in front of them write each upload to a temporary file unless you set `proxy_request_buffering off;`
+  (`nginx.ingress.kubernetes.io/proxy-request-buffering: "off"`). The chart leaves that at the controller's default, so there
+  a copy lies on the ingress controller's disk for as long as the upload takes.
+
+A virus scanner with a smaller stream limit refuses larger videos. With the scanner off, these files are taken unchecked, like
+every other HR upload. The video, document or package of a lesson itself is refused then.
 
 There is deliberately **no `upgrade-insecure-requests`** and no HSTS in nginx: this repo supports
 plain-http LAN deployments on purpose (`APP_BASE_URL="auto"`), and both would break them. HSTS
@@ -1348,7 +1377,7 @@ migration reaches organizations beyond the default one only through the fan-out
 
 | Version | What to do | Detail |
 |---|---|---|
-| **Next release** (not numbered yet) | **Back up first; 21 tenant and 6 control-plane migrations. Migrate before the new code serves traffic**, then every workspace (`npm run migrate:tenants -w apps/api`). Buddy Chat, investigations in it, salary and tax (a trial), learning courses, benefits and notifications on devices are **off until switched on**. Investigations and the salary payslips, files and settlements need no setting of their own. Private chat is a trial for a test server only and stays off on a live one ([how to try it](#trying-private-chat-on-a-test-server)). To use them add by hand: **`BUDDY_DATA_KEYS`** (keep a copy outside the server) with a backed-up volume at **`STORAGE_BUDDY_DIR`**, **`WEB_PUSH_PRIVATE_KEY`** (and optionally `WEB_PUSH_CONTACT`), **`LEARNING_SCORM_ORIGIN`** for SCORM packages only. Files in chats need the virus scanner with `StreamMaxLength` / `MaxFileSize 260M`, `MaxScanSize 1000M`, `MaxScanTime 240000` and its temp folder in memory. Behind your own proxy, set up [the live connection](#buddy-chats-live-connection). The installed app's service worker reaches browsers by itself (`SERVICE_WORKER_ENABLED=false` removes it), and `RATE_LIMIT_PER_MINUTE` now counts per signed-in person. People halfway through a second sign-in step at the update begin again, and signing in another way in the same browser ends the old session there. Fixes the PDF previews that 9.0.x blocked behind the web server. | CHANGELOG, Unreleased |
+| **Next release** (not numbered yet) | **Back up first; 21 tenant and 6 control-plane migrations. Migrate before the new code serves traffic**, then every workspace (`npm run migrate:tenants -w apps/api`). Buddy Chat, investigations in it, salary and tax (a trial), learning courses, benefits and notifications on devices are **off until switched on**. Investigations and the salary payslips, files and settlements need no setting of their own. Private chat is a trial for a test server only and stays off on a live one ([how to try it](#trying-private-chat-on-a-test-server)). To use them add by hand: **`BUDDY_DATA_KEYS`** (keep a copy outside the server) with a backed-up volume at **`STORAGE_BUDDY_DIR`**, **`WEB_PUSH_PRIVATE_KEY`** (and optionally `WEB_PUSH_CONTACT`), **`LEARNING_SCORM_ORIGIN`** for SCORM packages only. Files in chats need the virus scanner with `StreamMaxLength` / `MaxFileSize 260M`, `MaxScanSize 1000M`, `MaxScanTime 240000` and its temp folder in memory. Behind your own proxy, set up [the live connection](#buddy-chats-live-connection). The installed app's service worker reaches browsers by itself (`SERVICE_WORKER_ENABLED=false` removes it), and `RATE_LIMIT_PER_MINUTE` now counts per signed-in person. Going back: 9.0.1 leaves pictures and videos attached to announcements, surveys and lessons out of its backups, and a test build of this release from before they existed **deletes them** in its hourly clean-up, so back up the database and the HR files together first. People halfway through a second sign-in step at the update begin again, and signing in another way in the same browser ends the old session there. Fixes the PDF previews that 9.0.x blocked behind the web server. | CHANGELOG, Unreleased |
 | **9.0.1** | **Usual update; no migrations.** If you ever replaced `HR_DATA_KEYS`, keep the old key until you have run `npm run hr:rekey -w apps/api -- --apply` on 9.0.1 and a second run without `--apply` shows nothing left on the old key. | `CHANGELOG.md`, 9.0.1 |
 | **9.0.0** | **Back up first (database and HR files); 19 tenant and 7 control-plane migrations. Migrate before the new code serves traffic**: control plane and default database, then every workspace (`npm run migrate:tenants -w apps/api`). Behaviour changes without a switch: employees send document changes to HR as a request; HR Admin can change attendance, leave and HR settings; intake, integration and AI accounts become System accounts and leave per-person lists and counts (mark auditors and clients External yourself); with virus scanning on, locked files are refused, so set `AlertEncrypted yes`, `AlertExceedsMax yes` and `StreamMaxLength` / `MaxFileSize 110M` on the scanner. New optional **`HR_TEST_CONNECTIONS`**: leave it empty where real people are hired. | CHANGELOG 9.0.0 |
 | **8.1.0** | **Usual update; one additive control-plane migration** (`20261217100000_workspace_storage_limit`), no tenant migration. It sets each plan's file storage limit (Starter 1 GB, Team 25 GB, Enterprise 250 GB) and **the limits apply immediately**: a workspace already over its limit keeps its files but cannot upload until files are deleted or the limit is raised (per workspace: `storageLimitMb` under Feature overrides). Check the console's new Storage column after updating. Managed backups now also write a files archive beside each dump, so give destinations and the API's temp directory room, or set **`BACKUP_INCLUDE_FILES=false`** for dumps only; **`BACKUP_FILES_MAX_MB`** (default 5120) caps one archive. Compose and Helm (`env.backupIncludeFiles`, `env.backupFilesMaxMb`) already pass both. | CHANGELOG 8.1.0; [Files in managed backups](#files-in-managed-backups) |
@@ -2060,19 +2089,38 @@ left, 1 a workspace failed, 2 a bad argument, 3 a dry run found something.
 
 ### The weather on the phone Home
 
-Part of the new phone design, and off until two people have done something:
+On computers and phones, and off until **a super admin** switches it on under Workspace settings > Branding > Weather on Home. Nothing has to be set for it.
 
-1. **You**, who run the server, set `WEATHER_CONTACT` to a real email address or `https://` website of your company and restart the API. MET Norway writes there when
-   something is wrong, and refuses servers that don't say. An invented one, such as `it@example.com`, stops the start.
-2. **A super admin** switches it on under Workspace settings > Branding > Weather on the phone Home, and sets where the office is.
-
-- **Outgoing connections.** The API calls `api.met.no` on port 443, and nothing else for this. Phones never call it.
-- **What it sends:** a position and your contact. For work sites and the office the position is rounded to about a kilometre. For people who choose the weather where they are,
-  it is their phone's, rounded to about 11 kilometres on the phone and again on the server. No name, no workspace and no address of a phone goes with it.
-- **What is kept:** the forecasts, in the memory of the API only, under the rounded position and nothing else. A phone's position is not in the database, a log, the audit log or a backup.
-- **How often:** never before the time the service names, and outside the Nordic countries at most every three hours for each place. Every replica has a memory of its own.
-- **When it fails** the phone Home simply has no weather. After "forbidden" (403) or "too many" (429) the API asks nothing for a while and says so in its log.
-- The licence of the data wants "Data from MET Norway" beside it. The app shows that.
+- **Who gives the forecast.** The **Norwegian Meteorological Institute** (`api.met.no`, Locationforecast 2.0). It covers the whole world, needs no key, and is free for
+  paid apps and companies too (<https://docs.api.met.no/doc/FAQ>); the data is CC BY 4.0. Whoever runs this server should read their terms once
+  (<https://docs.api.met.no/doc/TermsOfService>). They want to know who asks: set `WEATHER_CONTACT` to an e-mail address or website of yours,
+  in plain letters. Without it, or with a text that no header can carry, the server gives the address in `APP_BASE_URL`.
+- **Open-Meteo instead**, for companies with a paid plan there (<https://open-meteo.com/en/pricing>): set `WEATHER_API_KEY` to its key, and
+  `customer-api.open-meteo.com` is asked. Without a key nothing is ever sent to Open-Meteo, because their free service is for non-commercial use only. It adds
+  the chance of rain, the highest UV index of the day, and high and low of the whole day.
+- **Credit.** The weather details name who gave the forecast, with a link and the licence, one press away from Home. Do not take it out.
+- **Where the person is.** The browser or phone asks the person for their position. If they refuse, or there is none, the API looks up a rough
+  place from their internet address at GeoJS (`get.geojs.io`, no key, business use allowed: <https://www.geojs.io/docs/faq/>) and the screen says "approx.". Behind a proxy
+  set `TRUST_PROXY_HOPS` correctly, or there is no rough place. It is only looked up for an address of the open internet that
+  surely is the person's: somebody on the same private network or VPN, behind a gateway that hides callers (some Docker and Kubernetes set-ups), or
+  behind more proxies than `TRUST_PROXY_HOPS` says (the Compose default is 0) sees only "Use my location", never the server's city.
+  `WEATHER_IP_LOOKUP=false` (or `0`) switches the lookup off. Nobody is ever shown the office's weather instead.
+- **Outgoing connections.** Port 443 to `api.met.no` (with a key: `customer-api.open-meteo.com`) and `get.geojs.io`. Browsers and phones call none of them.
+- **What is sent:** to the weather service a position on a grid of a tenth of a degree, about 11 km, and your contact (or your key). To GeoJS the person's
+  internet address. No name and no workspace goes with either. `api.met.no` keeps access logs in Norway; GeoJS says it keeps none.
+- **What is kept:** forecasts and looked-up places, in the memory of the API only. A position is not in the database, a log, the audit log or a backup.
+- **How often:** each grid point not before the time the service names, and at most once in three hours (half an hour in the Nordic countries), as they ask;
+  with a key once in a quarter of an hour. Each internet address once an hour. Every replica has a memory of its own and asks at most five questions a second.
+  The Norwegian limit is 20 a second for the whole installation: with more than four busy replicas put a caching proxy in front (`WEATHER_API_URL`).
+  With a key, a request counts as 1.9 calls at Open-Meteo (19 variables), and a replica stops at 30,000 calls a day.
+- **What is worked out here**, because `api.met.no` does not give it: sunrise, sunset and night, what it feels like (when they send none), and high and low. Their
+  forecast begins with the hour that runs, so high and low are those of the **rest of the day**, on the clock in the person's profile; they are left out when that
+  clock cannot be the one of the place. The UV index is given for a clear sky only, so it is left out under clouds. There is no chance of rain.
+- **When it fails** Home keeps the last forecast for up to six hours (three with a key), then has no weather. After "forbidden" the API asks nothing for an hour or
+  longer, after "too many" for five minutes up to an hour (with a key one minute up to a quarter of an hour), and says so in its log. "ends soon (203)" in the
+  log means: this version of their service is being retired, so update TimeSphere.
+- **City names** come from a list that ships with the API, made from GeoNames `cities15000` and its regions (CC BY 4.0, <https://www.geonames.org>;
+  the app names it in the details). To renew it: `node scripts/make-city-list.mjs <cities15000.zip> <admin1CodesASCII.txt>`.
 
 ### The installed app and notifications on devices
 
@@ -2628,7 +2676,7 @@ real deployments.
 | `HR_DATA_KEYS`, `HR_DATA_KEY_ACTIVE` | unset / highest version in the ring | The People (HR) key ring (`v1:<64 hex>[,v2:...]`) and the version that encrypts. Optional, so an upgrade needs no new secret, but HR cannot be switched on without it. Never the same value as `ENCRYPTION_KEY`. [People (HR): keys](#people-hr-keys-replicas-and-upgrading) |
 | `BUDDY_DATA_KEYS`, `BUDDY_DATA_KEY_ACTIVE` | unset / highest version in the ring | The Buddy Chat master keys (`v1:<64 hex>[,v2:...]`) and the version that wraps new workspace keys. Optional: without them Buddy Chat cannot be switched on. Never the same value as `ENCRYPTION_KEY` or an HR key. [Buddy Chat keys](#buddy-chat-keys) |
 | `WEB_PUSH_PRIVATE_KEY`, `WEB_PUSH_CONTACT` | unset / `APP_BASE_URL` when it is https | The key that signs notifications on devices (64 hex characters of its own, a secret), and whom a push service writes to about a problem (`mailto:` or https). Without the key there are none. [The installed app and notifications on devices](#the-installed-app-and-notifications-on-devices) |
-| `WEATHER_CONTACT`, `WEATHER_API_URL` | unset / MET Norway | The weather on the phone Home: a real email address or `https://` website of yours, which the weather service asks for, and another address of the same forecast. Without a contact there is no weather. [The weather on the phone Home](#the-weather-on-the-phone-home) |
+| `WEATHER_CONTACT`, `WEATHER_API_KEY`, `WEATHER_API_URL`, `WEATHER_IP_LOOKUP` | unset (`APP_BASE_URL`) / unset / the service's / `true` | The weather on Home. Nothing has to be set: the Norwegian Meteorological Institute is free for business use. The key of a paid plan makes it Open-Meteo. `false` switches off the rough place from the internet address. [The weather on the phone Home](#the-weather-on-the-phone-home) |
 | `SERVICE_WORKER_ENABLED` | `true` | `false` removes the installed app's service worker from every browser at its next visit. The same section |
 | `LOG_DIR`, `LOG_ROTATE_HOURS`, `LOG_RETENTION_DAYS`, `LOG_COMPRESS_ON_ROLLOVER` | empty / `4` / `30` / `true` | [Log files](#log-files) |
 | `API_TELEMETRY_*`, `POD_NAME`, `POD_NAMESPACE`, `CLUSTER_NAME` | off in production (on when `NODE_ENV` is anything else) / unset | [Operating API request telemetry](#operating-api-request-telemetry) |

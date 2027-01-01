@@ -10,6 +10,12 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+### ✨ Home on a computer
+
+- The dashboard opens under the sky of the hour, with the greeting, the sun or moon on its arc and the weather, as the phone Home does. Super admins are pointed to the weather setting while it is off.
+- The weather on Home is that of where you are, never the office's. It names the city and region and shows what it feels like, humidity, wind, rain and sunrise or sunset. Press it for the sky of that weather, moving, the next hours, and whose forecast it is.
+- The forecast comes from the Norwegian Meteorological Institute, which covers the whole world and is free for business use, so nothing has to be set up. Servers with a paid plan at Open-Meteo can use that instead.
+
 ### ✨ Buddy Chat
 
 Chat between colleagues, inside TimeSphere. **Off until a super admin switches it on**, for the Team and Enterprise plans.
@@ -26,6 +32,7 @@ Chat between colleagues, inside TimeSphere. **Off until a super admin switches i
 - **Safety and records**: buddy requests and blocking, reports with named reviewers, blocked words and sites, how long
   messages are kept, and a dashboard of totals with alerts. No role opens a chat it is not in; the one exception is an
   investigation, below.
+- **Chat rules**: everyone accepts a few short rules before their first message. Reading, reporting and blocking work without that.
 - Chats are encrypted in transit and in storage. The server holds the key. Private chat, below, is different.
 
 ### ✨ A new design on phones
@@ -35,10 +42,20 @@ Chat between colleagues, inside TimeSphere. **Off until a super admin switches i
 - Pages made for a phone: home, time, work, chat and people, with a menu bar at the bottom and sheets instead of small windows.
 - **Two looks**, Professional and Classic. Classic gives each area a colour of its own. Everyone picks a look, and light, dark or the
   same as the phone, under *Me*, *Theme*; a super admin can set one look for all.
-- **Weather** of the office or of where the person is, on home. Off until a super admin allows it.
+- **The + button** opens into a fan: the choices fly out of it, and back when it closes.
+- **Version** of the app and of the workspace at the bottom of *Me*, with the build and when it was made, and a word if the app is
+  older than the workspace.
+- **Weather** of where the person is, on home. Off until a super admin allows it.
 - **Sign-in and the phone app's start page** show the sky of the hour with a turning globe on which daylight is where it really is.
 - Moving pictures while the app loads and while the server can't be reached. The page comes back by itself. With less motion set on
   the phone, they stand still.
+- **Holidays of your own calendar** greet people on the phone's home, each with its own drawing: diyas to light, kites, a Christmas
+  tree, quiet pictures on solemn days. Admins choose, edit or switch off each one under *People (HR)*, *Welcome moments on Home*,
+  or let AI draft one that is shown only after they accept it.
+- **Your own day**: on a birthday or work anniversary home greets the person with one of four designs: candles to blow out, a card
+  that opens, colleagues' wishes as balloons, or the name in fireworks. Nobody sharing a day gets the same one, and it is never last
+  year's. Both welcomes are on at first, each with its own switch.
+- **Celebrations** show as profile cards.
 
 ### ✨ An app on phones and computers
 
@@ -50,7 +67,17 @@ Chat between colleagues, inside TimeSphere. **Off until a super admin switches i
   project is there too, but has never been built or tried.
 - **Sign in with fingerprint or face** in the phone app (Android 10 or newer). The password is not saved, and the finger or
   face never leaves the phone. It ends when the password changes or another finger is added to the phone. People see and
-  remove their phones in their profile. A super admin can switch it off under *Single sign-on*; it is on otherwise.
+  remove their phones in their profile. Several people or accounts can share a phone: the sign-in page asks who is signing in,
+  with name and email, before the phone asks for the finger. A super admin can switch it off under *Single sign-on*; it is on otherwise.
+
+### ✨ Pictures, videos, hashtags and mentions
+
+- **Announcements, surveys and lessons** can have up to six pictures, GIFs, videos (MP4 or WebM, up to 100 MB) and YouTube videos.
+  Each has a short description for people who can't see it, or is marked as decoration. A YouTube video loads only after a tap.
+- **Hashtags** in a text can be used to find what belongs together. **Mention** a colleague with @: whoever can see the text is told once,
+  in the app, and the name is always today's. HR sees who can't see it and is not told.
+- Only who can see the text can open its files. The place a phone wrote into a photo or video is removed from it;
+  some action cameras and drones record it in a way that stays. Opening one beside a survey is not recorded.
 
 ### ✨ Benefits and learning
 
@@ -100,8 +127,14 @@ These are for everybody's sign-in, with or without the new parts.
 
 - Something begun before a password reset (a second step, a sign-in, a password change, an emailed link, a session refresh
   or a role switch) no longer takes effect after it.
+- The API's answers are marked private, so that no proxy between the server and the browser keeps a copy of them.
+- Addresses an admin enters for webhooks, chat, AI and sign-in are checked again at the moment of connecting, so a name can no longer
+  change to an address inside your network after the check.
 - An administrator's password reset, or a changed email address, ends the links mailed earlier.
 - When many people sign in at once, sign-in waits longer, and then says "Many people are signing in".
+- A date far in the future, or in the year 0, can no longer make the server hang. Dates are taken from 1900 to 2199.
+- External accounts with the Employee role no longer read what is only for the company's own people, a sign-off can be cancelled only by
+  somebody who can see the ticket's project, and a PDF or file that fails halfway no longer stops the server.
 
 ### 🐛 Fixes
 
@@ -109,6 +142,13 @@ These are for everybody's sign-in, with or without the new parts.
   broken page instead. They open now.
 - **Location** was blocked behind the supplied web server, so punching in with location and *Use my location* for work
   sites always failed. They work now; the browser still asks each person first.
+- When many emails waited at once, one that waited longer than five minutes could go out twice, and one with a sign-in link could
+  be shown as failed although it was still on its way.
+- Moving or deciding a change request no longer waits for its emails, and its notice in the app comes first.
+- When the checks on a timesheet can't be loaded, the approver is told so instead of seeing none.
+- A database error shows a plain message, without table names or other details of the server.
+- Signing in with a browser that describes itself at great length no longer fails.
+- Restoring an older backup works on servers that keep table names in small letters.
 - On phones, the first tap after typing in a form was sometimes lost. Choosing a name after "@" in a sheet works.
 - A rejected timesheet entry can be logged again with one tap, filled in, and its mail says so. An expense claim that was
   sent back shows by whom and why. Notices open the thing itself instead of a list.
@@ -120,11 +160,12 @@ These are for everybody's sign-in, with or without the new parts.
 - A chosen theme was sometimes lost when two choices followed each other quickly. The last one counts now.
 - A page opened without a connection stayed on an error after the connection was back. It opens by itself now.
 - With attendance on, nobody is asked for today's time on a weekend, a holiday or approved leave. Inbox entries name their kind in words.
+- A file with a broken name, or an upload cut off on the way, gets a clear message instead of a server error.
 - The attendance AI summary and attendance scores no longer log a database error when two servers pick up the same job.
 
 ### ⬆️ Upgrading
 
-- **Back up first**, the database and the HR files. 21 tenant migrations and 6 control-plane migrations run.
+- **Back up first**, the database and the HR files. 28 tenant migrations and 6 control-plane migrations run.
 - **Migrate before the new code serves traffic**: control plane and default database, then every workspace with
   `npm run migrate:tenants -w apps/api`. `update.sh` / `update.cmd` run it for you; on Kubernetes and manual installs
   run it yourself.
@@ -137,6 +178,13 @@ These are for everybody's sign-in, with or without the new parts.
     `SERVICE_WORKER_ENABLED=false` removes it.
   - `RATE_LIMIT_PER_MINUTE` now counts for each signed-in person, and for each address only where nobody is signed in.
     One address may send ten times as much in all.
+  - External accounts with the Employee role no longer have the org chart, celebrations, blueprints, AI agents, workflows, or the
+    ticket, cost and security reports, and see goals and finished requirements documents only of projects they are a member of, without the interview and the source file. Give a higher
+    role to whoever should keep them. A workflow step they are named for they can still decide, on its own page.
+  - Managers and team leads can cancel a sign-off only on tickets of projects they can see. Approving timesheets is as before.
+  - The workload board, the utilisation report and the AI spend chart take at most three years (1,096 days) at a time.
+- **Addresses that redirect:** with `ALLOW_PRIVATE_NETWORK_EGRESS` on, webhook and AI addresses are no longer followed to another
+  address. Enter the final one.
 - **New settings.** None is needed to start. A fresh install by `install.*` generates the two keys; an existing install
   adds them by hand, to `.env` (Compose) or the Secret (Helm):
   - `BUDDY_DATA_KEYS` (`v1:` and 64 hex characters, never a key used elsewhere) for Buddy Chat, with
@@ -153,6 +201,9 @@ These are for everybody's sign-in, with or without the new parts.
   see [DEPLOYMENT.md](docs/DEPLOYMENT.md#buddy-chats-live-connection).
 - **Kubernetes:** the chart adds a 10 Gi volume for chat files, an Ingress for the live connection, and raises the API's
   CPU limit to 2.
+- **Going back:** 9.0.1 does not show pictures and videos attached to announcements, surveys and lessons, and its backups leave them
+  out. A test build of this release from before they existed deletes them: its hourly clean-up takes them for unused files. Before you
+  go back, back up the database and the HR files together, and restore both.
 - **Plans:** Team gains Buddy Chat. Enterprise gains Buddy Chat, investigations, benefits and learning courses.
 
 ### ⚠️ Known limits

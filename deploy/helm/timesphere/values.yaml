@@ -15,7 +15,8 @@ image:
 # JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, PLATFORM_ADMIN_JWT_SECRET, ENCRYPTION_KEY, and
 # (if mysql.enabled) MYSQL_ROOT_PASSWORD. Optional: HR_DATA_KEYS (People (HR) key ring; without it the
 # module cannot be switched on) and HR_DATA_KEY_ACTIVE; BUDDY_DATA_KEYS (Buddy Chat, the same way) and
-# BUDDY_DATA_KEY_ACTIVE; WEB_PUSH_PRIVATE_KEY (notifications on devices, off without it). Keeping secret creation out of `helm install` is
+# BUDDY_DATA_KEY_ACTIVE; WEB_PUSH_PRIVATE_KEY (notifications on devices, off without it);
+# WEATHER_API_KEY (only with a paid plan at Open-Meteo). Keeping secret creation out of `helm install` is
 # deliberate - a chart value or a `helm history` entry is not where long-lived credentials
 # belong; use your cluster's actual secret manager (sealed-secrets, External Secrets, Vault, or
 # plain `kubectl create secret` for a first pass) and just point this chart at the result.
@@ -126,6 +127,9 @@ ingress:
     # NOTE: this annotation is ingress-nginx-specific. On Traefik use a buffering middleware; on
     # an AWS ALB / GCE ingress there is no body-size cap to lift in the first place.
     nginx.ingress.kubernetes.io/proxy-body-size: 210m
+    # A video is answered only after its virus scan, which takes longer than the usual 60 seconds.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
   # For Buddy Chat's live connection only (/api/buddy/stream): nothing collected on the way, and no end
   # after 60 quiet seconds (the API sends a heartbeat every 25). `upstream-hash-by` sends everybody of one
   # workspace, which is one hostname, to the same api pod: a browser says which chat it shows to the pod
@@ -326,12 +330,15 @@ installableApp:
   # false removes the app's service worker from every browser at its next visit.
   serviceWorker: true
 
-# The weather on the phone Home, from MET Norway. The pods need api.met.no on port 443.
+# The weather on Home, from the Norwegian Meteorological Institute: no key, free for business use too. With the key of a paid plan at Open-Meteo
+# in the Secret (WEATHER_API_KEY) it is theirs. The pods need api.met.no (with a key: customer-api.open-meteo.com) and get.geojs.io on port 443.
 weather:
-  # A real email address or https:// website of yours, which they ask for. Empty = no weather.
+  # Whom the service can write to about this server: an e-mail address or a website. Empty = the app's own address.
   contact: ""
-  # Only for a cache of your own in front of it.
+  # Only for a server of your own in front of it.
   apiUrl: ""
+  # false: no rough place from the internet address for people whose device gives no position.
+  ipLookup: true
 
 # Rotating file logs. Empty logDir = OFF, which is the right default on Kubernetes: stdout is
 # what `kubectl logs` and every cluster log shipper already collect, and files inside a pod are

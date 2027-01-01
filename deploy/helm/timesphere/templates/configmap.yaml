@@ -107,9 +107,10 @@ data:
   SERVICE_WORKER_ENABLED: {{ ternary "false" "true" (eq (toString .serviceWorker) "false") | quote }}
   {{- end }}
   {{- with .Values.weather }}
-  # The weather on the phone Home. Off without a contact.
+  # The weather on Home. The key of a plan at Open-Meteo, if there is one, is in the Secret (WEATHER_API_KEY).
   WEATHER_CONTACT: {{ .contact | default "" | quote }}
   WEATHER_API_URL: {{ .apiUrl | default "" | quote }}
+  WEATHER_IP_LOOKUP: {{ ternary "false" "true" (eq (toString .ipLookup) "false") | quote }}
   {{- end }}
   {{- with .Values.logging }}
   # Empty dir = console only, which is what `kubectl logs` and cluster log shippers read.
