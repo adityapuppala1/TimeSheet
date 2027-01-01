@@ -867,9 +867,10 @@ describe("a course package", () => {
     expect((await request(site).get("/api/auth/me").set("Host", "app.example.com")).body).toEqual({ app: true });
     expect((await request(site).get(address.pathname).set("Host", "app.example.com")).status).toBe(404);
     expect((await onSeparate("get", address.pathname).set("Service-Worker", "script")).status).toBe(404);
-    // First in app.ts, before helmet, cookies and every route.
+    // In app.ts only the listener for broken answers stands before it: not helmet, cookies or any route.
     const source = await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../src/app.ts"), "utf8");
-    expect(/^app\.use\(.*$/m.exec(source)?.[0]).toMatch(/^app\.use\(scormHost\);/);
+    const uses = [...source.matchAll(/^app\.(?:use|get|post|all)\(([^\n;]*)/gm)].map((found) => found[1]);
+    expect(uses.slice(0, 2)).toEqual(["responseErrorsHandled)", "scormHost)"]);
   });
 
   it("can finish its own lesson, and nothing else", async () => {

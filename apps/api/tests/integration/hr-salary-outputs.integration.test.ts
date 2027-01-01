@@ -663,7 +663,13 @@ it("the migration adds what its first version didn't have, and can run again", a
   const sql = readFileSync(new URL("../../prisma/migrations/20270315100000_hr_salary_outputs/migration.sql", import.meta.url), "utf8");
   const statements = sql.replaceAll(/^--.*$/gm, "").split(";").map((s) => s.trim()).filter(Boolean);
   const added = ["HrSalaryBonusYear.decidedById", "HrSalaryBonusYear.discardedAt", "HrSalaryBonusYear.discardedById", "HrSalaryBonusYear.replacedEnc", "HrSalaryFile.afterPayment", "HrSalaryFile.part"];
-  const there = async () => (await tenant.$queryRawUnsafe<Array<{ name: string }>>("SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()")).map((c) => c.name).filter((name) => added.includes(name)).sort();
+  // Some servers store table names in lower case, so the names are compared without it.
+  const there = async () => {
+    const rows = await tenant.$queryRawUnsafe<Array<{ name: string }>>("SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()");
+    const names = new Set(rows.map((c) => c.name.toLowerCase()));
+    return added.filter((name) => names.has(name.toLowerCase()));
+  };
+  expect(await there()).toEqual(added);
   await runSql(process.env.DATABASE_URL ?? "", (await there()).map((c) => `ALTER TABLE \`${c.replace(".", "` DROP COLUMN `")}\``));
   expect(await there()).toEqual([]);
   for (let i = 0; i < 2; i += 1) {
