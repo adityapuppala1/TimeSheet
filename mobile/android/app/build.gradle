@@ -17,6 +17,8 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode((major * 10000 + minor * 100 + patch) * 100 + buildNumber)
         versionName productVersion
+        // Shown in the app, so that two builds of one version can be told apart. UTC.
+        buildConfigField 'String', 'BUILT_AT', "\"${new Date().format("yyyy-MM-dd'T'HH:mm'Z'", TimeZone.getTimeZone('UTC'))}\""
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61

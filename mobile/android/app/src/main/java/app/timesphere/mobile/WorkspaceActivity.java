@@ -53,7 +53,7 @@ public class WorkspaceActivity extends AppCompatActivity {
     private static final String ORIGIN = "origin";
     private static final String PAGE = "page";
     /** The browser's name for the app. The web app looks for it, to leave out what can't work here (apps/web/src/lib/pwa/install.ts). */
-    private static final String AGENT = " TimeSphereApp/" + BuildConfig.VERSION_NAME;
+    private static final String AGENT = " TimeSphereApp/" + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + "; " + BuildConfig.BUILT_AT + ")";
     /** Longer addresses than any honest one: Android ends an app that hands over a megabyte of text. */
     private static final int LONGEST_ADDRESS = 16 * 1024;
     private static final int LONGEST_SHOWN = 100;
@@ -106,6 +106,8 @@ public class WorkspaceActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                // A video over the whole screen ends first.
+                if (chrome.leaveFullScreen()) return;
                 // At the first page: back to the list of workspaces, and from there out of the app.
                 if (problem.getVisibility() != View.VISIBLE && web.canGoBack()) web.goBack();
                 else finish();
@@ -162,8 +164,8 @@ public class WorkspaceActivity extends AppCompatActivity {
     }
 
     /**
-     * The page may show the weather where the person is, but must not open the question about the location by itself. A web view can't tell a page whether that would
-     * happen, so the app does. When a permission is taken back, Android ends the app, so this holds for as long as this screen lives.
+     * Home asks for the location by itself, for the weather, and says why while the question is open. A web view can't tell a page whether a question will
+     * come, so the app does. When a permission is taken back, Android ends the app, so this holds for as long as this screen lives.
      */
     private void sayWhetherLocationIsAllowed(WebView web) {
         if (!chrome.mayLocate() || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;

@@ -64,7 +64,7 @@ What the code does:
 | Does the app collect or share data? | Collects: yes. Shares: no |
 | Personal info (name, email, employee data) | Yes. For the app's functions and account management |
 | Financial info (payslips, bank account, if the company uses them) | Yes. App functions |
-| Location, rough and exact | Yes, optional. Only when the person punches in, sets a work site or asks for the weather where they are, and says yes. For the weather, the workspace's server passes a position rounded to about 11 km, without a name, to MET Norway. **Owner:** check with your counsel whether that is "shared" |
+| Location, rough and exact | Yes, optional. Only when the person punches in or sets a work site, and for the weather on Home: where the workspace shows the weather, Home asks for the location when it opens, and it is used only with a yes. For the weather, the app sends a position rounded to about 1 km to the workspace's server, which asks a weather service (the Norwegian Meteorological Institute, or Open-Meteo on servers with a paid plan) about the area around it (about 11 km), without a name; without a position it passes the internet address to GeoJS for a rough city. **Owner:** check with your counsel whether that is "shared" |
 | Photos, files and documents | Yes, optional. Those the person uploads |
 | Messages (chat and comments) | Yes. App functions |
 | Face check picture | Yes, optional, if the company switched it on. **Owner:** check with your counsel, it is biometric data |
@@ -80,7 +80,7 @@ below is linked to the person, not used for tracking, and for one purpose: App F
 | Name, Email Address | The account | `Name`, `EmailAddress` |
 | Payment Info | Bank account for the salary, if the company uses it | `PaymentInfo` |
 | Other Financial Info | Payslips, salary | `OtherFinancialInfo` |
-| Precise Location, Coarse Location | Only when the person punches in, sets a work site or asks for the weather where they are, and says yes | `PreciseLocation`, `CoarseLocation` |
+| Precise Location, Coarse Location | Only when the person punches in or sets a work site, and for the weather: Home asks when it opens if the workspace shows the weather, and only a yes is used | `PreciseLocation`, `CoarseLocation` |
 | Sensitive Info | The picture of the face check (biometric), if the company switched it on | `SensitiveInfo` |
 | Emails or Text Messages | Chat | `EmailsOrTextMessages` |
 | Photos or Videos | Photos the person uploads | `PhotosorVideos` |
@@ -100,5 +100,5 @@ below is linked to the person, not used for tracking, and for one purpose: App F
 | Fingerprint or face | To sign in, if the person switches it on |
 | Internet | To reach the workspace |
 | Camera | A photo to upload, and the face check. Asked when first used, and for the face check by each workspace on its own |
-| Location | Where somebody punches in, to set a work site, and for the weather on Home if the person chooses it (rounded to about 11 km). Asked when first used, by each workspace on its own |
+| Location | Where somebody punches in, to set a work site, and for the weather on Home: Home asks when it opens if the workspace shows the weather (rounded to about 1 km). Each workspace asks on its own; the person can refuse |
 | Photos, add only (iPhone) | To save a downloaded picture |

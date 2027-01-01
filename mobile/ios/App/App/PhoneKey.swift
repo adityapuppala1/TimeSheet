@@ -4,11 +4,12 @@ import Security
 import UIKit
 import WorkspaceRules
 
-/// Signing in with Face ID or Touch ID, the twin of PhoneKey.java. The Secure Enclave holds a key for each workspace; it signs once after a check, and is worth
+/// Signing in with Face ID or Touch ID, the twin of PhoneKey.java. The Secure Enclave holds a key for each person of a workspace; it signs once after a check, and is worth
 /// nothing after somebody adds another finger or face. No password is kept, and the app never sees a finger or a face.
 ///
 /// The page of the workspace asks (timesphereKey, apps/web/src/lib/phone-key.ts). A page can make the question appear, never answer it. What is signed is put
-/// together here (KeyMessage). No backup takes the key or what belongs to it (Kept).
+/// together here (KeyMessage). The phone does not say whose finger or face it was: each opens every key here. So the
+/// question names the account (iOS shows these words for Touch ID; for Face ID the card on the page is the only hint). No backup takes the key or what belongs to it (Kept).
 final class PhoneKey {
     typealias Reply = ([String: Any]) -> Void
 
@@ -18,6 +19,19 @@ final class PhoneKey {
         let workspaceId: String
         let name: String
         let fingers: Data?
+        /// What else tells the account from another, and the workspace's id for the person. Not there in a key from before 2027.
+        var detail: String?
+        var person: String?
+
+        /// Two keys from before `person` was kept have only the name to go by. One with and one without: nobody knows, so both stay.
+        func samePerson(_ other: Entry) -> Bool {
+            let one = person ?? "", another = other.person ?? ""
+            return one.isEmpty && another.isEmpty ? name == other.name : one == another
+        }
+
+        var account: String { [name, detail ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") }
+
+        var forPage: [String: Any] { ["keyId": keyId, "workspaceId": workspaceId, "name": name, "detail": detail ?? "", "person": person ?? ""] }
     }
 
     private struct Refused: Error { let why: String }
@@ -30,10 +44,14 @@ final class PhoneKey {
     private var asking: LAContext?
     /// Made and signed with, but the server has not taken it yet.
     private var new: Entry?
+    /// The key that signed on this page just now.
+    private var signedKey: String?
     /// Questions to sign in that the person closed, one after another. A page that goes on asking has to wait.
     private var closed = 0
     private var askAgainAt: TimeInterval = 0
     private static let closedMost = 2
+    /// People of one workspace on this phone.
+    private static let most = 5
     private static let pause: TimeInterval = 30
 
     init(origin: String) { workspace = origin }
@@ -44,9 +62,10 @@ final class PhoneKey {
         case "state": state(reply)
         case "add": add(message, reply)
         case "keep": keep(message["keyId"] as? String, reply)
-        case "sign": sign(message["challenge"] as? String, reply)
+        case "sign": sign(wanted(message), message["challenge"] as? String, reply)
+        case "describe": describe(message, reply)
         case "forget":
-            Self.forget(workspace)
+            Self.forget(workspace, wanted(message))
             reply(["ok": true])
         default: Self.no("unknown", reply)
         }
@@ -58,42 +77,78 @@ final class PhoneKey {
         var error: NSError?
         let can = LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
         let none = error?.code == LAError.biometryNotEnrolled.rawValue || error?.code == LAError.passcodeNotSet.rawValue
-        var key: Any = NSNull()
-        if let entry = Self.entry(workspace) { key = ["keyId": entry.keyId, "workspaceId": entry.workspaceId, "name": entry.name] }
-        reply(["ok": true, "available": can ? "yes" : none ? "none-enrolled" : "no", "key": key])
+        let keys = Self.entries(workspace).map(\.forPage)
+        // `key` alone is what a workspace from before "keys" reads.
+        reply(["ok": true, "available": can ? "yes" : none ? "none-enrolled" : "no", "keys": keys, "key": keys.first.map { $0 as Any } ?? NSNull()])
+    }
+
+    /// The key a message is about. Without a name (a workspace from before "keys"): the last one used.
+    private func wanted(_ message: [String: Any]) -> String {
+        message["keyId"] as? String ?? Self.entries(workspace).first?.keyId ?? ""
+    }
+
+    /// One line without hidden characters: people choose their own names, and the phone's question must not read as another account's.
+    private static func text(_ message: [String: Any], _ part: String) -> String {
+        let hidden = CharacterSet.controlCharacters.union(.whitespacesAndNewlines).union(.illegalCharacters)
+        let words = (message[part] as? String ?? "").components(separatedBy: hidden).filter { !$0.isEmpty }
+        return String(words.joined(separator: " ").prefix(200))
+    }
+
+    /// Gives a key from before 2027 its address and its person, once, right after it signed. Nothing that is there is ever changed: a script in the page could
+    /// otherwise put one person's name on another's key.
+    private func describe(_ message: [String: Any], _ reply: Reply) {
+        var entries = Self.entries(workspace)
+        let keyId = message["keyId"] as? String
+        for i in entries.indices where keyId != nil && keyId == signedKey && entries[i].keyId == keyId && (entries[i].person ?? "").isEmpty {
+            entries[i].detail = Self.text(message, "detail")
+            entries[i].person = Self.text(message, "person")
+        }
+        signedKey = nil
+        Self.save(workspace, entries)
+        reply(["ok": true])
     }
 
     private func add(_ message: [String: Any], _ reply: @escaping Reply) {
         guard asking == nil else { return Self.no("busy", reply) }
         dropNew()
         guard let keyId = message["keyId"] as? String, let workspaceId = message["workspaceId"] as? String, let challenge = message["challenge"] as? String,
-              let bytes = KeyMessage.of(.add, origin: workspace, workspaceId: workspaceId, keyId: keyId, challenge: challenge),
-              let made = Self.make(Self.tag(workspace, keyId)) else { return Self.no("failed", reply) }
-        new = Entry(keyId: keyId, workspaceId: workspaceId, name: String((message["name"] as? String ?? "").prefix(200)), fingers: Self.fingers())
-        ask(keyId, bytes, "Use Face ID or Touch ID to sign in to your workspace", reply) { signature in
+              let bytes = KeyMessage.of(.add, origin: workspace, workspaceId: workspaceId, keyId: keyId, challenge: challenge) else { return Self.no("failed", reply) }
+        let entry = Entry(keyId: keyId, workspaceId: workspaceId, name: Self.text(message, "name"), fingers: Self.fingers(), detail: Self.text(message, "detail"), person: Self.text(message, "person"))
+        guard Self.entries(workspace).filter({ !$0.samePerson(entry) }).count < Self.most else { return Self.no("full", reply) }
+        guard let made = Self.make(Self.tag(workspace, keyId)) else { return Self.no("failed", reply) }
+        new = entry
+        ask(keyId, bytes, "Use Face ID or Touch ID to sign in to your workspace as \(entry.account)", reply) { signature in
             ["ok": true, "signature": signature, "publicKey": made, "device": UIDevice.current.model]
         }
     }
 
-    /// The server took the new key: it is the one of this workspace from now on, and the one before goes.
+    /// The server took the new key: it comes first from now on, and the one this person had before goes.
     private func keep(_ keyId: String?, _ reply: Reply) {
-        guard let entry = new, entry.keyId == keyId, let data = try? JSONEncoder().encode(entry) else { return Self.no("unknown", reply) }
-        let before = Self.entry(workspace)
-        Kept.app.setKey(data, of: workspace)
-        if let before, before.keyId != entry.keyId { Self.delete(Self.tag(workspace, before.keyId)) }
+        guard let entry = new, entry.keyId == keyId else { return Self.no("unknown", reply) }
+        let before = Self.entries(workspace)
+        Self.save(workspace, [entry] + before.filter { !$0.samePerson(entry) })
+        for gone in before where gone.samePerson(entry) && gone.keyId != entry.keyId { Self.delete(Self.tag(workspace, gone.keyId)) }
         new = nil
         reply(["ok": true])
     }
 
-    private func sign(_ challenge: String?, _ reply: @escaping Reply) {
+    private func sign(_ keyId: String, _ challenge: String?, _ reply: @escaping Reply) {
         guard asking == nil else { return Self.no("busy", reply) }
         guard ProcessInfo.processInfo.systemUptime >= askAgainAt else { return Self.no("wait", reply) }
-        guard let entry = Self.entry(workspace), entry.fingers == Self.fingers() || Self.fingers() == nil else {
-            Self.forget(workspace)
+        guard let entry = Self.entries(workspace).first(where: { $0.keyId == keyId }), entry.fingers == Self.fingers() || Self.fingers() == nil else {
+            Self.forget(workspace, keyId)
             return Self.no("gone", reply)
         }
         guard let challenge, let bytes = KeyMessage.of(.signIn, origin: workspace, workspaceId: entry.workspaceId, keyId: entry.keyId, challenge: challenge) else { return Self.no("failed", reply) }
-        ask(entry.keyId, bytes, "Sign in to \(URL(string: workspace)?.host ?? "your workspace")", reply) { ["ok": true, "signature": $0] }
+        let account = entry.account
+        let place = URL(string: workspace)?.host ?? "your workspace"
+        ask(entry.keyId, bytes, account.isEmpty ? "Sign in to \(place)" : "Sign in to \(place) as \(account)", reply) { [weak self, workspace] signature in
+            // The last one used stands first in the list.
+            let entries = Self.entries(workspace)
+            Self.save(workspace, entries.filter { $0.keyId == keyId } + entries.filter { $0.keyId != keyId })
+            self?.signedKey = keyId
+            return ["ok": true, "signature": signature]
+        }
     }
 
     // MARK: The key
@@ -132,7 +187,7 @@ final class PhoneKey {
                     let why = (error as? Refused)?.why ?? "failed"
                     if why == "cancelled", self.new == nil { self.countClosed() }
                     self.dropNew()
-                    if why == "gone" { Self.forget(self.workspace) }
+                    if why == "gone" { Self.forget(self.workspace, keyId) }
                     Self.no(why, reply)
                 }
             }
@@ -171,6 +226,7 @@ final class PhoneKey {
     func closeQuestion() {
         let open = asking
         asking = nil
+        signedKey = nil
         open?.invalidate()
         dropNew()
     }
@@ -181,11 +237,19 @@ final class PhoneKey {
         Self.delete(Self.tag(workspace, gone.keyId))
     }
 
-    /// The key of a workspace that leaves this phone, or that the server does not take any more.
+    /// The workspace leaves this phone, and every key of it.
     static func forget(_ origin: String) {
-        guard let entry = Self.entry(origin) else { return }
+        let gone = entries(origin)
         Kept.app.setKey(nil, of: origin)
-        delete(tag(origin, entry.keyId))
+        for entry in gone { delete(tag(origin, entry.keyId)) }
+    }
+
+    /// One key, because the server does not take it any more or the person does not want it here.
+    private static func forget(_ origin: String, _ keyId: String) {
+        let kept = entries(origin)
+        guard kept.contains(where: { $0.keyId == keyId }) else { return }
+        save(origin, kept.filter { $0.keyId != keyId })
+        delete(tag(origin, keyId))
     }
 
     private static func delete(_ tag: Data) { SecItemDelete([kSecClass: kSecClassKey, kSecAttrApplicationTag: tag] as [CFString: Any] as CFDictionary) }
@@ -197,8 +261,15 @@ final class PhoneKey {
         return context.evaluatedPolicyDomainState
     }
 
-    private static func entry(_ origin: String) -> Entry? {
-        Kept.app.key(of: origin).flatMap { try? JSONDecoder().decode(Entry.self, from: $0) }
+    /// The last one used first. Before 2027 a workspace had one key, kept without the list.
+    private static func entries(_ origin: String) -> [Entry] {
+        guard let data = Kept.app.key(of: origin) else { return [] }
+        if let many = try? JSONDecoder().decode([Entry].self, from: data) { return many }
+        return (try? JSONDecoder().decode(Entry.self, from: data)).map { [$0] } ?? []
+    }
+
+    private static func save(_ origin: String, _ entries: [Entry]) {
+        Kept.app.setKey(entries.isEmpty ? nil : try? JSONEncoder().encode(entries), of: origin)
     }
 
     private static func tag(_ origin: String, _ keyId: String) -> Data { Data("sign-in \(origin) \(keyId)".utf8) }

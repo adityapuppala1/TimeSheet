@@ -10,6 +10,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Message;
 import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.ConsoleMessage;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JsPromptResult;
@@ -24,12 +26,16 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import app.timesphere.mobile.WorkspaceStore.Permission;
 import app.timesphere.mobile.rules.NavigationRules;
 import java.io.ByteArrayInputStream;
@@ -78,6 +84,9 @@ final class WorkspaceChromeClient extends WebChromeClient {
     private final Set<Permission> notNow = EnumSet.noneOf(Permission.class);
     private WebView helper;
     private long saidAt;
+    /** A video over the whole screen, and what tells the page that it is over. */
+    private View fullScreen;
+    private CustomViewCallback fullScreenEnd;
 
     WorkspaceChromeClient(WorkspaceActivity activity, String workspace, Bundle state) {
         this.activity = activity;
@@ -121,6 +130,7 @@ final class WorkspaceChromeClient extends WebChromeClient {
      * @param forGood false: Android makes the screen anew in a moment, and the camera app may still be writing its photo
      */
     void close(boolean forGood) {
+        leaveFullScreen();
         closeQuestion();
         closeHelper();
         for (File one : photos) if (forGood || !one.equals(taking)) one.delete();
@@ -132,6 +142,49 @@ final class WorkspaceChromeClient extends WebChromeClient {
     @Override
     public boolean onConsoleMessage(ConsoleMessage message) {
         return !BuildConfig.DEBUG;
+    }
+
+    /* ---------- A video over the whole screen ---------- */
+
+    /** Without these two a web view has no full screen button that works, neither for a video of the workspace nor for a YouTube player. */
+    @Override
+    public void onShowCustomView(View view, CustomViewCallback done) {
+        if (fullScreen != null || !activity.isInside()) {
+            done.onCustomViewHidden();
+            return;
+        }
+        fullScreen = view;
+        fullScreenEnd = done;
+        view.setBackgroundColor(0xFF000000);
+        // Over everything, also over the room that is left free for the bars.
+        ((ViewGroup) activity.getWindow().getDecorView()).addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        WindowInsetsControllerCompat bars = bars();
+        bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        bars.hide(WindowInsetsCompat.Type.systemBars());
+        view.setKeepScreenOn(true);
+    }
+
+    @Override
+    public void onHideCustomView() {
+        leaveFullScreen();
+    }
+
+    /** true: there was a video over the whole screen, and the page is back as it was. */
+    boolean leaveFullScreen() {
+        View shown = fullScreen;
+        if (shown == null) return false;
+        CustomViewCallback done = fullScreenEnd;
+        fullScreen = null;
+        fullScreenEnd = null;
+        shown.setKeepScreenOn(false);
+        ((ViewGroup) activity.getWindow().getDecorView()).removeView(shown);
+        bars().show(WindowInsetsCompat.Type.systemBars());
+        done.onCustomViewHidden();
+        return true;
+    }
+
+    private WindowInsetsControllerCompat bars() {
+        return WindowCompat.getInsetsController(activity.getWindow(), activity.getWindow().getDecorView());
     }
 
     /* ---------- What a page says in a window of its own ---------- */

@@ -21,7 +21,8 @@ final class WorkspacePlugin: CAPInstancePlugin, CAPBridgedPlugin {
         let debug = false
         #endif
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        call.resolve(["workspaces": WorkspaceStore.all, "debug": debug, "version": version])
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        call.resolve(["workspaces": WorkspaceStore.all, "debug": debug, "version": version, "build": build])
     }
 
     /// Checks an address and remembers it. Answers {origin} or rejects with a code the page turns into words.

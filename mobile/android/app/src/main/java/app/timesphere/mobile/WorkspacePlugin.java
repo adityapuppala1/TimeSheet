@@ -50,6 +50,8 @@ public class WorkspacePlugin extends Plugin {
         answer.put("permissions", permissions);
         answer.put("debug", BuildConfig.DEBUG);
         answer.put("version", BuildConfig.VERSION_NAME);
+        answer.put("build", String.valueOf(BuildConfig.VERSION_CODE));
+        answer.put("builtAt", BuildConfig.BUILT_AT);
         call.resolve(answer);
     }
 

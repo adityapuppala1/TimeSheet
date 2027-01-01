@@ -45,7 +45,8 @@ final class WorkspaceViewController: UIViewController {
         configuration.mediaTypesRequiringUserActionForPlayback = []
         // The browser's name for the app. The web app looks for it, to leave out what can't work here.
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
-        configuration.applicationNameForUserAgent = "TimeSphereApp/\(version)"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+        configuration.applicationNameForUserAgent = "TimeSphereApp/\(version) (\(build))"
         if let file = Bundle.main.url(forResource: "files", withExtension: "js"), let script = try? String(contentsOf: file, encoding: .utf8) {
             configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             configuration.userContentController.addScriptMessageHandler(FileMessages(owner: self), contentWorld: .page, name: "timesphereFiles")

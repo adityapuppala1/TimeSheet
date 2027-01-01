@@ -93,8 +93,8 @@ function row(origin, permissions = {}) {
 }
 
 async function show() {
-  const { workspaces, permissions = {}, version, debug } = await ask("list");
-  el("version").textContent = `Version ${version}${debug ? ", debug build" : ""}`;
+  const { workspaces, permissions = {}, version, build, builtAt, debug } = await ask("list");
+  el("version").textContent = [`Version ${version}`, build && `build ${build}`, builtAt && `made ${new Date(builtAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`, debug && "debug build"].filter(Boolean).join(", ");
   el("list").replaceChildren(...workspaces.map((origin) => row(origin, permissions[origin])));
   if (workspaces.length === 0) return showForm(false);
   el("form").hidden = true;

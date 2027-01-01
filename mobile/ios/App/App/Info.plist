@@ -31,7 +31,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>To sign in to your workspace with your face, if you switch that on.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>To record where you are when you punch in, if your workplace uses that, and to show the weather where you are, if you ask for it. The weather gets only your rough area.</string>
+	<string>To record where you are when you punch in, if your workplace uses that, and to show the weather where you are on your home screen. The weather service gets only the area around you.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>To save a picture you downloaded from your workspace.</string>
 	<key>UIApplicationSceneManifest</key>

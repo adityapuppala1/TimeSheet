@@ -32,22 +32,30 @@ import java.security.KeyStore;
 import java.security.PrivateKey;
 import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Signing in with a finger or a face. The phone holds a key for each workspace in its secure hardware; Android lets it sign once after a strong check, and
+ * Signing in with a finger or a face. The phone holds a key for each person of a workspace in its secure hardware; Android lets it sign once after a strong check, and
  * destroys it when somebody adds another finger or face. No password is kept, and the app never sees a finger or a face.
  *
  * The page of the workspace asks (TimeSphereKey, apps/web/src/lib/phone-key.ts), the web view gives this to that one origin only. A page can make the
  * question appear, never answer it. What is signed is put together here (KeyMessage).
+ *
+ * The phone knows its fingers and faces, not whose they are: each of them opens every key here. The question therefore names the account.
  */
 final class PhoneKey {
 
     private static final String NAME = "TimeSphereKey";
     private static final String STORE = "AndroidKeyStore";
     private static final int LARGEST_MESSAGE = 4096;
+    /** People of one workspace on this phone. */
+    private static final int MOST = 5;
+    private static final int TEXT_MOST = 200;
     private static final int CLOSED_MOST = 2;
     private static final long PAUSE_MS = 30_000;
 
@@ -57,6 +65,8 @@ final class PhoneKey {
     /** Made and signed with, but the server has not taken it yet. */
     private String newKey;
     private JSONObject newEntry;
+    /** The key that signed on this page just now. */
+    private String signedKey;
     /** Questions to sign in that the person closed, one after another. A page that goes on asking has to wait. */
     private int closed;
     private long askAgainAt;
@@ -96,19 +106,18 @@ final class PhoneKey {
                     keep(message.optString("keyId"), answer);
                     break;
                 case "sign":
-                    sign(message.optString("challenge"), answer);
+                    sign(wanted(message), message.optString("challenge"), answer);
+                    break;
+                case "describe":
+                    describe(message, answer);
                     break;
                 case "forget":
-                    forget(activity, workspace);
+                    forget(activity, workspace, wanted(message));
                     answer.ok(new JSONObject());
                     break;
                 default:
                     answer.no("unknown");
             }
-        } catch (KeyPermanentlyInvalidatedException e) {
-            // Another finger or face was added to the phone.
-            forget(activity, workspace);
-            answer.no("gone");
         } catch (GeneralSecurityException | IOException | RuntimeException e) {
             Log.w(NAME, "failed", e);
             dropNew();
@@ -120,8 +129,15 @@ final class PhoneKey {
 
     @TargetApi(Build.VERSION_CODES.Q)
     private void state(Answer answer) throws JSONException {
-        JSONObject entry = entry(activity, workspace);
-        answer.ok(new JSONObject().put("available", available()).put("key", entry == null ? JSONObject.NULL : entry));
+        List<JSONObject> entries = entries(activity, workspace);
+        // `key` alone is what a workspace from before "keys" reads.
+        answer.ok(new JSONObject().put("available", available()).put("keys", new JSONArray(entries)).put("key", entries.isEmpty() ? JSONObject.NULL : entries.get(0)));
+    }
+
+    /** The key a message is about. Without a name (a workspace from before "keys"): the last one used. */
+    private String wanted(JSONObject message) {
+        List<JSONObject> entries = entries(activity, workspace);
+        return message.optString("keyId", entries.isEmpty() ? "" : entries.get(0).optString("keyId"));
     }
 
     @TargetApi(Build.VERSION_CODES.Q)
@@ -145,31 +161,79 @@ final class PhoneKey {
         String keyId = message.optString("keyId");
         String org = message.optString("workspaceId");
         byte[] bytes = KeyMessage.of(KeyMessage.ADD, workspace, org, keyId, message.optString("challenge"));
-        String name = message.optString("name");
-        newEntry = new JSONObject().put("keyId", keyId).put("workspaceId", org).put("name", name.substring(0, Math.min(name.length(), 200)));
+        JSONObject entry = about(new JSONObject().put("keyId", keyId).put("workspaceId", org), message);
+        List<JSONObject> others = entries(activity, workspace);
+        others.removeIf(other -> samePerson(other, entry));
+        if (others.size() >= MOST) {
+            answer.no("full");
+            return;
+        }
+        newEntry = entry;
         newKey = alias(workspace, keyId);
         KeyPair pair = make(newKey);
-        ask(pair.getPrivate(), bytes, R.string.key_add_title, answer, signature ->
+        ask(pair.getPrivate(), bytes, R.string.key_add_title, entry, answer, signature ->
             new JSONObject().put("signature", signature).put("publicKey", encode(pair.getPublic().getEncoded())).put("device", device())
         );
     }
 
-    /** The server took the new key: it is the one of this workspace from now on, and the one before goes. */
+    /** What a person reads to know the account: {name, detail}. `person` is the workspace's id for them. */
+    private static JSONObject about(JSONObject entry, JSONObject message) throws JSONException {
+        for (String part : new String[] { "name", "detail", "person" }) {
+            entry.put(part, line(message, part));
+        }
+        return entry;
+    }
+
+    /** One line without hidden characters: people choose their own names, and the phone's question must not read as another account's. */
+    private static String line(JSONObject message, String part) {
+        String text = message.optString(part).replaceAll("[\\p{C}\\p{Z}]+", " ").trim();
+        return text.substring(0, Math.min(text.length(), TEXT_MOST));
+    }
+
+    /** Two keys from before `person` was kept have only the name to go by. One with and one without: nobody knows, so both stay. */
+    private static boolean samePerson(JSONObject one, JSONObject other) {
+        String a = one.optString("person");
+        String b = other.optString("person");
+        return a.isEmpty() && b.isEmpty() ? one.optString("name").equals(other.optString("name")) : a.equals(b);
+    }
+
+    /**
+     * Gives a key from before 2027 its address and its person, once, right after it signed. Nothing that is there is ever changed: a script in the page could
+     * otherwise put one person's name on another's key.
+     */
+    private void describe(JSONObject message, Answer answer) throws JSONException {
+        String keyId = message.optString("keyId");
+        List<JSONObject> entries = entries(activity, workspace);
+        for (JSONObject entry : entries) {
+            if (!keyId.equals(signedKey) || !keyId.equals(entry.optString("keyId")) || !entry.optString("person").isEmpty()) continue;
+            entry.put("detail", line(message, "detail")).put("person", line(message, "person"));
+        }
+        signedKey = null;
+        save(activity, workspace, entries);
+        answer.ok(new JSONObject());
+    }
+
+    /** The server took the new key: it comes first from now on, and the one this person had before goes. */
     private void keep(String keyId, Answer answer) throws GeneralSecurityException, IOException, JSONException {
         if (newEntry == null || !keyId.equals(newEntry.getString("keyId"))) {
             answer.no("unknown");
             return;
         }
-        JSONObject before = entry(activity, workspace);
-        list(activity).edit().putString(workspace, newEntry.toString()).apply();
-        if (before != null && !before.optString("keyId").equals(keyId)) keys().deleteEntry(alias(workspace, before.optString("keyId")));
+        List<JSONObject> after = new ArrayList<>(Collections.singletonList(newEntry));
+        List<String> gone = new ArrayList<>();
+        for (JSONObject before : entries(activity, workspace)) {
+            if (samePerson(before, newEntry)) gone.add(before.optString("keyId"));
+            else after.add(before);
+        }
+        save(activity, workspace, after);
         newKey = null;
         newEntry = null;
+        for (String before : gone) if (!before.equals(keyId)) delete(alias(workspace, before));
         answer.ok(new JSONObject());
     }
 
     @TargetApi(Build.VERSION_CODES.Q)
-    private void sign(String challenge, Answer answer) throws GeneralSecurityException, IOException, JSONException {
+    private void sign(String keyId, String challenge, Answer answer) throws GeneralSecurityException, IOException, JSONException {
         if (asking != null) {
             answer.no("busy");
             return;
@@ -178,15 +242,39 @@ final class PhoneKey {
             answer.no("wait");
             return;
         }
-        JSONObject entry = entry(activity, workspace);
-        PrivateKey key = entry == null ? null : (PrivateKey) keys().getKey(alias(workspace, entry.getString("keyId")), null);
+        JSONObject entry = entry(keyId);
+        PrivateKey key = entry == null ? null : (PrivateKey) keys().getKey(alias(workspace, keyId), null);
         if (key == null) {
-            forget(activity, workspace);
+            forget(activity, workspace, keyId);
             answer.no("gone");
             return;
         }
-        byte[] bytes = KeyMessage.of(KeyMessage.SIGN_IN, workspace, entry.getString("workspaceId"), entry.getString("keyId"), challenge);
-        ask(key, bytes, R.string.key_sign_title, answer, signature -> new JSONObject().put("signature", signature));
+        byte[] bytes = KeyMessage.of(KeyMessage.SIGN_IN, workspace, entry.getString("workspaceId"), keyId, challenge);
+        try {
+            ask(key, bytes, R.string.key_sign_title, entry, answer, signature -> {
+                putFirst(keyId);
+                signedKey = keyId;
+                return new JSONObject().put("signature", signature);
+            });
+        } catch (KeyPermanentlyInvalidatedException e) {
+            // Another finger or face was added to the phone.
+            forget(activity, workspace, keyId);
+            answer.no("gone");
+        }
+    }
+
+    private JSONObject entry(String keyId) {
+        for (JSONObject entry : entries(activity, workspace)) if (entry.optString("keyId").equals(keyId)) return entry;
+        return null;
+    }
+
+    /** The last one used stands first in the list. */
+    private void putFirst(String keyId) {
+        List<JSONObject> entries = entries(activity, workspace);
+        List<JSONObject> first = new ArrayList<>();
+        entries.removeIf(entry -> entry.optString("keyId").equals(keyId) && first.add(entry));
+        first.addAll(entries);
+        save(activity, workspace, first);
     }
 
     /* ---------- The key ---------- */
@@ -224,7 +312,7 @@ final class PhoneKey {
     }
 
     @TargetApi(Build.VERSION_CODES.Q)
-    private void ask(PrivateKey key, byte[] bytes, int title, Answer answer, Result result) throws GeneralSecurityException {
+    private void ask(PrivateKey key, byte[] bytes, int title, JSONObject whose, Answer answer, Result result) throws GeneralSecurityException {
         Signature signer = Signature.getInstance("SHA256withECDSA");
         signer.initSign(key);
         CancellationSignal now = new CancellationSignal();
@@ -232,6 +320,8 @@ final class PhoneKey {
             .setTitle(activity.getString(title))
             .setSubtitle(Uri.parse(workspace).getAuthority())
             .setNegativeButton(activity.getString(R.string.cancel), activity.getMainExecutor(), (dialog, which) -> refused(now, answer, "cancelled"));
+        String account = whose.optString("detail").isEmpty() ? whose.optString("name") : whose.optString("name") + "\n" + whose.optString("detail");
+        if (!account.isEmpty()) prompt.setDescription(account);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) prompt.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG);
         BiometricPrompt.AuthenticationCallback done = new BiometricPrompt.AuthenticationCallback() {
             @Override
@@ -298,6 +388,7 @@ final class PhoneKey {
     void closeQuestion() {
         CancellationSignal open = asking;
         asking = null;
+        signedKey = null;
         if (open != null) open.cancel();
         dropNew();
     }
@@ -309,12 +400,19 @@ final class PhoneKey {
         if (alias != null) delete(alias);
     }
 
-    /** The key of a workspace that leaves this phone, or that the server does not take any more. */
+    /** The workspace leaves this phone, and every key of it. */
     static void forget(Context context, String origin) {
-        JSONObject entry = entry(context, origin);
-        if (entry == null) return;
+        List<JSONObject> entries = entries(context, origin);
         list(context).edit().remove(origin).apply();
-        delete(alias(origin, entry.optString("keyId")));
+        for (JSONObject entry : entries) delete(alias(origin, entry.optString("keyId")));
+    }
+
+    /** One key, because the server does not take it any more or the person does not want it here. */
+    private static void forget(Context context, String origin, String keyId) {
+        List<JSONObject> entries = entries(context, origin);
+        if (!entries.removeIf(entry -> entry.optString("keyId").equals(keyId))) return;
+        save(context, origin, entries);
+        delete(alias(origin, keyId));
     }
 
     private static void delete(String alias) {
@@ -335,18 +433,26 @@ final class PhoneKey {
         return "sign-in " + origin + " " + keyId;
     }
 
-    /** {keyId, workspaceId, name} of the key each workspace has here. */
+    /** For each workspace a list of {keyId, workspaceId, name, detail, person}, the last one used first. */
     private static SharedPreferences list(Context context) {
         return context.getSharedPreferences("keys", Context.MODE_PRIVATE);
     }
 
-    private static JSONObject entry(Context context, String origin) {
-        String text = list(context).getString(origin, null);
+    private static List<JSONObject> entries(Context context, String origin) {
+        String text = list(context).getString(origin, "[]");
+        List<JSONObject> entries = new ArrayList<>();
         try {
-            return text == null ? null : new JSONObject(text);
+            // Before 2027 a workspace had one key, kept without the list.
+            JSONArray kept = text.startsWith("[") ? new JSONArray(text) : new JSONArray().put(new JSONObject(text));
+            for (int i = 0; i < kept.length(); i++) entries.add(kept.getJSONObject(i));
         } catch (JSONException broken) {
-            return null;
+            entries.clear();
         }
+        return entries;
+    }
+
+    private static void save(Context context, String origin, List<JSONObject> entries) {
+        list(context).edit().putString(origin, new JSONArray(entries).toString()).apply();
     }
 
     private static String device() {
