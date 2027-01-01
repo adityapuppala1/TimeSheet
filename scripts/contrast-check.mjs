@@ -311,4 +311,5 @@ for (const c of checks) {
 }
 console.log(`
 ${checks.length - failures - notes}/${checks.length} pairs meet WCAG 2.1 AA; ${failures} gating failure(s), ${notes} note(s)`);
-process.exit(failures ? 1 : 0);
+// Not process.exit(): on a busy machine that ends the script before its last lines are read.
+process.exitCode = failures ? 1 : 0;
