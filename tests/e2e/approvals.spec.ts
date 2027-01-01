@@ -12,7 +12,7 @@
  * screen an approver reads BEFORE deciding, which is what this pins.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { signIn } from "./helpers/sign-in";
+import { applyEmptyRange, signIn } from "./helpers/sign-in";
 import { withAdminRequest } from "./helpers/admin-request";
 
 /** Signs in per test — a stored snapshot holds one rotating refresh cookie and survives about one
@@ -104,13 +104,9 @@ test.describe("approvals queue", () => {
     await expect(reset).toBeDisabled();
     expect(await shownTotal(page)).toBe(counts.SUBMITTED);
 
-    // "Last year" rather than a future date: the seeded work is all in the current year, so the
-    // previous one is genuinely empty — a real range that really matches nothing.
+    // A past range rather than a future date: a real range that really matches nothing.
     await page.locator("#approval-range").click();
-    const rangeDialog = page.getByRole("dialog");
-    await expect(rangeDialog).toBeVisible({ timeout: 10_000 });
-    await rangeDialog.getByRole("button", { name: "Last year", exact: true }).click();
-    await rangeDialog.getByRole("button", { name: "Apply" }).click();
+    await applyEmptyRange(page);
 
     // The empty state must say the filters did it. "Nothing pending — you're all caught up" in
     // front of a filtered-out queue is the message that gets a workspace to stop trusting the page.

@@ -12,7 +12,7 @@
  */
 import { expect, test } from "@playwright/test";
 import { withAdminRequest } from "./helpers/admin-request";
-import { signIn } from "./helpers/sign-in";
+import { applyEmptyRange, signIn } from "./helpers/sign-in";
 
 test.describe("timesheet reporting", () => {
   test("every grouping of the same rows totals identically", async () => {
@@ -115,14 +115,9 @@ test.describe("timesheet reporting", () => {
     await expect(hoursTile).toBeVisible({ timeout: 15_000 });
 
     // A date range nothing can match must empty the table rather than silently showing everything.
-    // "Last year" rather than "Today": this workspace has entries logged today, so that preset
-    // would prove nothing. The seeded data is all in the current year, so the previous one is
-    // genuinely empty — which is the state under test.
+    // Not "Today": this workspace has entries logged today, so that preset would prove nothing.
     await page.locator("#report-range").click();
-    const rangeDialog = page.getByRole("dialog");
-    await expect(rangeDialog).toBeVisible({ timeout: 10_000 });
-    await rangeDialog.getByRole("button", { name: "Last year", exact: true }).click();
-    await rangeDialog.getByRole("button", { name: "Apply" }).click();
+    await applyEmptyRange(page);
     await expect(page.getByText(/no entries match these filters/i)).toBeVisible({ timeout: 15_000 });
     await expect(hoursTile).toHaveText(/^0\.0h$/);
 

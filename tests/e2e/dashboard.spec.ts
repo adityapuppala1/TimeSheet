@@ -11,7 +11,7 @@
  */
 import { test, expect } from "@playwright/test";
 import { suspendFaceGate, type FaceGateSnapshot } from "./helpers/face-gate";
-import { accessToken, signIn } from "./helpers/sign-in";
+import { accessToken, applyEmptyRange, signIn } from "./helpers/sign-in";
 
 // Own snapshot, not shared with timesheet.spec.ts's "employee.json" — both specs rotate their
 // session's refresh secret via POST /auth/refresh, and two specs sharing one snapshot race to
@@ -82,23 +82,15 @@ test.describe("Dashboard day timeline", () => {
       // The card follows the PAGE's date range. It used to carry a date picker of its own, which
       // meant the control that looked like it drove the page did not drive the card most obviously
       // about days — so what is asserted here is that the header range reaches it.
-      const openRange = async () => {
-        await page.locator("button").filter({ hasText: /^(This week|Today|Last year)$/ }).first().click();
-      };
-      const applyPreset = async (preset: string) => {
-        await openRange();
-        await page.getByRole("button", { name: preset, exact: true }).click();
-        await page.getByRole("button", { name: "Apply", exact: true }).click();
-      };
-
-      // Last year is before any seeded data (the seed reaches ~9 days back), so this is empty
-      // deterministically rather than by luck.
-      await applyPreset("Last year");
+      await page.locator("#dashboard-range").click();
+      await applyEmptyRange(page);
       await expect(page.getByTestId("timeline-entry")).toHaveCount(0);
       await expect(track).toContainText(/Nothing logged on/);
 
       // ...and coming back repopulates it, from the same one control.
-      await applyPreset("Today");
+      await page.locator("#dashboard-range").click();
+      await page.getByRole("button", { name: "Today", exact: true }).click();
+      await page.getByRole("button", { name: "Apply", exact: true }).click();
       await expect(page.getByTestId("timeline-entry").first()).toBeVisible({ timeout: 10_000 });
     } finally {
       if (created?.id) {

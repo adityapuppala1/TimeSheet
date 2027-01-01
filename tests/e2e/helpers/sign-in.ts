@@ -150,3 +150,16 @@ export async function pickDate(page: Page, triggerId: string, target: Date) {
   // ambiguous — and a picker that silently stays open would be a real bug worth failing on.
   await expect(dialog).toBeHidden({ timeout: 10_000 });
 }
+
+/**
+ * In an open range picker: ten days more than a year back, then Apply. Always before the demo data.
+ * Not the preset "Last year": the demo entries reach nine days back, so early in January they ARE last year's.
+ */
+export async function applyEmptyRange(page: Page) {
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible({ timeout: 10_000 });
+  for (let i = 0; i < 14; i += 1) await dialog.getByRole("button", { name: "Previous" }).first().click();
+  await dialog.getByRole("button", { name: / 10, \d{4}/ }).first().click();
+  await dialog.getByRole("button", { name: / 20, \d{4}/ }).first().click();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+}
