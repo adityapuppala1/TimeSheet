@@ -63,9 +63,12 @@
   .phone-row-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; color: hsl(var(--primary)); background: hsl(var(--primary) / 0.12); }
   .phone-row-icon svg { width: 20px; height: 20px; }
   /* The sidebar's own rows, with its badges, dressed as the rows above. */
-  .phone-links > a:not(.phone-row) { min-height: 56px; gap: 12px; padding-inline: 2px; border-radius: 10px; font-weight: 600; color: hsl(var(--foreground)); background: none; }
-  .phone-links > a:not(.phone-row) > span:first-child { width: 36px; height: 36px; border-radius: 11px; color: hsl(var(--primary)); background: hsl(var(--primary) / 0.12); }
-  .phone-links > a:not(.phone-row) > span:first-child svg { width: 20px; height: 20px; }
+  .phone-links > a:not(.phone-row),
+  .phone-links > [data-pin-row] a { min-height: 56px; gap: 12px; padding-inline: 2px; border-radius: 10px; font-weight: 600; color: hsl(var(--foreground)); background: none; }
+  .phone-links > a:not(.phone-row) > span:first-child,
+  .phone-links > [data-pin-row] a > span:first-child { width: 36px; height: 36px; border-radius: 11px; color: hsl(var(--primary)); background: hsl(var(--primary) / 0.12); }
+  .phone-links > a:not(.phone-row) > span:first-child svg,
+  .phone-links > [data-pin-row] a > span:first-child svg { width: 20px; height: 20px; }
 
   .phone-pull { position: fixed; z-index: 29; top: calc(env(safe-area-inset-top) + 12px); left: 50%; width: 40px; height: 40px; margin-left: -20px; display: grid; place-items: center; border-radius: 50%; color: hsl(var(--primary)); background: hsl(var(--card)); border: 1px solid hsl(var(--border)); box-shadow: 0 4px 14px rgb(13 35 40 / 0.16); pointer-events: none; }
 
@@ -108,11 +111,11 @@
   html[data-look] .phone-label { max-width: 45%; }
   html[data-look] .phone-value { overflow-wrap: anywhere; }
   html[data-look] .phone-cell { max-width: 45vw; }
-  html[data-look] [data-phone-sheet="small"] { inset: auto 0 0; translate: none; transform: none; width: 100%; max-width: none; max-height: 92dvh; border-width: 0; border-radius: 28px 28px 0 0; border-bottom: env(safe-area-inset-bottom) solid hsl(var(--popover)); }
+  html[data-look] [data-phone-sheet="small"] { inset: auto 0 0; translate: none; width: 100%; max-width: none; max-height: 92dvh; border-width: 0; border-radius: 28px 28px 0 0; border-bottom: env(safe-area-inset-bottom) solid hsl(var(--popover)); }
   html[data-look] [data-phone-sheet="small"]:has(> .phone-grabber) > :nth-child(1 of :not(.phone-grabber)) { margin-top: 10px; }
   html[data-look] [data-phone-sheet="search"] > .phone-grabber { display: none; }
   /* Search takes the whole screen, with the field at the top. */
-  html[data-look] [data-phone-sheet="search"] { inset: 0; translate: none; transform: none; width: 100%; max-width: none; height: 100dvh; max-height: none; border: 0; border-radius: 0; padding-top: env(safe-area-inset-top); }
+  html[data-look] [data-phone-sheet="search"] { inset: 0; translate: none; width: 100%; max-width: none; height: 100dvh; max-height: none; border: 0; border-radius: 0; padding-top: env(safe-area-inset-top); }
   html[data-look] [data-phone-sheet="search"] [cmdk-list] { max-height: none; flex: 1; }
   html[data-look] [data-phone-sheet="search"] [cmdk-input-wrapper] { padding-right: 52px; min-height: 56px; }
   /* A panel from the side is a page of its own here. */
