@@ -7,7 +7,7 @@ import { RouterProvider, createMemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HR_PRIVATE_PROMISE } from "@timesheet/shared";
 import { isVisible, nav } from "../../src/components/Sidebar";
-import { reasonQuestion, replyByLine, supportMenus, totalsByCurrency } from "../../src/lib/hr-support";
+import { HEIC_HELP, reasonQuestion, receiptPhotoProblem, replyByLine, supportMenus, totalsByCurrency } from "../../src/lib/hr-support";
 import { ExpenseClaimPage } from "../../src/pages/ExpenseClaim";
 import { HrCasePage } from "../../src/pages/HrCase";
 import { HrHelpPage } from "../../src/pages/HrHelp";
@@ -383,6 +383,110 @@ describe("expense claim", () => {
     await click("Add receipt");
     await attach();
     expect(button("Read from receipt")).toBeUndefined();
+  });
+
+  const scanning = { ...options, readReceipt: true, categories: [...options.categories, { id: "medical", name: "Medical", limit: null, unit: null, health: true, archived: false }] };
+  const read = { merchant: "Lakeview Inn", date: "2026-12-15", amount: "86.50", currency: "USD", unclear: ["date"] };
+  const drafts = (items: unknown[]) => ({ items, total: items.length, page: 1 });
+  const choose = async (name = "r.jpg") => {
+    const picker = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(picker, "files", { value: [new File(["x"], name, { type: "image/jpeg" })], configurable: true });
+    await act(async () => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
+    await flush();
+  };
+
+  it("a scan asks for the category, reads by itself, and fills only what the reader is sure of", async () => {
+    serve({ "/expenses/options": scanning, "/hr/expenses": drafts([]) });
+    post.mockResolvedValue({ data: read });
+    const router = mount(createElement(ExpenseClaimPage), "/app/expenses/new", "/app/expenses/new?scan=1");
+    await flush();
+    expect(text()).toContain("Choose the category first.");
+    await choose();
+    expect(post).not.toHaveBeenCalled();
+    await setValue(field("Category"), "hotel");
+    expect(post.mock.calls.map(([url]) => url)).toEqual(["/hr/expenses/read-file"]);
+    expect((post.mock.calls[0][1] as FormData).get("data")).toBe('{"categoryId":"hotel"}');
+    expect([field("Amount").value, field("Currency").value, field("Date").value, field("Note").value]).toEqual(["86.50", "USD", "", "Lakeview Inn"]);
+    expect(text()).toContain("Read from the receipt");
+    expect(text()).toContain("Unclear, please check");
+    // Giving up leaves no draft: nothing was made.
+    await click("Cancel");
+    expect(router.state.location.pathname).toBe("/app/expenses");
+    expect(put).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not give an amount the claim's currency when the receipt's is unsure", async () => {
+    serve({ "/expenses/options": scanning, "/hr/expenses": drafts([]) });
+    post.mockResolvedValue({ data: { ...read, unclear: ["currency"] } });
+    mount(createElement(ExpenseClaimPage), "/app/expenses/new", "/app/expenses/new?scan=1");
+    await flush();
+    await setValue(field("Category"), "hotel");
+    await choose();
+    expect([field("Amount").value, field("Currency").value]).toEqual(["86.50", ""]);
+  });
+
+  it("says which currency the receipt is in when the amount was typed while it was read, and changes nothing by itself", async () => {
+    serve({ "/expenses/options": scanning, "/hr/expenses": drafts([]) });
+    let answer!: (value: unknown) => void;
+    post.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    mount(createElement(ExpenseClaimPage), "/app/expenses/new", "/app/expenses/new?scan=1");
+    await flush();
+    await setValue(field("Category"), "hotel");
+    await choose();
+    await setValue(field("Amount"), "90");
+    await act(async () => answer({ data: read }));
+    await flush();
+    expect([field("Amount").value, field("Currency").value]).toEqual(["90", "INR"]);
+    expect(document.getElementById(field("Currency").getAttribute("aria-describedby")!)?.textContent).toBe("The receipt is in USD");
+    await click("Use USD");
+    expect([field("Amount").value, field("Currency").value]).toEqual(["90", "USD"]);
+    expect(button("Use USD")).toBeUndefined();
+  });
+
+  it("does not read a health category, and keeps the photo for the claim", async () => {
+    serve({ "/expenses/options": scanning, "/hr/expenses": drafts([]) });
+    mount(createElement(ExpenseClaimPage), "/app/expenses/new", "/app/expenses/new?scan=1");
+    await flush();
+    await setValue(field("Category"), "medical");
+    await choose();
+    expect(post).not.toHaveBeenCalled();
+    expect(text()).toContain("Receipts of this category can show health details, so AI does not read them.");
+    expect([field("Amount").value, field("Date").value]).toEqual(["", ""]);
+    expect(text()).toContain("r.jpg");
+  });
+
+  it("with AI off attaches the photo, says why, and makes the draft only when the expense is added", async () => {
+    serve({ "/expenses/options": options, "/hr/expenses": drafts([]), "/expenses/e1": claim });
+    post.mockImplementation(async (url: string) => ({ data: url.endsWith("/path") ? { blocked: false, steps: [] } : claim }));
+    mount(createElement(ExpenseClaimPage), "/app/expenses/new", "/app/expenses/new?scan=1");
+    await flush();
+    await choose();
+    expect(text()).toContain("The receipt is attached. AI reading is switched off, so type the details yourself.");
+    expect(post).not.toHaveBeenCalled();
+    await setValue(field("Category"), "hotel");
+    await setValue(field("Date"), "2026-12-16");
+    await setValue(field("Amount"), "900");
+    await click("Add expense");
+    expect(post.mock.calls[0][0]).toBe("/hr/expenses");
+    expect((post.mock.calls[0][1] as { title: string }).title).toMatch(/^Receipts, /);
+    expect(post.mock.calls[1][0]).toMatch(/^\/hr\/expenses\/e1\/lines\/.+\/receipts$/);
+    expect(post.mock.calls.some(([url]) => String(url).endsWith("/submit"))).toBe(false);
+  });
+
+  it("asks which claim when a draft is open", async () => {
+    serve({ "/expenses/options": scanning, "/hr/expenses": drafts([claim]), "/expenses/e1": claim });
+    const router = mount(createElement(ExpenseClaimPage), "/app/expenses/new", "/app/expenses/new?scan=1");
+    await flush();
+    expect(text()).toContain("Choose the claim it goes on.");
+    expect([...document.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(expect.arrayContaining(["/app/expenses/new?scan=new", "/app/expenses/e1?scan=1"]));
+    expect([post.mock.calls.length, router.state.location.pathname]).toEqual([0, "/app/expenses/new"]);
+  });
+
+  it("refuses an iPhone HEIC photo and a large one in words", () => {
+    expect(receiptPhotoProblem({ name: "IMG_1.HEIC", size: 10 })).toBe(HEIC_HELP);
+    expect(receiptPhotoProblem({ name: "big.jpg", size: 13 * 1024 * 1024 })).toContain("13.0 MB");
+    expect(receiptPhotoProblem({ name: "ok.jpg", size: 10 })).toBeNull();
   });
 
   it("offers no editing when the claim may not be changed", async () => {

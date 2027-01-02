@@ -1,7 +1,7 @@
 /** My approvals' position and hiring requests: one read of the approval inbox, shown as two sources. */
 import { useQuery, type QueryKey } from "@tanstack/react-query";
 import { HR_EXPENSE_IN_BUDGET_LABELS, type HrApprovalChainKind, type HrApprovalInboxItem } from "@timesheet/shared";
-import type { ApprovalDecision, ApprovalRow, ApprovalSource, ApprovalType } from "../../lib/my-approvals";
+import { listRead, servesApprovals, type ApprovalDecision, type ApprovalRow, type ApprovalSource, type ApprovalType } from "../../lib/my-approvals";
 import { runInBackground } from "../../lib/run-in-background";
 import { money } from "../../lib/hr-support";
 import { useHiringAccess } from "../../lib/use-hiring";
@@ -57,12 +57,13 @@ function chainRow(r: HrApprovalInboxItem, words: ChainWords, actions: Actions): 
 }
 
 /** Anyone can be asked, whatever their role. A failure shows once; a kind with nothing waiting is left out. */
-export function useChainApprovals(): (actions: Actions) => ApprovalSource[] {
+export function useChainApprovals(countOnly = false): (actions: Actions) => ApprovalSource[] {
   const user = useAuthStore((s) => s.user);
   const waiting = useHiringAccess().data?.waiting ?? 0;
   const entitled = Boolean(useHrmsStatus()?.entitled.core);
-  const enabled = Boolean(user) && (entitled || waiting > 0);
-  const inbox = useQuery({ queryKey: HR_APPROVAL_INBOX_KEY, queryFn: hrApprovalRequestsApi.inbox, enabled, staleTime: 30_000, retry: false });
+  // Somebody who approves nothing by role is asked only when the server counts a request as theirs.
+  const enabled = Boolean(user) && (waiting > 0 || (entitled && servesApprovals(user)));
+  const inbox = useQuery({ queryKey: HR_APPROVAL_INBOX_KEY, queryFn: hrApprovalRequestsApi.inbox, enabled, ...listRead(countOnly) });
 
   return (actions) => {
     if (!enabled) return [];

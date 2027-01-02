@@ -109,7 +109,7 @@ public class WorkspacePlugin extends Plugin {
         call.reject("INVALID", "INVALID");
     }
 
-    /** Forgets the address, its permissions, its sign-in key, all files that wait here, and what the web view keeps of it, the sign-in included. */
+    /** Forgets the address, its permissions, its sign-in key, the day on the widget, all files that wait here, and what the web view keeps of it, the sign-in included. */
     @PluginMethod
     public void remove(PluginCall call) {
         String origin = call.getString("origin");
@@ -119,6 +119,7 @@ public class WorkspacePlugin extends Plugin {
         }
         store.remove(origin);
         PhoneKey.forget(getContext(), origin);
+        DayStore.forget(getContext(), origin);
         // Of all workspaces: a file does not say where it is from, and none is waiting for a decision while this page is on the screen.
         FileSaver.shelf(getContext()).clear();
         getActivity().runOnUiThread(() -> {

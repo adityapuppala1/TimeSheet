@@ -206,7 +206,10 @@ export function CelebrationsProfileCard() {
         <p className="text-sm text-muted-foreground">Joined: {data.joinDate ? new Date(`${data.joinDate}T12:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "not set (an administrator sets this)"}</p>
         <div className="flex items-center gap-3">
           <Switch id="celebrations-optout" checked={!data.celebrationsOptOut} disabled={save.isPending} onCheckedChange={(v) => save.mutate({ celebrationsOptOut: !v })} />
-          <Label htmlFor="celebrations-optout">Show me in Celebrations and the “This week” strip ({data.celebrationsOptOut ? "Off" : "On"})</Label>
+          <div className="grid gap-0.5">
+            <Label htmlFor="celebrations-optout">Show me in Celebrations and the “This week” strip ({data.celebrationsOptOut ? "Off" : "On"})</Label>
+            <p className="text-xs text-muted-foreground">When this is off, nobody is told about your day, and you get no greeting for it either.</p>
+          </div>
         </div>
         {!dobLocked && (
           <div>

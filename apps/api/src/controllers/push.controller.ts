@@ -8,14 +8,16 @@
  *   POST   /devices/:id/test    one push that says it works
  *   PUT    /choices
  *   GET    /settings, PUT /settings
+ *   POST   /approve             the button of a notification. Without a sign-in: services/push/approve.ts
  *
  * An address is never answered, not even to its owner.
  */
 import { Router, type NextFunction, type Request, type Response } from "express";
-import rateLimit from "express-rate-limit";
+import rateLimit, { type Options } from "express-rate-limit";
 import { requireAuth, requireSuperAdmin } from "../middleware/auth.js";
 import { AppError } from "../middleware/error.js";
 import { hrRateLimitKey } from "../middleware/hr-shared-rate-limit.js";
+import { approveFromPush } from "../services/push/approve.js";
 import { addDevice, checkDevice, pushSwitchedOff, removeDevice, viewPush, type PushCaller } from "../services/push/devices.js";
 import { sendTrial } from "../services/push/outbox.js";
 import { changePushChoices, getPushSettings, savePushSettings } from "../services/push/settings.js";
@@ -26,6 +28,19 @@ pushRouter.use((_req: Request, res: Response, next: NextFunction) => {
   res.setHeader("Cache-Control", "no-store");
   next();
 });
+
+const tooMany: Options["handler"] = (_req, _res, next) => next(new AppError(429, "Too many tries. Wait a few minutes and try again.", { code: "PUSH_TOO_MANY" }));
+/**
+ * For one address, as nobody is known yet. Only what was refused counts, and it is a wide limit: a whole office may sit behind one address, and one person
+ * there must not stop everybody's buttons. It saves work; what keeps a guess out is the length of the secret. Exported for the tests.
+ */
+export const MOST_REFUSALS = 600;
+export const refusals = rateLimit({ windowMs: 10 * 60_000, limit: MOST_REFUSALS, standardHeaders: true, skipSuccessfulRequests: true, keyGenerator: hrRateLimitKey("push-approve"), handler: tooMany });
+// BEFORE requireAuth: the service worker has no token. A body that is not JSON arrives empty, and is refused like any other.
+pushRouter.post("/approve", refusals, async (req, res) => {
+  res.json(await approveFromPush(req.body));
+});
+
 pushRouter.use(requireAuth);
 
 /** For one person in one workspace, in ten minutes, and per copy of the server. */
@@ -35,7 +50,7 @@ const limitEach = (bucket: string, limit: number) =>
     limit,
     standardHeaders: true,
     keyGenerator: hrRateLimitKey(bucket),
-    handler: (_req, _res, next) => next(new AppError(429, "Too many tries. Wait a few minutes and try again.", { code: "PUSH_TOO_MANY" }))
+    handler: tooMany
   });
 /** Adding and removing: a script could otherwise fill the audit log. Exported for the tests. */
 export const changes = limitEach("push-changes", 20);
@@ -66,7 +81,7 @@ pushRouter.post("/devices/:id/test", trials, async (req, res) => {
   res.status(204).send();
 });
 pushRouter.put("/choices", async (req, res) => {
-  res.json(await changePushChoices(req.user!.id, req.body ?? {}));
+  res.json(await changePushChoices(req.user!.id, req.body ?? {}, req.ip));
 });
 
 pushRouter.get("/settings", requireSuperAdmin, async (_req, res) => {

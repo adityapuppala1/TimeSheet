@@ -250,14 +250,14 @@ describe("what arrives", () => {
     expect(message).toEqual({ d: ben.id, title: "Buddy Chats Test", body: "There is news about your work.", url: `/app/open/${row.id}`, tag: `notice-${row.id}` });
     expect((await view("ben", ben.session)).devices[0].lastSentAt).not.toBeNull();
   });
-  it("for HR the same neutral sentence, and to many at once each their own", async () => {
+  it("for a company policy its kind and never its title, and to many at once each their own", async () => {
     const [ben, cara] = [await device("ben"), await device("cara")];
     await always("ben", ben.session);
     await always("cara", cara.session);
     await inOrg(() => dispatchInAppToMany({ userIds: [ids.ben, ids.cara], category: "hr.policy_published", title: "Read the new sick leave policy", body: "Soon", link: "/app/hr" }));
     await pushLineEmpty();
     const [one, two] = [(await told(ben))[0], (await told(cara))[0]];
-    expect([one.body, two.body]).toEqual(["You have a new notification.", "You have a new notification."]);
+    expect([one.body, two.body]).toEqual(["A company policy to read", "A company policy to read"]);
     for (const [message, who] of [[one, "ben"], [two, "cara"]] as const) expect(await tenant.notification.count({ where: { id: message.url.replace("/app/open/", ""), userId: ids[who] } })).toBe(1);
   });
   it("carries the headers of RFC 8030 and 8292, and always as many bytes", async () => {

@@ -999,6 +999,7 @@ const SIGNED_IN_ROUTES: readonly string[] = [
   "POST /api/hr/expenses/:id/read-receipt",
   "POST /api/hr/expenses/:id/path",
   "POST /api/hr/expenses/:id/read-file",
+  "POST /api/hr/expenses/read-file",
   "POST /api/hr/expenses/:id/lines/:lineId/receipts",
   "DELETE /api/hr/expenses/:id/receipts/:receiptId",
   "GET /api/hr/expenses/:id/receipts/:receiptId",

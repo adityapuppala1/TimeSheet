@@ -49,4 +49,32 @@
     <string name="no_app_for_file">No app on this phone opens this type of file. You can save it instead.</string>
     <string name="leave_title">This page wants to open something outside the app</string>
     <string name="no_app_for_link">No app on this phone opens this link.</string>
+
+    <!-- The widget on the home screen. Its button opens the app and never punches, so every label says "Open". -->
+    <string name="widget_name">My day</string>
+    <string name="widget_about">Today\'s shift, your punch and the leave you have left. The button opens the app.</string>
+    <string name="widget_shift">%1$s \u2013 %2$s</string>
+    <string name="widget_shift_spoken">Shift from %1$s to %2$s</string>
+    <string name="widget_day_off">Day off</string>
+    <string name="widget_not_in">Not punched in yet</string>
+    <string name="widget_in">Punched in at %1$s</string>
+    <string name="widget_out">Punched out at %1$s</string>
+    <string name="widget_leave">Leave left, in days</string>
+    <string name="widget_left_spoken">%1$s left</string>
+    <string name="widget_updated">As of %1$s</string>
+    <string name="widget_open">Open TimeSphere</string>
+    <string name="widget_open_in">Open to punch in</string>
+    <string name="widget_open_out">Open to punch out</string>
+    <string name="widget_waiting">Open the app to see today.</string>
+    <string name="widget_off">To see your day here, sign in and switch it on in the app: Profile, Home-screen widget.</string>
+    <string name="widget_sample_date" translatable="false">Mon 4 Jan</string>
+    <string name="widget_sample_shift" translatable="false">09:00 \u2013 18:00</string>
+    <string name="widget_sample_punch" translatable="false">Punched in at 08:56</string>
+    <string name="widget_sample_updated" translatable="false">As of 08:56</string>
+    <string name="widget_sample_leave_1" translatable="false">Annual leave</string>
+    <string name="widget_sample_left_1" translatable="false">12</string>
+    <string name="widget_sample_leave_2" translatable="false">Casual leave</string>
+    <string name="widget_sample_left_2" translatable="false">4.5</string>
+    <string name="widget_sample_leave_3" translatable="false">Comp-off</string>
+    <string name="widget_sample_left_3" translatable="false">1</string>
 </resources>

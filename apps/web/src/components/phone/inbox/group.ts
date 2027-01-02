@@ -33,6 +33,8 @@ const KINDS: Array<[string, LucideIcon, Tone]> = [
   ["face.", ShieldAlert, "bad"],
   ["security.", ShieldAlert, "bad"],
   ["celebration.", PartyPopper, "info"],
+  ["team.", PartyPopper, "info"],
+  ["holiday.", CalendarDays, "good"],
   ["release.", Megaphone, "info"],
   ["announcement", Megaphone, "info"]
 ];

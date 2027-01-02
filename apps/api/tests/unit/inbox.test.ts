@@ -20,6 +20,7 @@ const actor = { id: "u-1", name: "Emp", email: "e@x.io", role: "EMPLOYEE", permi
 const updateMany = vi.fn().mockResolvedValue({ count: 1 });
 const findMany = vi.fn().mockResolvedValue([]);
 const count = vi.fn().mockResolvedValue(0);
+const stepFindMany = vi.fn().mockResolvedValue([]);
 
 vi.mock("../../src/middleware/auth.js", async () => {
   const actual = await vi.importActual<typeof import("../../src/middleware/auth.js")>("../../src/middleware/auth.js");
@@ -32,12 +33,15 @@ vi.mock("../../src/middleware/auth.js", async () => {
   };
 });
 
+vi.mock("../../src/services/my-work.service.js", () => ({ computeMyWork: vi.fn().mockResolvedValue({ overdue: [], today: [], blocked: [] }) }));
+vi.mock("../../src/services/user-clock.service.js", () => ({ userClock: vi.fn().mockResolvedValue({ today: new Date("2027-01-02T00:00:00Z") }) }));
+
 vi.mock("../../src/config/prisma.js", () => ({
   prisma: {
     notification: { findMany, count, updateMany },
     // Reached only by the brief, which has its own test file.
     timesheet: { count: vi.fn().mockResolvedValue(0) },
-    approvalStep: { count: vi.fn().mockResolvedValue(0) },
+    approvalStep: { count: vi.fn().mockResolvedValue(0), findMany: stepFindMany },
     projectRiskSnapshot: { findMany: vi.fn().mockResolvedValue([]) },
     ticket: { findMany: vi.fn().mockResolvedValue([]) }
   }
@@ -209,5 +213,51 @@ describe("the bell and the inbox agree about one table", () => {
     expect(where.userId).toBe("u-1");
     expect(where.handledAt).toBeNull();
     expect(where.OR).toEqual([{ snoozedUntil: null }, { snoozedUntil: { lte: expect.any(Date) } }]);
+  });
+});
+
+describe("the sign-offs waiting on the caller", () => {
+  const step = (id: string, approverId: string, order = 0) => ({ id, order, approverId, guestEmail: null, decision: "PENDING" });
+  const row = (id: string, steps: ReturnType<typeof step>[], mine = id) => ({
+    id: mine,
+    request: {
+      ticketId: `t-${id}`,
+      isSequential: true,
+      createdAt: new Date("2027-01-01T00:00:00Z"),
+      requestedBy: { name: "Ravi", avatarUrl: null },
+      ticket: { key: `OPS-${id}`, title: "Ship it", project: { name: "Ops" } },
+      steps
+    }
+  });
+  // The store honours the owner filter, as the database does.
+  const stored = (rows: ReturnType<typeof row>[]) =>
+    stepFindMany.mockImplementation((args: { where: { approverId: string } }) => Promise.resolve(rows.filter((r) => r.request.steps.find((s) => s.id === r.id)?.approverId === args.where.approverId)));
+
+  beforeEach(() => {
+    actor.permissions = ["tickets:view"];
+  });
+
+  it("lists the caller's own, with what the row shows, and never another person's", async () => {
+    stored([row("1", [step("1", "u-1")]), row("2", [step("2", "u-2")])]);
+    const res = await request(app()).get("/inbox/sign-offs");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ total: 1, items: [{ id: "1", ticketId: "t-1", key: "OPS-1", title: "Ship it", project: "Ops", askedBy: { name: "Ravi", avatarUrl: null }, since: "2027-01-01T00:00:00.000Z" }] });
+    expect(stepFindMany.mock.calls[0][0].where).toEqual({ approverId: "u-1", decision: "PENDING", request: { status: "PENDING", ticket: { deletedAt: null } } });
+  });
+
+  it("has the total of the brief's count, past the limit of 50 too, and leaves out a step whose turn has not come", async () => {
+    const mine = Array.from({ length: 53 }, (_, i) => row(`m${i}`, [step(`m${i}`, "u-1")]));
+    stored([...mine, row("later", [step("first", "u-2", 0), step("later", "u-1", 1)])]);
+    const list = await request(app()).get("/inbox/sign-offs");
+    const brief = await request(app()).get("/inbox/brief");
+    expect(list.body.items).toHaveLength(50);
+    expect(list.body.total).toBe(53);
+    expect(brief.body.sections.find((s: { key: string }) => s.key === "deliverableApprovals").count).toBe(53);
+  });
+
+  it("is refused without tickets:view", async () => {
+    actor.permissions = [];
+    expect((await request(app()).get("/inbox/sign-offs")).status).toBe(403);
+    expect(stepFindMany).not.toHaveBeenCalled();
   });
 });

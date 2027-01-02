@@ -12717,10 +12717,19 @@ model WeatherSettings {
 /// ---------- Push notifications on a device (migration 20270301100000_web_push, services/push/) ----------
 /// The workspace's switch.
 model PushSettings {
-  id          String   @id @default("global") @db.VarChar(191)
-  enabled     Boolean  @default(false)
-  updatedById String?  @db.VarChar(191)
-  updatedAt   DateTime @updatedAt
+  id            String   @id @default("global") @db.VarChar(191)
+  enabled       Boolean  @default(false)
+  /// May people switch on "Decide from notifications" for themselves?
+  decideAllowed Boolean  @default(true)
+  /// The notices TimeSphere makes by itself (services/company-news/), one switch for each kind.
+  newsOwnDay    Boolean  @default(true)
+  newsTeamDay   Boolean  @default(true)
+  newsWishes    Boolean  @default(true)
+  newsColleague Boolean  @default(true)
+  newsHoliday   Boolean  @default(true)
+  newsClosing   Boolean  @default(true)
+  updatedById   String?  @db.VarChar(191)
+  updatedAt     DateTime @updatedAt
 }
 
 /// Without a row: packages/shared/src/push.ts, PUSH_DEFAULT_CHOICES.
@@ -12729,12 +12738,55 @@ model PushPersonChoice {
   chat         Boolean  @default(true)
   tickets      Boolean  @default(true)
   time         Boolean  @default(true)
+  /// Company news and celebrations.
+  news         Boolean  @default(true)
   other        Boolean  @default(true)
   /// Say who wrote a chat message.
   showNames    Boolean  @default(false)
   /// HOLD or SEND.
   outsideHours String   @default("HOLD") @db.VarChar(8)
+  /// A push for a request says who asks and for what, and can approve it.
+  decide       Boolean  @default(false)
   updatedAt    DateTime @updatedAt
+}
+
+/// That one person was told one piece of company news (services/company-news/), written together with the notice, so that it is told once: also by two
+/// servers, and after a restart. Deleted after some weeks (deliver.ts, KEPT_DAYS). No foreign key: it holds ids only.
+model CompanyNewsSent {
+  /// OWN_DAY, TEAM_DAY, COLLEAGUE, HOLIDAY, SURVEY, ANNOUNCEMENT, WISHES.
+  kind   String   @db.VarChar(16)
+  /// The day, the colleague, the survey or the announcement. WISHES: one row, with the time of the last push.
+  about  String   @db.VarChar(191)
+  userId String   @db.VarChar(191)
+  /// Which run wrote it, so that a run knows its own.
+  runId  String   @db.Char(36)
+  sentAt DateTime @default(now())
+
+  @@id([kind, about, userId])
+  @@index([sentAt])
+}
+
+/// What lets one push approve one request, for one person on one device (services/push/approve.ts). Used or refused, the row is gone.
+model PushApproval {
+  id          String   @id @default(uuid()) @db.VarChar(191)
+  /// SHA-256 of the secret in the push. The secret itself is stored nowhere.
+  secretHash  String   @unique @db.Char(64)
+  userId      String   @db.VarChar(191)
+  deviceId    String   @db.VarChar(191)
+  /// The device's session when it was made. Another sign-in on the same device does not take it over.
+  sessionId   String   @db.VarChar(191)
+  /// LEAVE, WFH, COMP_OFF, OVERTIME, CORRECTION, TIMESHEET.
+  kind        String   @db.VarChar(16)
+  requestId   String   @db.VarChar(191)
+  /// SHA-256 of the request as it was when the push was made: one that changed since is not approved.
+  requestHash String   @db.Char(64)
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime
+
+  @@unique([deviceId, kind, requestId])
+  @@index([userId])
+  @@index([kind, requestId])
+  @@index([expiresAt])
 }
 
 /// A browser that gets pushes. It counts only while its session does.

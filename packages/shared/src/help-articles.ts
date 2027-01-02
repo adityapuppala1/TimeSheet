@@ -233,6 +233,35 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: ["weather", "phone design", "location", "met norway", "open-meteo", "switch on", "branding"]
   },
   {
+    id: "menu-daily-pages",
+    category: "Getting started",
+    title: "The menu: daily pages, All pages and pins",
+    where: "The menu on the left, or the menu button on a small screen",
+    when: "To find a page, or to keep one close.",
+    steps: [
+      "The menu shows up to eight pages that suit your role, and the page you are on.",
+      "Choose All pages to see everything you can open, and type in Find a page.",
+      "Use the pin beside a page to keep it in the menu, under Pinned. Use it again to remove it.",
+      "Choose Show the full menu for every section and the project list. Show the short menu goes back."
+    ],
+    notes: "Pins and your menu choice are kept in this browser only. Ctrl+K (⌘K on a Mac) also finds pages. In the phone design, All pages has the same daily pages on top.",
+    keywords: ["menu", "sidebar", "navigation", "find a page", "pin", "pinned", "all pages", "full menu", "missing page"]
+  },
+  {
+    id: "phone-widget",
+    category: "Getting started",
+    title: "See your day on your phone's home screen",
+    where: "Android app: Profile → Home-screen widget",
+    when: "You want to see your shift, your punch and your leave without opening the app.",
+    steps: [
+      "In the Android app, open Profile and choose Home-screen widget.",
+      "Switch on Show my day on the home screen, then tap Add the widget. If your phone doesn't ask, hold an empty place on the home screen, choose Widgets, then TimeSphere.",
+      "The button opens the app where you punch. It does not punch for you. If you are signed out, you sign in first."
+    ],
+    notes: "It shows today's shift or Day off, when you punched in or out, and the days left of up to three kinds of leave. Hold it to change its size; a small one shows less. Everybody who sees your home screen can read it. It never shows your name, your workspace's address or the reason for a day off. As of is when the app last updated it: if you punch somewhere else, open the app. It is cleared when the day is over, when you sign out and when you switch it off. With several workspaces it shows the one you opened last. It is not available on iPhone yet.",
+    keywords: ["widget", "home screen", "android", "punch", "shift", "leave balance", "phone"]
+  },
+  {
     id: "device-notifications",
     category: "Getting started",
     title: "Get notifications on your phone or computer",
@@ -242,11 +271,12 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "On the device that should get them, sign in with Remember me ticked, switch on Show notifications here and allow them when the browser asks. On an iPhone, put the app on the home screen first.",
       "Under What they are about, switch off what you don't need.",
       "Choose what happens outside your working hours. As it comes, you get none then, and they are not sent later: the bell and the chat list have everything.",
+      "If you approve requests, switch on Decide from notifications to see who asks for what and approve with one press. To reject, open the request.",
       "Press Send a test beside the device, and look at another window: nothing is shown while you are using the app.",
       "To stop them on a device you no longer have, press Remove beside it in the list."
     ],
-    notes: "A notification says only that there is something, never a message, a salary or a health detail. Show who wrote in chat adds the sender's name, which others can read on a locked screen. Signing out or changing your password ends them on that device. Without Remember me they can't be switched on: that sign-in ends with the browser, and the next person at the device would get them. Some servers end a sign-in that is not used for a while, such as 8 hours; notifications then stop that long after you last used the app, and start again when you sign in. Show notifications here says how long it is for you. Nothing arrives if your administrator has not switched them on.",
-    keywords: ["push", "notifications", "phone", "device", "mobile", "alerts", "lock screen", "working hours", "quiet", "chat", "remove device"]
+    notes: "A notification says only that there is something, never a message, a salary or the reason for a leave, unless Decide from notifications is on. Anyone who holds your phone can then read it and press the button, even when it is locked. A request with something to look at first, such as a colleague who is off on the same day, has no button. Each button works once, for a day, and ends when you sign out or the request changes. Show who wrote in chat adds the sender's name, which others can read on a locked screen. Signing out or changing your password ends them on that device. Without Remember me they can't be switched on: that sign-in ends with the browser, and the next person at the device would get them. Some servers end a sign-in that is not used for a while, such as 8 hours; notifications then stop that long after you last used the app, and start again when you sign in. Show notifications here says how long it is for you. Company news and celebrations covers announcements, surveys, training, policies, holidays, new colleagues and birthdays; those name their kind, such as A survey for you, or say that there is a notification, and never the title. Nothing arrives if your administrator has not switched them on.",
+    keywords: ["push", "notifications", "phone", "device", "mobile", "alerts", "lock screen", "working hours", "quiet", "chat", "remove device", "approve", "decide", "lock screen button"]
   },
   {
     id: "device-notifications-setup",
@@ -258,10 +288,28 @@ export const HELP_ARTICLES: HelpArticle[] = [
     steps: [
       "Check the card. If it says that the server is not set up, whoever runs the server adds the key it names.",
       "Switch on Allow notifications on devices.",
+      "Allow deciding from notifications is on: approvers may choose it for themselves. Switch it off to forbid it; every button already sent stops working.",
       "Tell people to switch them on for each device, in their profile."
     ],
-    notes: "They travel through the services of Google, Apple, Mozilla or Microsoft, encrypted, and name no content. Switching this off stops all of them at once; people's devices stay on their lists for when you switch it on again.",
+    notes: "They travel through the services of Google, Apple, Mozilla or Microsoft, encrypted, and name no content, except for an approver who chose to decide from notifications. Switching this off stops all of them at once; people's devices stay on their lists for when you switch it on again. Which company news is told at all is set in the Company news card below it.",
     keywords: ["push", "notifications", "devices", "phone", "vapid", "key", "switch on", "mobile"]
+  },
+
+  {
+    id: "company-news",
+    category: "Workspace settings",
+    title: "Choose which company news people are told",
+    roles: ["SUPER_ADMIN"],
+    where: "Workspace settings → Email channels → Company news",
+    when: "You want birthdays, new colleagues, holidays and closing surveys to reach people, or some of them not.",
+    steps: [
+      "Open the Company news card. Everything is on at first.",
+      "Switch off what your company does not want. Each switch counts from the next round, within 15 minutes.",
+      "For birthdays and work anniversaries, Celebrations must be on under People (HR), Welcome moments on Home.",
+      "For the new colleague notice, enter joining dates and managers on People, Edit."
+    ],
+    notes: "People are told in the morning of their own time zone, in the bell and on devices they switched on, never by email. A team is somebody's manager, the people with the same manager, and the people who report to them. Nobody is told twice. Whoever chose not to be shown in Celebrations is not named and gets no greeting. Each person can switch Company news and celebrations off for their devices in their profile; the bell still has it.",
+    keywords: ["birthday", "anniversary", "new colleague", "holiday tomorrow", "survey closes", "company news", "notifications", "switch off"]
   },
 
   /* ── Timesheets ──────────────────────────────────────────────────────────────────────────── */
@@ -790,7 +838,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     steps: [
       "A super admin or an HR Admin switches it on under Workspace Settings → People (HR) → Welcome moments on Home. Admins set each person's join date on People → Edit.",
       "On your Profile, add your birthday under Birthday and work anniversary and press Save birthday.",
-      "To stay out of the strip, switch off Show me in Celebrations and the This week strip.",
+      "To stay out of it, switch off Show me in Celebrations and the This week strip. Nobody is then told about your day, and you get no greeting for it either.",
       "The Dashboard and the Team leave calendar show a This week strip with everyone in your workspace who has a day this week.",
       "On your own birthday or work anniversary, Home in the phone app greets you: candles, a card, your colleagues' wishes as balloons, or your name in the sky. It plays once that day; Play again shows it again, and Skip or Back ends it.",
       "On a holiday of your own holiday calendar, the phone Home greets you with a picture of that day, often with one thing to touch.",
@@ -815,7 +863,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Coming up lists the next 30 days, grouped by week. Use the All, Birthdays and Work anniversaries tabs to filter. Switch between Cards, Table and Calendar; on a busy calendar day a stack of avatars opens the full list of people, and a person there shows their job title and a Send wishes button."
     ],
     notes:
-      "Everyone in the workspace sees everyone, whatever their role or team; people who opted out are not shown. Wishes are open during the week of the celebration and you cannot wish yourself. Cards show a profile card on hover. Each message is written once (by AI when Celebration messages is on under Workspace settings → AI → Capabilities & autonomy, labelled Written by AI, otherwise from hand-written templates) so everyone sees the same words; it never mentions an age. The person celebrating gets one notification in the bell, not an email, and can remove any wish on their own wall. Admins can delete any wish, and deletions are recorded in the audit log.",
+      "Everyone in the workspace sees everyone, whatever their role or team; people who opted out are not shown. Wishes are open during the week of the celebration and you cannot wish yourself. Cards show a profile card on hover. Each message is written once (by AI when Celebration messages is on under Workspace settings → AI → Capabilities & autonomy, labelled Written by AI, otherwise from hand-written templates) so everyone sees the same words; it never mentions an age. The person celebrating gets one notification in the bell, which counts all wishes, and on their devices at most one an hour, never an email, and can remove any wish on their own wall. Admins can delete any wish, and deletions are recorded in the audit log.",
     keywords: ["celebrations", "birthday", "work anniversary", "wishes", "wish", "coming up", "message", "next up"],
     screenshot: "celebrations.png"
   },
@@ -3289,16 +3337,16 @@ export const HELP_ARTICLES: HelpArticle[] = [
   {
     id: "my-approvals",
     category: "Timesheets",
-    title: "See everything waiting for your decision in one place",
-    roles: ["MANAGER", "HR", "HR_ADMIN", "ADMIN", "SUPER_ADMIN"],
-    where: "My approvals",
-    when: "You approve timesheets, leave, corrections, overtime, work from home or HR changes and do not want to open each page.",
+    title: "See everything that waits for you in one place",
+    where: "Waiting for me",
+    when: "You have requests to approve, or something of your own to finish, and do not want to open each page.",
     steps: [
-      "Open My approvals in the Team section of the menu. You see only the kinds of request you can decide.",
+      "Open Waiting for me in the menu. Under To decide you see only the kinds of request you can decide; under To do are interview feedback, reviews and goals, and HR tasks. The number in the menu counts both.",
       "Use the tabs to show one kind. Each row says who asked, what for and how long it has waited.",
-      "Choose Approve or Reject. A rejection needs a reason that the requester can read."
+      "Choose Approve or Reject. A rejection needs a reason that the requester can read. Some requests open their own page first, such as ticket sign-offs and HR changes.",
+      "To approve several at once, tick them, or choose Select all with nothing flagged, then Approve and confirm. You are told which were approved and which were not."
     ],
-    notes: "The separate approval pages still work and show the same requests, so a decision in one place shows in the other. If one kind cannot be loaded, the page says so and still lists the rest.",
+    notes: "The separate approval pages still work and show the same requests, so a decision in one place shows in the other. Requests with an overlap, over quota, short notice or a review mark are decided one at a time. If one kind cannot be loaded, the page says so and still lists the rest.",
     keywords: ["approvals", "inbox", "pending", "approve", "reject", "waiting", "decision", "timesheet", "leave", "comp-off", "overtime", "work from home"]
   },
   {
@@ -3362,7 +3410,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       "Pick the vacant position, or enter a title and department. Fill in the hire-by date, the reason, the experience and skills you need, and the hiring manager.",
       "Write the job description. If Draft with AI is shown, it writes a first version from the title, department, employment type, experience and skills. Read it and edit it before you use it.",
       "Who will approve shows each person who will be asked and whether the request is in budget. Save a draft, or choose Submit for approval.",
-      "Approvers find it in My approvals. You are told when it is approved or rejected. A rejection always has a reason: edit the request and submit it again.",
+      "Approvers find it in Waiting for me. You are told when it is approved or rejected. A rejection always has a reason: edit the request and submit it again.",
       "Withdraw a request to change it while it waits. Cancel an approved request you no longer need."
     ],
     notes: "You see requests you raised, those where you are the hiring manager and those you were asked to approve. HR sees all of them. Nobody can approve a request they raised or submitted for someone else. If an approver does not answer in time or has left, the request goes to the fallback person. Hiring is part of the Team and Enterprise plans and is off until a super admin switches it on.",
@@ -3532,7 +3580,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     steps: [
       "Open the candidate's page and choose Prepare offer. Hiring managers choose Recommend an offer instead, and the recruiter is told.",
       "Fill in the designation, joining date, manager, site (if your company has sites), employment type, last day to accept, the name in the letter and the pay lines. Read Offer check and the letter preview, then choose Save draft.",
-      "Open the offer and choose Submit. The terms, pay and letter are frozen. If offers need approval, approvers find it in My approvals.",
+      "Open the offer and choose Submit. The terms, pay and letter are frozen. If offers need approval, approvers find it in Waiting for me.",
       "Once approved, choose Send offer. The candidate gets an email with a private link.",
       "The candidate reads the letter and accepts, by typing their full name and ticking I accept this offer, or declines. If they answer on paper or by phone, choose Record the answer.",
       "Use Extend expiry to give more time, Revise to change an offer that was approved or sent, or Withdraw to stop it."
@@ -3736,23 +3784,24 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "You spent your own money on work and want it paid back.",
     steps: [
       "Open My expenses and choose New claim. Give it a title, and a project if it belongs to one.",
+      "To start from a receipt, choose Scan a receipt instead (on a phone also under +). Pick the claim if you have drafts, choose the category, then take a photo or choose the file. Check what was read, fill in what was left empty, and choose Add expense.",
       "Choose Add receipt. Pick the category, date, amount and currency, attach up to 3 files, and choose Add expense.",
       "If your company uses Read from receipt, choose Save draft first, then Read from receipt beside the expense. Check the shop, date, amount and currency it read, then choose Looks right, or Edit.",
       "For another currency, use the company rate shown or type the rate. Tick Bill this to the client if it should be billed.",
       "Read the checks and Who will approve, then choose Send for approval.",
       "Follow it on My expenses. Choose Withdraw to change a claim that is still waiting."
     ],
-    notes: "Files can be PDF, PNG, JPEG or WebP, up to 10 MB each. Your company sets the rules. At the start, a receipt is needed above 500, an expense older than 60 days needs a reason, and there are no limits. Going over a limit asks for a reason. Your manager approves first, then an HR approver, unless your company changed it. A claim that is sent back can be corrected and sent again. A sent claim is locked. Read from receipt is off unless your company switched it on, and is never used for receipts that can show health details. Expenses are part of the Enterprise plan.",
-    keywords: ["expense", "claim", "reimbursement", "receipt", "travel", "mileage", "hotel", "exchange rate", "bill to client", "my expenses"]
+    notes: "Files can be PDF, PNG, JPEG or WebP, up to 10 MB each; an iPhone photo in HEIC format must be sent as JPEG. Your company sets the rules. At the start, a receipt is needed above 500, an expense older than 60 days needs a reason, and there are no limits. Going over a limit asks for a reason. Your manager approves first, then an HR approver, unless your company changed it. A claim that is sent back can be corrected and sent again. A sent claim is locked. Read from receipt is off unless your company switched it on, and is never used for receipts that can show health details. Expenses are part of the Enterprise plan.",
+    keywords: ["expense", "claim", "reimbursement", "receipt", "travel", "mileage", "hotel", "exchange rate", "bill to client", "my expenses", "scan", "photo", "camera"]
   },
   {
     id: "hr-expense-pay",
     category: "People (HR)",
     title: "Approve and pay expense claims",
-    where: "My approvals, or My expenses > Pay expenses",
+    where: "Waiting for me, or My expenses > Pay expenses",
     when: "A claim is waiting for your decision, or you pay approved claims.",
     steps: [
-      "To approve, open My approvals, read the claim, its receipts and any reasons, then approve it, or reject it and say why.",
+      "To approve, open Waiting for me, read the claim, its receipts and any reasons, then approve it, or reject it and say why.",
       "To pay, open My expenses and choose Pay expenses. Choose claims of one currency and choose Create batch. With Salary and tax on, you can pick With the salary of a month instead of By hand, in your bank.",
       "Choose Download CSV, and make the payments in your bank.",
       "Enter Paid on and the bank reference, then choose Mark as paid. Choose Cancel batch if the payment will not go ahead.",
@@ -3893,7 +3942,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     when: "Someone is leaving and IT, Finance, Admin or their manager has to confirm that nothing is left open, or HR wants to see who is late.",
     steps: [
       "A super admin or an HR Admin switches it on once: Workspace Settings > People (HR) > Exits and probation > Clearance, Ask departments to clear a leaver. It is off at first. There you choose the areas (Manager, IT, Finance, Admin), the people for each, what each one checks and how many days before the last day they are asked. The manager's area always goes to the person's own manager.",
-      "If you have something to sign, you are notified. Open Leavers in the Team section of the menu (My approvals also says how many leavers wait for you) and choose Open.",
+      "If you have something to sign, you are notified. Open Leavers in the Team section of the menu (Waiting for me also says how many leavers wait for you) and choose Open.",
       "Under Your part, look at each check, such as Work handed over, Equipment returned or Expenses settled. Choose Sign off. If something is still open, write a note and choose Sign off with a note.",
       "HR opens People > Exits > Clearance to see which areas are late, or the Clearance card on one exit, and can choose Remind (once a day for each area).",
       "HR can sign any area, with a note when the area has its own people, and signs an area that has nobody named. Reopen, with a reason, is for HR or whoever signed, until the settlement is signed off.",

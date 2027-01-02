@@ -5,6 +5,7 @@
  *   GET  /access, /options, / (scope), /numbers, /:id, /:id/receipts/:receiptId (the file)
  *   GET, PUT /settings                                     PUT super admin; GET hr:config or hr:view
  *   POST /; PUT, DELETE /:id; POST /:id/submit, /withdraw, /path, /read-receipt (AI), /read-file (AI, multipart; stores nothing)
+ *   POST /read-file                                        the same before there is a claim ("Scan a receipt")
  *   POST /:id/lines/:lineId/receipts (multipart); DELETE /:id/receipts/:receiptId
  *   GET, POST /batches; GET /batches/:id, /batches/:id.csv; POST /batches/:id/paid, /cancel; POST /:id/return      payers
  */
@@ -32,7 +33,7 @@ import {
   withdrawHrExpense
 } from "../services/hr-expenses/claims.service.js";
 import { getHrExpenseNumbers } from "../services/hr-expenses/numbers.js";
-import { readHrReceipt, readHrReceiptUpload } from "../services/hr-expenses/receipt-ai.js";
+import { readHrReceipt, readHrReceiptUpload, readHrScannedReceipt } from "../services/hr-expenses/receipt-ai.js";
 import { getHrExpenseSettingsView, saveHrExpenseSettings } from "../services/hr-expenses/settings.js";
 import { hrSupportPeopleOnly } from "../services/hr-support/people.js";
 import { assertHrmsModuleEnabled } from "../services/hrms-settings.service.js";
@@ -108,6 +109,17 @@ hrExpensesRouter.post("/batches/:id/cancel", hrExpenseWriteRateLimit, async (req
   res.json(await cancelHrExpenseBatch(hrActorOf(req), idOf(req)));
 });
 
+/* ---------- A scanned receipt, before there is a claim ---------- */
+
+/** The services check the module again; this spares the parse of a body. */
+const expensesOn: RequestHandler = async (_req, _res, next) => {
+  await assertHrmsModuleEnabled("expenses");
+  next();
+};
+hrExpensesRouter.post("/read-file", hrExpenseAiRateLimit, expensesOn, ...receiveHrFiles("file"), async (req, res) => {
+  await answerWithHrFiles(req, res, async (files) => readHrScannedReceipt(hrActorOf(req), hrFormOf(req), oneHrFile(files)));
+});
+
 /* ---------- One claim ---------- */
 
 hrExpensesRouter.get("/:id", async (req, res) => {
@@ -141,11 +153,6 @@ hrExpensesRouter.post("/:id/path", hrExpenseWriteRateLimit, async (req, res) => 
 
 /* ---------- Receipts ---------- */
 
-/** The services check the module again; this spares the parse of a body. */
-const expensesOn: RequestHandler = async (_req, _res, next) => {
-  await assertHrmsModuleEnabled("expenses");
-  next();
-};
 hrExpensesRouter.post("/:id/read-file", hrExpenseAiRateLimit, expensesOn, ...receiveHrFiles("file"), async (req, res) => {
   await answerWithHrFiles(req, res, async (files) => readHrReceiptUpload(hrActorOf(req), idOf(req), hrFormOf(req), oneHrFile(files)));
 });

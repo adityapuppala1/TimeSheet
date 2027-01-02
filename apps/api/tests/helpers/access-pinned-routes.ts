@@ -357,6 +357,8 @@ export const OPEN_ROUTES: string[] = [
 export const WITHOUT_SIGN_IN: string[] = [
   // The signed address of a lesson file names one person, and every request asks again whether they may see it.
   "GET /api/learning-media/:ticket",
+  // The same for the button of a notification: one person, one request, once.
+  "POST /api/push/approve",
   "POST /api/chat/slack/events/:orgSlug",
   "POST /api/chat/teams/messages/:orgSlug",
   "POST /api/chat/google/events/:orgSlug",

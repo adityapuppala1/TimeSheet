@@ -1,7 +1,7 @@
 /** For a page that only needs a few things in another place in the phone design. */
 import { Camera } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
-import { uploadFileProblem } from "../../../lib/hr-documents";
+import { receiptPhotoProblem } from "../../../lib/hr-support";
 import { usePhoneFrame } from "../../../lib/phone-look";
 import "./me.css";
 
@@ -26,7 +26,7 @@ export function CameraButton({ files, onChange, max }: Readonly<{ files: File[];
   const [wrong, setWrong] = useState<string | null>(null);
   if (!phone || files.length >= max) return null;
   const take = (photo: File) => {
-    const problem = uploadFileProblem(photo);
+    const problem = receiptPhotoProblem(photo);
     setWrong(problem);
     if (!problem) onChange([...files, photo]);
   };

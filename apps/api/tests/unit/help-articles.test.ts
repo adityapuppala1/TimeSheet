@@ -176,7 +176,7 @@ describe("People (HR) chapters", () => {
   });
 
   it("every where starts with a real entry point", () => {
-    const prefixes = ["My HR profile", "My work", "My team", "People >", "Hiring >", "Users", "Attendance >", "Workspace Settings >", "My interviews", "My goals", "My reviews", "Team reviews", "HR help", "My expenses", "My approvals", "My assets", "My pay", "My salary", "My tax", "Leavers", "Announcements", "Surveys", "My training", "Team training", "My benefits", "Learn,"];
+    const prefixes = ["My HR profile", "My work", "My team", "People >", "Hiring >", "Users", "Attendance >", "Workspace Settings >", "My interviews", "My goals", "My reviews", "Team reviews", "HR help", "My expenses", "Waiting for me", "My assets", "My pay", "My salary", "My tax", "Leavers", "Announcements", "Surveys", "My training", "Team training", "My benefits", "Learn,"];
     for (const a of hr) expect(prefixes.some((p) => a.where.startsWith(p)), a.id).toBe(true);
   });
 

@@ -18,6 +18,7 @@ import { ForcedPasswordChange } from "../components/ForcedPasswordChange";
 import { ForcedMfaSetup } from "../components/ForcedMfaSetup";
 import { isMfaSetupRequired, isPasswordChangeRequired } from "../lib/password-change-gate";
 import { FaceModelUpgradePrompt } from "../components/FaceModelUpgradePrompt";
+import { HomeWidgetSync } from "../components/phone/widget/HomeWidgetSync";
 import { PhoneWelcome } from "../components/phone/welcome/PhoneWelcome";
 import { MissedPunchNudge, PunchInBanner, PunchInController } from "../components/PunchIn";
 import { usePunchInGate } from "../lib/punch-in-gate";
@@ -160,6 +161,7 @@ export function AppLayout() {
           face-model prompt, which waits while punch-in is asking. */}
       <PunchInController />
       <PhoneWelcome />
+      <HomeWidgetSync />
       {!punchInHolds && <FaceModelUpgradePrompt />}
       {/* Heartbeat + "you've been signed out" dialog — how an admin's force-logout reaches
           this tab within seconds rather than on the next hard refresh. */}

@@ -25,6 +25,8 @@ export interface TenantContext {
   request?: TenantRequestProvenance;
   /** Who is signed in, and through which session. Set by middleware/auth.ts, for what is written down about signing in (services/sign-in-people.ts). */
   session?: { userId: string; id: string };
+  /** What this person does now was pressed somewhere else than in the app, such as on a notification. services/audit.service.ts writes `label` on their rows. */
+  pressed?: { userId: string; label: string };
 }
 
 export const tenantContext = new AsyncLocalStorage<TenantContext>();

@@ -10,13 +10,16 @@ import { Link, Navigate } from "react-router";
 import { phoneLookOf, type RoleName } from "@timesheet/shared";
 import { useAccountActions } from "../components/AccountMenu";
 import { navLabel, NavLinkRow, SECTION_ORDER, useVisibleNav } from "../components/Sidebar";
+import { PinButton } from "../components/AllPagesDialog";
 import { PhoneGlobe } from "../components/phone/globe/PhoneGlobe";
 import { ThemeButton } from "../components/phone/home/LookFace";
 import { AppVersion } from "../components/phone/me/AppVersion";
 import { MeFigures, MeHero, MeSections } from "../components/phone/me/MeParts";
 import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
+import { findPages, shortMenu } from "../lib/daily-nav";
 import { areaOf } from "../lib/phone-area";
+import { useMenuChoice } from "../lib/use-menu-choice";
 import { usePhoneFrame } from "../lib/phone-look";
 import { runInBackground } from "../lib/run-in-background";
 import { install } from "../lib/pwa/install";
@@ -108,9 +111,13 @@ export function PhoneAllPages() {
   const user = useAuthStore((s) => s.user);
   const items = useVisibleNav();
   const [text, setText] = useState("");
+  const { pins, pin } = useMenuChoice();
   if (!phone) return <Navigate to="/app" replace />;
   const wanted = text.trim().toLowerCase();
-  const found = items.filter((item) => `${navLabel(item, user)} ${item.section ?? ""}`.toLowerCase().includes(wanted));
+  const found = findPages(items, text, (item) => `${navLabel(item, user)} ${item.section ?? ""}`);
+  // The same daily few as the sidebar, on top until somebody searches.
+  const { daily, pinned } = shortMenu(user?.role, items, pins, "");
+  const everyDay = new Set(daily.map((item) => item.to));
   return (
     <div className="grid gap-5 pt-1">
       <h1 className="px-1 text-2xl font-bold">All pages</h1>
@@ -124,13 +131,25 @@ export function PhoneAllPages() {
           <p role="status" className="text-muted-foreground">No page has “{text.trim()}” in its name.</p>
         </div>
       )}
+      {!wanted && daily.length > 0 && (
+        <Group title="Every day">
+          {[...daily, ...pinned].map((item) => (
+            <NavLinkRow key={item.to} item={item} />
+          ))}
+        </Group>
+      )}
       {[undefined, ...SECTION_ORDER].map((section) => {
         const rows = found.filter((item) => item.section === section);
         if (rows.length === 0) return null;
         return (
           <Group key={section ?? "first"} title={section}>
             {rows.map((item) => (
-              <NavLinkRow key={item.to} item={item} />
+              <div key={item.to} data-pin-row className="flex items-center gap-1">
+                <div className="grid min-w-0 flex-1">
+                  <NavLinkRow item={item} />
+                </div>
+                {!everyDay.has(item.to) && <PinButton label={navLabel(item, user)} pinned={pins.includes(item.to)} onClick={() => pin(item.to)} />}
+              </div>
             ))}
           </Group>
         );

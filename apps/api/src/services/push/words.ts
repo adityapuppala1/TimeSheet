@@ -3,7 +3,8 @@
  *
  * A push goes through a company outside, stays on a lock screen, and can be read by whoever stands beside it. So it says that there is news and
  * never what: no title or text of a notification, no ticket, group, amount, reason, candidate or report. HR notices say no more than "a
- * notification", not even that they are about HR. The one exception is the name of who wrote a chat message, when the person asked for it.
+ * notification", not even that they are about HR, but for the few kinds in PLAIN_OF that everybody gets. Two exceptions, each only when the person asked for it: the name of who wrote a chat message, and with
+ * "Decide from notifications" who asks for what, with a button (requests.ts, approve.ts).
  *
  * A new category must be given its area in AREA_OF, or it does not compile.
  */
@@ -91,7 +92,11 @@ export const AREA_OF: Record<NotificationCategory, PushArea | null> = {
   "join.requested": "other",
   "sso.user_provisioned": null,
   "storage.warning": "other",
-  "celebration.wishes": null,
+  "celebration.wishes": "news",
+  "celebration.own_day": "news",
+  "celebration.team_day": "news",
+  "team.new_colleague": "news",
+  "holiday.tomorrow": "news",
   "admin.notice": "other",
   "buddy.alert": "other",
   "buddy.report": "other",
@@ -105,7 +110,7 @@ export const AREA_OF: Record<NotificationCategory, PushArea | null> = {
   "hr.change_notice": "other",
   "hr.document_decided": "other",
   "hr.document_expiring": "other",
-  "hr.policy_published": "other",
+  "hr.policy_published": "news",
   "hr.checklist_assigned": "other",
   "hr.checklist_overdue": "other",
   "hr.exit": "other",
@@ -131,9 +136,9 @@ export const AREA_OF: Record<NotificationCategory, PushArea | null> = {
   "hr.pay_record": "other",
   "hr.pay_round": "other",
   "hr.performance": "other",
-  "hr.announcement": "other",
-  "hr.survey": "other",
-  "hr.training": "other",
+  "hr.announcement": "news",
+  "hr.survey": "news",
+  "hr.training": "news",
   "hr.benefits": "other",
   "hr.salary": "other",
   "hr.service": "other",
@@ -146,8 +151,20 @@ export const EVEN_OUTSIDE_HOURS: ReadonlySet<NotificationCategory> = new Set(["r
 const TEXT_OF: Record<Exclude<PushArea, "chat">, string> = {
   tickets: "There is news about your work.",
   time: "There is news about your time or a request.",
+  news: "You have a new notification.",
   other: "You have a new notification."
 };
+/** The kinds that are no secret, by name. Never the title, and nothing about pay, HR help, cases, letters, exits or performance. */
+const PLAIN_OF: Partial<Record<NotificationCategory, string>> = {
+  "hr.announcement": "New HR announcement",
+  "hr.survey": "A survey for you",
+  "hr.training": "Training for you",
+  "hr.policy_published": "A company policy to read",
+  "celebration.own_day": "Celebrations today",
+  "celebration.team_day": "Celebrations today"
+};
+/** A manager hears of somebody else's training under the same category: then it is not "for you". */
+const ABOUT_THE_TEAM = "/app/team/";
 const NAME_CHARS = 60;
 const NEW_MESSAGE = "You have a new message.";
 
@@ -161,15 +178,27 @@ export interface PushPayload {
   url: string;
   /** A second one with the same tag takes the place of the first. */
   tag: string;
+  /** What the button Approve sends back, once (approve.ts). Without it there is no button. An older worker knows nothing of it and shows none. */
+  approve?: string;
 }
 export type PushWords = Omit<PushPayload, "d" | "title">;
 
-export function noticeWords(area: Exclude<PushArea, "chat">, notificationId: string): PushWords {
-  return { body: TEXT_OF[area], url: `/app/open/${notificationId}`, tag: `notice-${notificationId}` };
+/** `about`: which notice it is. `link` only decides the words, and is never sent. */
+export function noticeWords(area: Exclude<PushArea, "chat">, notificationId: string, about?: { category: NotificationCategory; link?: string }): PushWords {
+  const plain = about && !about.link?.startsWith(ABOUT_THE_TEAM) ? PLAIN_OF[about.category] : undefined;
+  return { body: plain ?? TEXT_OF[area], url: `/app/open/${notificationId}`, tag: `notice-${notificationId}` };
 }
 
 /** null: without a name. */
 const shortName = (name: string | null): string | undefined => name?.replace(/\s+/g, " ").trim().slice(0, NAME_CHARS);
+/** Control characters, and those that turn the direction of a line: a name must not rewrite the words after it. */
+const UNSEEN = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+
+/** "Asha Rao asks for leave: 12 Jan 2027, 1 day". `secret`: null when it needs a look in the app first. */
+export function requestWords({ who, asks }: { who: string; asks: string }, notificationId: string, secret: string | null): PushWords {
+  const name = shortName(who.replace(UNSEEN, " ")) || "Somebody";
+  return { ...noticeWords("time", notificationId), body: `${name} ${asks}`, ...(secret === null ? {} : { approve: secret }) };
+}
 
 /** `senderName`: only when the person allows names. */
 export function chatWords({ chatId, seq, threadSeq, why }: { chatId: number; seq: number; threadSeq: number | null; why: "DIRECT" | "MENTION" }, senderName: string | null): PushWords {

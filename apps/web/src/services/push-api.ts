@@ -1,5 +1,5 @@
 /** Push notifications on a device: /api/push (docs/API.md). */
-import type { PushCheckAnswer, PushChoices, PushChoicesInput, PushDeviceInput, PushSettingsView, PushView } from "@timesheet/shared";
+import type { PushCheckAnswer, PushChoices, PushChoicesInput, PushDeviceInput, PushSettingsInput, PushSettingsView, PushView } from "@timesheet/shared";
 import { api } from "./api";
 
 export const PUSH_KEY = ["push"] as const;
@@ -17,7 +17,7 @@ export const pushApi = {
   },
   saveChoices: async (body: PushChoicesInput) => (await api.put<PushChoices>("/push/choices", body)).data,
   settings: async () => (await api.get<PushSettingsView>("/push/settings")).data,
-  saveSettings: async (enabled: boolean) => (await api.put<PushSettingsView>("/push/settings", { enabled })).data,
+  saveSettings: async (change: PushSettingsInput) => (await api.put<PushSettingsView>("/push/settings", change)).data,
   /** The page a push leads to, and marks the notification as read. */
   openNotification: async (id: string) => (await api.post<{ link: string | null }>(`/notifications/${id}/open`)).data
 };

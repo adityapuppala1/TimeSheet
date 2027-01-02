@@ -1120,6 +1120,8 @@ inbox, and no admin view of one.
   falls back to `unhandled` rather than erroring. Returns at most 200 **entries**, collapsed from a
   scan of the newest 1,000 rows; the page reveals 25 at a time.
 - `GET /inbox/brief` — today's brief (below).
+- `GET /inbox/sign-offs` — the ticket sign-offs waiting on the caller, `{ total, items: [{ id, ticketId, key, title, project, askedBy: { name, avatarUrl }, since }] }`, oldest request first, at
+  most 50; `total` is the true number, counted by the same rule as the brief's `deliverableApprovals`. Needs `tickets:view` and the `tickets.signoffs` module (`403` otherwise).
 - `PATCH /inbox/:id` `{ handled?, read?, snoozeUntil?, ids? }` — three independent statements about
   one entry. **`handledAt` is not `readAt`**: opening the bell marks things read, which is about
   attention, not about work; collapsing them would mean every glance empties the queue. Snoozing
@@ -4981,8 +4983,10 @@ For whoever is signed in, under `/api/push`:
   409 `PUSH_SESSION_SHORT` for a sign-in without Remember me.
 - `POST /devices/check` with `{ endpoint }`: `{ state, id }`. `OFF`: end the subscription in the browser. `RENEW`: the server's key changed, subscribe again.
 - `DELETE /devices/:id` removes one, `POST /devices/:id/test` sends one that says it works (502 `PUSH_NOT_TAKEN`, 409 `PUSH_OFF`).
-- `PUT /choices` with only what changes: `chat`, `tickets`, `time`, `other`, `showNames`, `outsideHours` (`HOLD`, `SEND`).
-- `GET /settings` and `PUT /settings` `{ enabled }`, super admins only. 409 `PUSH_NO_KEY` without a key.
+- `PUT /choices` with only what changes: `chat`, `tickets`, `time`, `news` (company news and celebrations), `other`, `showNames`, `decide`, `outsideHours` (`HOLD`, `SEND`). 409 `PUSH_DECIDE_OFF` for `decide` while the
+  workspace forbids it (`PushView.decideAllowed`).
+- `GET /settings` and `PUT /settings` `{ enabled?, decideAllowed? }`, super admins only. `GET` also answers `news: { newsOwnDay, newsTeamDay, newsWishes, newsColleague, newsHoliday, newsClosing }`,
+  and `PUT` takes each of the six as a boolean of its own; audited as `company_news.<kind>_on` or `_off`. 409 `PUSH_NO_KEY` without a key.
 - `POST /api/notifications/:id/open`: `{ link }`, and marks it read. A push names a notification only by its number; the app asks here where to go.
 
 20 changes, 60 checks and 5 tests in ten minutes for each person (429 `PUSH_TOO_MANY`).
@@ -4993,7 +4997,19 @@ and whether the person may still use it. One that is tried a second time is deci
 answer is left alone for half a minute at a time. A device ends with a sign-out, a password change, the end of
 access, and when somebody else signs in at the same browser.
 
-**What it says.** Fixed words for each area, such as "There is news about your work.", and a chat's sender only where the person allows it. A person's own data export lists
+**Approving from a push.** `POST /api/push/approve` `{ secret, device }`, without a sign-in and without a cookie: `{ result: "APPROVED" }`. The secret comes in the payload's field `approve`,
+for an approver who switched `decide` on, and only for leave, work from home, comp-off, overtime, attendance corrections and timesheets with nothing flagged. It is for one request, one
+device and one sign-in, works once and ends after 24 hours, or when the request changes or is decided. Every refusal is the same 409 `PUSH_NOT_APPROVED`. 500 `PUSH_APPROVE_FAILED`: it is not
+known whether it was approved. 429 `PUSH_TOO_MANY` after 600 refusals in ten minutes from one address. The audit log names "notification: <device>", and `push.decide_on`, `push.decide_off`,
+`push.decide_allowed` and `push.decide_forbidden` record the switches.
+
+**Company news.** A worker looks every 15 minutes and tells each person in the morning of their own time zone: `celebration.own_day`, `celebration.team_day`, `team.new_colleague`,
+`holiday.tomorrow`, and one last `hr.survey` or `hr.announcement` before it closes. In the app and on devices, never by email. `CompanyNewsSent` holds who was told what for 40 days, so
+several servers tell it once.
+
+**What it says.** Fixed words for each area, such as "There is news about your work.", and a chat's sender only where the person allows it. With `decide` on, a request says who asks, the
+kind, and the dates or hours; never the type of leave, the reason or the project. Six kinds are named, never with their title: `hr.announcement`, `hr.survey`, `hr.training` (not a manager's notice about somebody
+else), `hr.policy_published`, `celebration.own_day` and `celebration.team_day`. A person's own data export lists
 their devices and choices; HR's copy does not.
 
 ## People (HR)
@@ -5420,6 +5436,10 @@ of an earlier month that was corrected between two states, or whose state isn't 
 The files of a settlement are its own, apart from those of the month. Its bank list needs `part` (`WAGES` or `GRATUITY`), and `payments` of
 `GET /runs/:id/files` holds the amount, the last day and the `paidWarning` of each. In the journal it adds the groups `GRATUITY`,
 `LEAVE_ENCASHMENT`, `NOTICE_PAY` and `NOTICE_SHORT`; each needs its account in the set-up.
+
+**Scanning a receipt.** `POST /api/hr/expenses/read-file` (multipart: `data` = `{ "categoryId": string }`, then `file`) reads a receipt before there is a claim, and stores nothing. Same guards,
+rate limit and answer as `POST /api/hr/expenses/:id/read-file`, for someone who may start a claim. The category is required (422 `HR_EXPENSE_INVALID`); an unknown one, or one that can show
+health details, is refused (409 `HR_AI_NOT_FOR_THIS`).
 
 **Expenses.** `POST /api/hr/expenses/batches` takes an optional `salaryMonth`. Such a batch is paid by the salary run of that month and
 can't be marked as paid by hand and has no file for the bank; any other batch is paid as before. A claim is in one batch, so it is paid once.

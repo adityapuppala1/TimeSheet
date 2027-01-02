@@ -21,6 +21,8 @@ import { lazy, Suspense, useMemo, useState, useSyncExternalStore } from "react";
 import { useLocation } from "react-router";
 import { useBuddyShell } from "../lib/buddy-shell";
 import { ACCENT_IDS, ACCENT_PALETTES, DEFAULT_ACCENT, DEFAULT_DENSITY, type AccentId, type Density, phoneLookOf } from "@timesheet/shared";
+import { HomeWidgetRow } from "../components/phone/widget/HomeWidgetRow";
+import { endHomeWidget } from "../lib/home-widget";
 import { AppearanceSwitches, SignOutButton } from "../components/phone/self/AccountRows";
 import { SettingSheet } from "../components/phone/self/SettingSheet";
 import { usePhoneFrame } from "../lib/phone-look";
@@ -330,6 +332,7 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
   const logoutAllMutation = useMutation({
     mutationFn: () => authApi.logoutAll(),
     onSuccess: async () => {
+      endHomeWidget();
       await endHere();
       globalThis.location.href = "/login";
     },
@@ -651,6 +654,8 @@ function AccountSettings({ embedded = false }: Readonly<{ embedded?: boolean }>)
       <SettingSheet icon={Bell} title="App and notifications" text="Install the app, and notices on this device" anchor="#devices">
         <DevicesCard />
       </SettingSheet>
+
+      <HomeWidgetRow />
 
       <SettingSheet icon={ShieldCheck} title="Two-factor sign-in" text="A code from an authenticator app">
       <Card>

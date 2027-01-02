@@ -1,8 +1,8 @@
 /** WHAT: /app/expenses/new and /app/expenses/:id (mock S.exp). The claim form while it may be edited, else the claim as sent. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Check, Receipt, Send } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   HR_EXPENSE_CHECK_LEVELS,
   HR_EXPENSE_STATUS_LABELS,
@@ -22,6 +22,7 @@ import { HrPageHeader, revealProps } from "../components/people/ui";
 import { PhoneFoot } from "../components/phone/kit";
 import { OnDesk, OnPhone } from "../components/phone/me/when";
 import { HrExpenseLineSheet } from "../components/support/HrExpenseLineSheet";
+import { ScanInto } from "../components/support/ScanInto";
 import { ReceiptFill, SupportAiCard, SupportCard, SupportProblem } from "../components/support/support-ui";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -34,7 +35,7 @@ import { toast } from "../components/ui/toaster";
 import { DocumentViewer, type ViewableDocument } from "../components/ui/document-viewer";
 import { HR_APPROVER_LABELS } from "../lib/hr-chains";
 import { fieldErrors } from "../lib/hr-organisation";
-import { EXPENSE_TONES, checkTag, errorCode, errorStatus, lineLabel, money, reasonQuestion, shortDate, toLineInput } from "../lib/hr-support";
+import { EXPENSE_TONES, checkTag, errorCode, errorStatus, lineLabel, money, reasonQuestion, shortDate, todayKey, toLineInput } from "../lib/hr-support";
 import { serverMessage } from "../lib/payroll";
 import { runInBackground } from "../lib/run-in-background";
 import { useExpenseAccess } from "../lib/use-support";
@@ -47,6 +48,7 @@ export function ExpenseClaimPage() {
   const claim = useQuery({ queryKey: [...HR_EXPENSES_KEY, "claim", id], queryFn: () => hrExpensesApi.claim(id!), enabled: Boolean(id), retry: false });
   const options = useQuery({ queryKey: [...HR_EXPENSES_KEY, "options"], queryFn: hrExpensesApi.options, retry: false });
   const access = useExpenseAccess();
+  const [params] = useSearchParams();
   if ((id && claim.isLoading) || options.isLoading) return <Skeleton className="h-64 w-full" />;
   // With the module off a new claim could only be refused after it was typed in.
   if (!id && access.data && !access.data.expenses) return <Navigate to="/app/expenses" replace />;
@@ -59,6 +61,8 @@ export function ExpenseClaimPage() {
   const view = id ? claim.data! : null;
   if (view && !view.can.edit) return <Sent view={view} reload={reload} />;
   if (options.isError || !options.data) return <HrLoadError error={options.error} fallback="The expense categories could not be loaded." onRetry={() => options.refetch()} />;
+  // "Scan a receipt" with a draft open: say first where it goes.
+  if (!view && params.get("scan") === "1") return <ScanInto />;
   return <Editor key={`${view?.id ?? "new"}-${loaded}`} view={view} options={options.data} reload={reload} />;
 }
 
@@ -118,7 +122,16 @@ function Editor({ view, options, reload }: Readonly<{ view: HrExpenseClaimView |
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
-  const [editing, setEditing] = useState<{ line: HrExpenseLineView | null; initial?: Partial<HrExpenseLineInput> } | null>(null);
+  const [editing, setEditing] = useState<{ line: HrExpenseLineView | null; initial?: Partial<HrExpenseLineInput>; scan?: boolean } | null>(null);
+  const [params, setParams] = useSearchParams();
+  const scanAsked = params.has("scan");
+  useEffect(() => {
+    if (!scanAsked) return;
+    setEditing({ line: null, scan: true });
+    // A draft needs a title before its first expense can be saved: it can be changed on the page.
+    setDraft((now) => (now.title ? now : { ...now, title: `Receipts, ${shortDate(todayKey())}` }));
+    setParams({}, { replace: true });
+  }, [scanAsked, setParams]);
   const [confirm, setConfirm] = useState<{ kind: "line"; id: string } | { kind: "claim" } | null>(null);
   const [fill, setFill] = useState<{ lineId: string; value: HrReceiptFill } | null>(null);
   const currency = view?.currency ?? options.currency;
@@ -403,11 +416,16 @@ function Editor({ view, options, reload }: Readonly<{ view: HrExpenseClaimView |
           options={options}
           line={editing.line && (lines.find((l) => l.id === editing.line!.id) ?? editing.line)}
           initial={editing.initial}
+          scan={editing.scan}
           currency={currency}
           hasProject={Boolean(draft.projectId)}
           saving={busy}
           problem={problem}
-          onClose={() => setEditing(null)}
+          onClose={() => {
+            setEditing(null);
+            // A scan that is given up before there is a claim leaves nothing behind: back to the list.
+            if (editing.scan && !view) runInBackground(Promise.resolve(navigate("/app/expenses", { replace: true })));
+          }}
           onSave={saveLine}
           onRemoveReceipt={(receiptId) => other.mutate({ call: () => hrExpensesApi.removeReceipt(view!.id, receiptId) })}
           claimId={view?.id ?? null}

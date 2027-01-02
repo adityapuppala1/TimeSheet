@@ -17,7 +17,7 @@
  * per occasion, during the week of the occasion, but not to themselves. Everyone who can see the
  * person sees the wall. The author may delete their own; ADMIN and SUPER_ADMIN may delete any, and
  * every post and delete is audit-logged (without the text). The person gets ONE in-app notification
- * per occasion, updated with the count — never an email.
+ * per occasion, updated with the count, and at most one push an hour — never an email.
  */
 import { z } from "zod";
 import type { CelebrationKind } from "@prisma/client";
@@ -30,6 +30,7 @@ import { todayKeyFor } from "./attendance-day-status.js";
 import { generateCelebrationMessage, getGlobalAISettings } from "./ai.service.js";
 import { celebrationsInRange, isCelebrationsOn, listCelebrations, listCelebrationsMonth, sectionFor, visibleWhere, weekOf, type CelebrationItem, type CelebrationSection } from "./celebrations.service.js";
 import { occasionFor, parseCelebrationCopy, safeFirstName, templateCopy, toneFor } from "./celebration-messages.js";
+import { pushWishes } from "./company-news/wishes.js";
 import { dispatchNotification } from "./notify.service.js";
 
 type Actor = { id: string; role: string };
@@ -412,10 +413,12 @@ async function notifyCelebrant(celebrantId: string, kind: CelebrationKind, date:
   if (existing) {
     if (count === 0) await prisma.notification.deleteMany({ where });
     else await prisma.notification.update({ where: { id: existing.id }, data: { body: text.body, ...(onlyUpdate ? {} : { readAt: null, handledAt: null }) } });
+    if (!onlyUpdate && count > 0) await pushWishes(celebrantId, existing.id, link);
     return;
   }
   if (onlyUpdate || count === 0) return;
-  await dispatchNotification({ userId: celebrantId, category: "celebration.wishes", title: text.title, body: text.body, link });
+  await dispatchNotification({ userId: celebrantId, category: "celebration.wishes", title: text.title, body: text.body, link, noPush: true });
   const rows = await prisma.notification.findMany({ where, orderBy: oldestFirst, select: { id: true } });
   if (rows.length > 1) await prisma.notification.deleteMany({ where: { id: { in: rows.slice(1).map((r) => r.id) } } });
+  if (rows.length > 0) await pushWishes(celebrantId, rows[0].id, link);
 }

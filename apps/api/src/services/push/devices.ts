@@ -11,7 +11,7 @@ import { audit } from "../audit.service.js";
 import { parseTarget } from "./encrypt.js";
 import { pushAddress } from "./endpoint.js";
 import { pushKeys } from "./keys.js";
-import { pushChoicesOf, pushIsOn } from "./settings.js";
+import { mayAnyoneDecide, pushChoicesOf, pushIsOn } from "./settings.js";
 import type { WebAddress } from "./web-channel.js";
 import { endsWithBrowser, livingSessions } from "./who.js";
 
@@ -33,8 +33,9 @@ const VIEW = { id: true, name: true, sessionId: true, createdAt: true, lastSentA
 
 export async function viewPush(caller: PushCaller, now = new Date()): Promise<PushView> {
   const keys = pushKeys();
-  const [on, choices, rows, session] = await Promise.all([
+  const [on, decideAllowed, choices, rows, session] = await Promise.all([
     pushIsOn(),
+    mayAnyoneDecide(),
     pushChoicesOf([caller.id]),
     prisma.pushDevice.findMany({ where: { userId: caller.id }, orderBy: { createdAt: "asc" }, select: VIEW }),
     caller.sessionId ? prisma.session.findUnique({ where: { id: caller.sessionId }, select: SESSION }) : null
@@ -48,6 +49,7 @@ export async function viewPush(caller: PushCaller, now = new Date()): Promise<Pu
     endsWithBrowser: session !== null && endsWithBrowser(session),
     idleMinutes: env.SESSION_IDLE_TIMEOUT_MINUTES,
     choices: choices.get(caller.id)!,
+    decideAllowed,
     devices: rows
       .filter((row) => living.has(row.sessionId))
       .map((row): PushDeviceView => ({ id: row.id, name: row.name, addedAt: row.createdAt.toISOString(), lastSentAt: row.lastSentAt?.toISOString() ?? null, here: row.sessionId === caller.sessionId }))

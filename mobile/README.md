@@ -11,6 +11,7 @@ what it protects against, and what is missing: [the plan](../docs/superpowers/pl
 | --- | --- |
 | Single sign-on | Sign in with email and password, or use the browser |
 | Push notifications | Install the web app from the browser, which has them |
+| The home-screen widget on an iPhone | Nothing. It needs a Mac to build; see "Home-screen widget" |
 | Links in mails opening the app | They open in the browser. For servers the app does not know in advance this is not possible |
 | Certificates of a company's own authority | The workspace needs a public certificate |
 
@@ -21,6 +22,7 @@ what it protects against, and what is missing: [the plan](../docs/superpowers/pl
 | `www/` | The start page |
 | `native/files.js` | Runs in a workspace's page and hands downloads to the app. Used by both apps |
 | `rules/cases.json` | Which addresses are accepted, and what may open where. The tests of both apps read it |
+| `rules/widget-cases.json` | What the widget may show and until when, and what is refused. The tests of both apps and of the web app read it |
 | `capacitor.config.json` | Settings of the start page's web view. Leave `CapacitorCookies` disabled: it would mix the cookies of the workspaces. `npx cap sync` copies the file into both apps |
 | `android/`, `ios/` | The two apps |
 | `store/` | Texts for the stores, in draft |
@@ -86,6 +88,25 @@ For an APK that you give out yourself, use the SDK's `zipalign -P 16 4 in.apk ou
 the texts and the data safety form from [store/](store/listing.md). Try it on real phones, then ask for production. New personal accounts
 must first run a closed test; the console says how long and with how many people.
 
+## Home-screen widget
+
+"My day" shows today's shift or "Day off", the punch, up to three leave balances, and a button that **opens** the app where the person punches in or out. It never punches by
+itself, because a punch can need a face, a place or a reason.
+
+| Question | Answer |
+| --- | --- |
+| Where does it get the day? | From the page of the workspace, while the app is open (`apps/web/src/lib/home-widget.ts` to `DayBridge.java`). It has no sign-in and asks no server, so a punch made elsewhere shows after the app was opened |
+| Who switches it on? | Each person for this phone: Profile, **Home-screen widget**. Off at first |
+| What is checked? | Only the workspace's own origin in its main frame is heard. `rules/DayRecord.java` checks every part and keeps nothing it does not know |
+| When is the record deleted? | At sign-out (also when the server ended the sign-in: at the latest when the app is opened next), when the day is over in the person's own time zone, when another workspace is opened or this one is removed, when the switch goes off, and with the last widget |
+| After midnight? | An alarm within ten minutes that does not wake the phone. A night shift is shown until the middle of the free time after it, as on the server |
+| Two workspaces? | The one opened last |
+| Little room, or large letters? | `DayWidget` adds up what fits: the button first, then the punch, the shift, the date and the leave. After the letter size of the phone was changed it is right again when the app was open once |
+
+**iPhone: not there.** `DayRecord.swift` has the same rules and the same cases, never run (no Mac). Still to do there: a WidgetKit extension with its own id (`app.timesphere.mobile.widget`), an App Group in
+the owner's Apple account for the app and the extension, the `timesphereWidget` message handler in `WorkspaceViewController.swift` (main frame, own origin, `Kept` must forget the record in the cases
+above), one timeline entry for now and one at `endsAt`, and a link to the punch that starts like the icon. The web app shows its switch when it finds the bridge; `bridge()` in `home-widget.ts` must learn the iPhone's.
+
 ## iPhone (unbuilt and untested)
 
 The project was made on Windows. Expect to correct small things at the first build. On a Mac:
@@ -114,6 +135,7 @@ tester APKs, and fails when it finds one of these:
 
 - a release that can be debugged, allows unencrypted connections or backups, or takes a certificate the phone does not trust
 - a part of the app open to other apps, other than the start screen and AndroidX's own `ProfileInstallReceiver` (only the phone's own tools may call that one)
+- the right to exact alarms, or a `PendingIntent` that another app can change
 - a target version below 36, or a version number that does not match `VERSION` in the Xcode project or a build
 - a system function in the Swift code that Apple wants a reason for and that `PrivacyInfo.xcprivacy` does not name, or a kind of data there that `store/listing.md` does not have
 - something that looks like a password, a key or a signing file
@@ -125,7 +147,7 @@ replacement for the list below.
 
 A wrong address; sign-in with password and second step; close the app and open it again, with and without "Remember me"; "Change workspace" (hold the icon), which signs nobody out; upload a file and
 a photo; download a PDF and an export, open, save and cancel them; a link to another website; the back button; flight mode and "Try again"; dark
-mode; the keyboard over a long form; a second workspace, and removing one; camera and location, which each workspace has to ask for again, and changing the answer under "Permissions" in the list; "Privacy" on the start page.
+mode; the widget (small, wide, large letters, dark, after midnight, after signing out) and its button with the app closed, open and signed out; the keyboard over a long form; a second workspace, and removing one; camera and location, which each workspace has to ask for again, and changing the answer under "Permissions" in the list; "Privacy" on the start page.
 
 Also: the picture in the list of open apps shows no page of a workspace (try a phone with Android 12 or older too: there it depends on the phone), and a screenshot of a page still works; the picture is gone when you
 come back; a mail address, a phone number and a link to another website open at once after a tap, and the payment page of the plan settings too, or after one question.

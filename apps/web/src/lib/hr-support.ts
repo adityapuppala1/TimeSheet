@@ -1,6 +1,7 @@
 /** Pure rules and words for HR help, private reports and expenses (HRMS phase 7). */
 import {
   HR_CASE_STATUS_LABELS,
+  HR_DOCUMENT_MAX_BYTES,
   hrSumMoney,
   type HrCaseRow,
   type HrCaseStatus,
@@ -13,6 +14,7 @@ import {
   type HrPrivateCaseStatus
 } from "@timesheet/shared";
 import { formatMoney, NO_VALUE } from "./format";
+import { uploadFileProblem } from "./hr-documents";
 
 export type Tone = "muted" | "info" | "success" | "warning" | "destructive" | "secondary";
 export const CASE_TONES: Record<HrCaseStatus, Tone> = { NEW: "info", ASSIGNED: "info", WAITING: "warning", RESOLVED: "success", CLOSED: "muted" };
@@ -64,6 +66,16 @@ export function supportMenus(help: HrHelpAccess | undefined, expense: HrExpenseA
     committee: Boolean(help?.committee),
     expenses: Boolean(expense && (expense.expenses || expense.hasClaims || (expensesInPlan && (expense.pays || expense.seesAll))))
   };
+}
+
+export const isHeicName = (name: string) => /\.hei[cf]$/i.test(name);
+export const HEIC_HELP = "This is an iPhone HEIC photo, which cannot be used. Send it as JPEG, or set the camera's Formats to Most Compatible.";
+
+/** What is wrong with a photo of a receipt before it is sent, in words; null when nothing is seen. The server looks at the content itself. */
+export function receiptPhotoProblem(photo: { name: string; size: number }): string | null {
+  if (isHeicName(photo.name)) return HEIC_HELP;
+  if (photo.size > HR_DOCUMENT_MAX_BYTES) return `This photo is ${(photo.size / 1024 / 1024).toFixed(1)} MB. A receipt can be at most 10 MB: take it again at a lower resolution.`;
+  return uploadFileProblem(photo);
 }
 
 /** "Hotel, 1 night". */

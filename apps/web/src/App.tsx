@@ -12,6 +12,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Suspense, useEffect, useState } from "react";
+import { endHomeWidget } from "./lib/home-widget";
 import { isStoreApp } from "./lib/pwa/install";
 import { lazy, pageKey, routesAre } from "./components/phone/move/lazy-page";
 import { PageOutline } from "./components/phone/move/PageOutline";
@@ -677,7 +678,11 @@ function AuthBootstrap() {
       .refresh()
       .then(() => authApi.me())
       .then(setUser)
-      .catch(() => setUser(undefined));
+      .catch((error: unknown) => {
+        // Refused, not unreachable: the sign-in ended while the app was closed, and so does what the phone's home screen shows of it.
+        if ([401, 403].includes((error as { response?: { status?: number } }).response?.status ?? 0)) endHomeWidget();
+        setUser(undefined);
+      });
   }, [setUser]);
   return null;
 }

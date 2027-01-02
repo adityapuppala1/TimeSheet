@@ -18,6 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { auditApi, type AuditEntry } from "../services/api";
 import { PageHeader } from "../components/PageHeader";
 import { PhoneAudit, usePhoneAuditUi } from "../components/phone/admin/PhoneAudit";
+import { pressedOn } from "../lib/audit-from";
 import { usePhoneFrame } from "../lib/phone-look";
 import { runInBackground } from "../lib/run-in-background";
 
@@ -81,6 +82,7 @@ export function AuditLog() {
           <div>
             <p className="font-medium">{row.original.actor?.name ?? "System"}</p>
             <p className="text-xs text-muted-foreground">{row.original.actor?.email ?? "—"}</p>
+            {pressedOn(row.original.actorLabel) && <p className="text-xs text-muted-foreground">{pressedOn(row.original.actorLabel)}</p>}
           </div>
         )
       },

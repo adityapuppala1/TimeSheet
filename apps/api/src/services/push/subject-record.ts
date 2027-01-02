@@ -13,7 +13,7 @@ type ExportRow = Record<(typeof PUSH_EXPORT_KEYS)[number], string | null>;
 
 const chosen = (choices: PushChoices): string => {
   const areas = pushAreas.filter((area) => choices[area]).map((area) => PUSH_AREA_WORDS[area].title);
-  return `Notified about: ${areas.join(", ") || "nothing"}. Names in chat notifications: ${choices.showNames ? "shown" : "hidden"}. Outside working hours: ${choices.outsideHours === "SEND" ? "as usual" : "none"}.`;
+  return `Notified about: ${areas.join(", ") || "nothing"}. Names in chat notifications: ${choices.showNames ? "shown" : "hidden"}. Outside working hours: ${choices.outsideHours === "SEND" ? "as usual" : "none"}. Decide from notifications: ${choices.decide ? "on" : "off"}.`;
 };
 
 /** In every HR file, word for word, so it says nothing about this person. */

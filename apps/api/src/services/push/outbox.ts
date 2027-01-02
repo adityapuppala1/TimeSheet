@@ -22,8 +22,9 @@ import { whomItConcerns, messageKey } from "../buddy/notices/mentions.js";
 import { getNotice } from "../buddy/notices/notice.js";
 import { privateNewsFrom } from "../buddy/private/notice.js";
 import type { PushChannel, PushOutcome } from "./channel.js";
+import { newsOfRequest } from "./approve.js";
 import { openAddress } from "./devices.js";
-import type { PushNews } from "./hook.js";
+import type { PushNews, PushRequest } from "./hook.js";
 import { pushKeys } from "./keys.js";
 import { Lane } from "./lanes.js";
 import { pushChoicesOf, pushIsOn } from "./settings.js";
@@ -137,7 +138,7 @@ export const sendTrial = async (device: PushDeviceRow): Promise<Sent["result"]> 
 
 /* ---------- One push ---------- */
 
-type About = { kind: "notice"; id: string; category: NotificationCategory; area: Exclude<PushArea, "chat"> } | { kind: "message"; chatId: number; seq: number } | { kind: "private"; senderId: string };
+type About = { kind: "notice"; id: string; category: NotificationCategory; area: Exclude<PushArea, "chat">; request?: PushRequest; link?: string } | { kind: "message"; chatId: number; seq: number } | { kind: "private"; senderId: string };
 /** Which of the person's choices it falls under. */
 const areaOf = (about: About): PushArea => (about.kind === "notice" ? about.area : "chat");
 interface Errand {
@@ -179,7 +180,10 @@ async function decide({ about, userId, deviceId }: Errand): Promise<{ device: Pu
   const choices = (await pushChoicesOf([userId])).get(userId)!;
   if (!choices[areaOf(about)]) return null;
   if ((about.kind !== "notice" || !EVEN_OUTSIDE_HOURS.has(about.category)) && (await isHeld(userId, choices, now))) return null;
-  if (about.kind === "notice") return (await prisma.notification.count({ where: { id: about.id, userId, readAt: { not: null } } })) > 0 ? null : { device, words: noticeWords(about.area, about.id) };
+  if (about.kind === "notice") {
+    if ((await prisma.notification.count({ where: { id: about.id, userId, readAt: { not: null } } })) > 0) return null;
+    return { device, words: (about.request && (await newsOfRequest(device, about.request, about.id, now))) ?? noticeWords(about.area, about.id, about) };
+  }
   const words = await chatNews(about, device, choices.showNames);
   return words && { device, words };
 }
@@ -217,7 +221,7 @@ async function toDevices(about: ReadonlyMap<string, About>): Promise<void> {
 async function tellNotices({ category, notices }: Extract<PushNews, { kind: "notices" }>): Promise<void> {
   const area = AREA_OF[category];
   if (area === null || area === "chat") return;
-  await toDevices(new Map(notices.map((n) => [n.userId, { kind: "notice", id: n.id, category, area }])));
+  await toDevices(new Map(notices.map((n) => [n.userId, { kind: "notice", id: n.id, category, area, request: n.request, link: n.link }])));
 }
 
 async function tellMessage({ chatId, seq }: Extract<PushNews, { kind: "message" }>): Promise<void> {

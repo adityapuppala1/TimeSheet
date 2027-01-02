@@ -110,6 +110,7 @@ import { UsageAndHealth } from "../components/buddy/dashboard/UsageAndHealth";
 import { BuddyChatSettingsCard } from "./settings/BuddyChatSettingsCard";
 import { useModuleAllowed } from "../lib/module-access";
 import { AttendanceSettingsCard } from "./settings/AttendanceSettingsCard";
+import { CompanyNewsCard } from "../components/push/CompanyNewsCard";
 import { PushSettingsCard } from "../components/push/PushSettingsCard";
 import { BrandingSettingsCard } from "./settings/BrandingSettingsCard";
 import { PhoneDesignCard } from "./settings/PhoneDesignCard";
@@ -376,6 +377,7 @@ export function WorkspaceSettingsPage() {
             <TabsContent value="emails" {...keep("emails")}>
               <div className="grid min-w-0 gap-6">
                 <PushSettingsCard />
+                <CompanyNewsCard />
                 <EmailChannelsCard readOnly={!isSuperAdmin} />
               </div>
             </TabsContent>

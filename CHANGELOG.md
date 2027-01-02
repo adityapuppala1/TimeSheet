@@ -10,6 +10,38 @@ user of a running installation.
 The parser that feeds the in-app What's-new page ignores this section until it gains a version
 number, on purpose — an installation must never render history for a version that does not exist yet.
 
+### ✨ Less to look through
+
+- **A shorter menu.** The sidebar shows up to eight pages for your role, then **All pages** with a search box. Pin the pages you use, or choose **Show the full menu** for the old menu. Nothing was removed and no address changed.
+- **"My approvals" is now "Waiting for me".** One list with two groups: To decide, now also with workflow steps and ticket sign-offs, and To do, with interview feedback, reviews and goals, and HR tasks. Everybody with something waiting sees it, and the menu shows how many.
+- **Approve several at once.** Time-off and attendance requests with nothing flagged can be approved after one confirmation. You are told which were approved and which were not.
+
+### ✨ On the phone
+
+- **Scan a receipt.** From Expenses, or from the + button: take a photo or choose a file, and the amount, currency, date and shop are filled in for you to check. Nothing is saved until you add the expense, and nothing is sent until you send the claim. It needs Read from receipt to be switched on; without it the photo is attached and you type the details.
+- **Decide from notifications.** Approvers can choose, each for themselves, that a notification says who asks and for what and has a button to approve it: for leave, work from home, comp-off, overtime, attendance corrections and timesheets. It is off until you switch it on, and a super admin can forbid it. A request that wants a look first has no button, and rejecting opens the app. The button works once, for a day, and the audit log says that the approval came from a notification. For the web app installed from the browser; the Android and iPhone apps have no notifications yet.
+- **A home-screen widget in the Android app.** It shows today's shift, whether you are punched in, and the leave you have left. Its button opens the app where you punch. It is off until you switch it on under Profile, never shows your name or your workspace's address, and is cleared when you sign out.
+
+### ✨ News that reaches everybody
+
+- **Birthdays and work anniversaries.** A greeting in the morning on your own day, and one notice a day when somebody in your team celebrates. Whoever chose not to be shown in Celebrations is not named and gets no greeting. No year of birth or age is ever said.
+- **Wishes** now reach your devices too, at most once an hour.
+- **A new colleague** in your team, and **a holiday tomorrow** from your own calendar.
+- **A survey or required reading that closes soon.** One last reminder to whoever has not answered or confirmed, when no other reminder comes before it closes.
+- Notifications on devices name their kind for announcements, surveys, training and policies, never the title. Pay, HR help, cases, letters, exits and performance stay neutral.
+- **Company news and celebrations** is a choice of its own under Profile, App and notifications. It is on, unless you had switched off Everything else. Super admins can switch each new kind off under Workspace settings, Email channels, Company news. None of it sends email.
+
+### 🐛 Fixed
+
+- In the phone design, small panels and the search opened half off the left of the screen in an installed version.
+- Approving a timesheet that its author changed in the same moment is refused, so what is approved is what was looked at.
+- A ticket sign-off that was just decided no longer stays in the count of what waits for you.
+
+### ⬆️ Upgrading
+
+- Two database migrations, `20270422100000_push_decisions` and `20270423100000_company_news`. They only add. Installing and updating run them as always.
+- Company news is on after the update, in the bell and on devices that people switched on. Birthdays and work anniversaries need Celebrations to be on. Super admins can switch each kind off.
+
 ## 9.1.0 — Buddy Chat, a phone design, and Home with your own weather — 2027-01-01
 
 New modules are **off until they are switched on**, but a few things change for everyone on upgrade. Read **Upgrading**

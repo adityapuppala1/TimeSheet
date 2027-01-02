@@ -15,7 +15,7 @@ const ORIGIN = "https://acme.example.test";
 const CHROME = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
 const SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
 
-type Shown = { title: string; options: { body: string; tag: string; renotify: boolean; data: { url: string } } };
+type Shown = { title: string; options: { body: string; tag: string; renotify: boolean; actions?: { action: string }[]; data: { url: string; approve?: string; device?: string } } };
 
 function world({ device = null as { id: string } | null, userAgent = CHROME, windows = [] as { url: string; focused: boolean; visibilityState: string }[] } = {}) {
   const stored = new Map<string, Map<string, unknown>>();
@@ -23,7 +23,7 @@ function world({ device = null as { id: string } | null, userAgent = CHROME, win
   const opened: string[] = [];
   const listeners = new Map<string, (event: unknown) => void>();
   const unregister = vi.fn(async () => true);
-  const net = vi.fn(async (_request: unknown): Promise<Response> => new Response("page"));
+  const net = vi.fn(async (_request: unknown, _init?: RequestInit): Promise<Response> => new Response("page"));
   const pages = windows.map((w) => ({ ...w, focus: vi.fn(async () => undefined), postMessage: vi.fn() }));
   const caches = {
     open: async (name: string) => {
@@ -58,7 +58,7 @@ function world({ device = null as { id: string } | null, userAgent = CHROME, win
     registration: { unregister, showNotification: async (title: string, options: Shown["options"]) => void shown.push({ title, options }) }
   };
   // eslint-disable-next-line sonarjs/code-eval -- our own worker file, run in a sandbox of the test
-  runInContext(SOURCE, createContext({ self, caches, clients, indexedDB, fetch: net, Request: AbsoluteRequest, Response, URL }));
+  runInContext(SOURCE, createContext({ self, caches, clients, indexedDB, fetch: net, AbortSignal, Request: AbsoluteRequest, Response, URL }));
 
   /** null: the worker left it to the browser. */
   const send = async (type: string, event: object = {}): Promise<Response | null> => {
@@ -72,7 +72,11 @@ function world({ device = null as { id: string } | null, userAgent = CHROME, win
   const request = (path: string, patch: object = {}) => send("fetch", { request: { url: new URL(path, ORIGIN).href, method: "GET", mode: "navigate", ...patch } });
   const push = (payload: unknown) => send("push", { data: { json: () => (typeof payload === "string" ? JSON.parse(payload) : payload) } });
   const click = (url: unknown) => send("notificationclick", { notification: { close: vi.fn(), data: { url } } });
-  return { stored, shown, opened, unregister, net, pages, clients, self, send, request, push, click };
+  const pressLast = (action: string) => {
+    const { data, tag } = shown.at(-1)!.options;
+    return send("notificationclick", { action, notification: { close: vi.fn(), data, tag } });
+  };
+  return { stored, shown, opened, unregister, net, pages, clients, self, send, request, push, click, pressLast };
 }
 
 describe("what the worker stores", () => {
@@ -222,6 +226,83 @@ describe("a push", () => {
     expect(w.pages[0]!.focus).toHaveBeenCalled();
     expect(w.pages[0]!.postMessage).toHaveBeenCalledWith({ type: "timesphere-open", path: "/app/open/n1" });
     expect(w.opened).toEqual([]);
+  });
+});
+
+describe("the button that approves", () => {
+  const SECRET = "s".repeat(43);
+  const payload = { d: "device-1", title: "Acme", body: "Asha Rao asks for leave: 12 Jan 2027, 1 day", url: "/app/open/n1", tag: "notice-n1", approve: SECRET };
+  const mine = { device: { id: "device-1" } };
+  async function pressed(answer: () => Promise<Response>) {
+    const w = world(mine);
+    w.net.mockImplementation(answer);
+    await w.push(payload);
+    await w.pressLast("approve");
+    return w;
+  }
+
+  it("is there only when the server sent a secret, so an older server gives none", async () => {
+    const w = world(mine);
+    for (const approve of [SECRET, undefined, "short", 7, `${SECRET}<`]) await w.push({ ...payload, approve });
+    expect(w.shown.map((n) => n.options.actions?.map((a) => a.action))).toEqual([["approve", "open"], undefined, undefined, undefined, undefined]);
+    expect(w.shown[1]!.options.data).toEqual({ url: "/app/open/n1" });
+  });
+
+  it("is not there, nor the words or the secret, when the browser belongs to somebody else now", async () => {
+    const w = world({ device: { id: "device-2" } });
+    await w.push(payload);
+    expect(w.shown[0]!.options.actions).toBeUndefined();
+    expect(JSON.stringify(w.shown)).not.toMatch(/Asha|sss/);
+  });
+
+  it("sends the secret and the device, and nothing of the browser's: no cookie, no address of a page", async () => {
+    const w = await pressed(async () => Response.json({ result: "APPROVED" }));
+    expect(w.net).toHaveBeenCalledTimes(1);
+    const [address, init] = w.net.mock.calls[0]!;
+    expect(address).toBe("/api/push/approve");
+    expect(init).toMatchObject({ method: "POST", credentials: "omit", cache: "no-store", redirect: "error" });
+    expect(JSON.parse(String(init!.body))).toEqual({ secret: SECRET, device: "device-1" });
+  });
+
+  it("says Approved when the server says so, without a second button, and opens the request", async () => {
+    const w = await pressed(async () => Response.json({ result: "APPROVED" }));
+    expect(w.shown).toHaveLength(2);
+    expect(w.shown[1]).toMatchObject({ title: "Approved", options: { tag: "notice-n1", data: { url: "/app/open/n1" } } });
+    expect(w.shown[1]!.options.actions).toBeUndefined();
+    expect(JSON.stringify(w.shown[1])).not.toContain(SECRET);
+    expect(w.opened).toEqual([]);
+  });
+
+  it.each([
+    ["a refusal", async () => Response.json({ code: "PUSH_NOT_APPROVED" }, { status: 409 }), "Not approved"],
+    ["a server that does not know the address", async () => new Response("", { status: 401 }), "Not approved"],
+    ["a fault of the server", async () => Response.json({}, { status: 500 }), "No answer"],
+    ["no connection", async () => Promise.reject(new TypeError("Failed to fetch")), "No answer"],
+    ["a page instead of an answer", async () => new Response("<!doctype html>"), "No answer"],
+    ["another answer", async () => Response.json({ result: "PENDING" }), "No answer"]
+  ])("never makes a success of %s", async (_what, answer, title) => {
+    const w = await pressed(answer);
+    expect(w.shown[1]).toMatchObject({ title, options: { data: { url: "/app/open/n1" } } });
+    expect(w.shown[1]!.options.body).not.toMatch(/is approved\.$/);
+  });
+
+  it("sends nothing after a sign-out, and opens the app", async () => {
+    const before = world(mine);
+    await before.push(payload);
+    const { data, tag } = before.shown[0]!.options;
+    const after = world({ device: null });
+    await after.send("notificationclick", { action: "approve", notification: { close: vi.fn(), data, tag } });
+    expect(after.net).not.toHaveBeenCalled();
+    expect(after.opened).toEqual(["/app/open/n1"]);
+  });
+
+  it("Open, and a press beside the buttons, approve nothing", async () => {
+    const w = world(mine);
+    await w.push(payload);
+    await w.pressLast("open");
+    await w.pressLast("");
+    expect(w.net).not.toHaveBeenCalled();
+    expect(w.opened).toEqual(["/app/open/n1", "/app/open/n1"]);
   });
 });
 

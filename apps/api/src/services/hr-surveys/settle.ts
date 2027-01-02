@@ -81,6 +81,9 @@ async function forgetWho(tx: Tx, surveyId: string, audience: number): Promise<vo
   await inChunks(rows, (data) => tx.hrSurveyInvite.createMany({ data }));
 }
 
+/** "Closes soon" went only to people who had not answered, so the rows that say who was told it go when the survey closes. */
+const forgetToldOfClosing = (db: Pick<Tx, "companyNewsSent">, surveyId: string) => db.companyNewsSent.deleteMany({ where: { kind: "SURVEY", about: surveyId } });
+
 async function settleAnonymous(tx: Tx, survey: HrSurvey, audience: number, before: Prepared): Promise<void> {
   const { id } = survey;
   // An answer that was on its way when the survey closed, or a survey that was open longer after all: read them again under the lock.
@@ -109,9 +112,11 @@ export async function settleHrSurvey(survey: HrSurvey): Promise<HrSurvey> {
     const now = new Date();
     if (!mustSettle(row, now)) return row;
     if (row.anonymous) await settleAnonymous(tx, row, audience, before);
+    await forgetToldOfClosing(tx, id);
     return tx.hrSurvey.update({ where: { id }, data: { settledAt: now } });
   }, undefined, SETTLE_TX);
   await clearHrNotices("hr.survey", surveyLink(id));
+  await forgetToldOfClosing(prisma, id);
   return settled;
 }
 

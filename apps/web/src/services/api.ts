@@ -713,10 +713,22 @@ export interface DailyBrief {
   sections: BriefSection[];
 }
 
+/** A ticket sign-off waiting on the caller. */
+export interface WaitingSignOff {
+  id: string;
+  ticketId: string;
+  key: string;
+  title: string;
+  project: string | null;
+  askedBy: { name: string; avatarUrl: string | null };
+  since: string;
+}
+
 export const inboxApi = {
   list: async (filter: InboxFilterValue) =>
     (await api.get<{ items: InboxEntry[]; counts: InboxCounts }>("/inbox", { params: { filter } })).data,
   brief: async () => (await api.get<DailyBrief>("/inbox/brief")).data,
+  signOffs: async () => (await api.get<{ items: WaitingSignOff[]; total: number }>("/inbox/sign-offs")).data,
   /** Every field is optional and independent: handling, reading and snoozing are three different
    *  statements about one row. Returns the fresh counts so the tab badges cannot drift. */
   update: async (id: string, patch: { handled?: boolean; read?: boolean; snoozeUntil?: string | null; ids?: string[] }) =>
@@ -731,6 +743,7 @@ export interface AuditEntry {
   entityId: string | null;
   createdAt: string;
   actor?: { id: string; name: string; email: string } | null;
+  actorLabel?: string | null;
   metadata?: unknown;
 }
 

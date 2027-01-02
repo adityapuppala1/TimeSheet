@@ -82,6 +82,7 @@ import { useHrmsStatus } from "../lib/use-hrms";
 import { useSupportMenus } from "../lib/use-support";
 import { useExitPayMenus, type ExitPayMenus } from "../lib/use-hr-exit-pay-menus";
 import { servesApprovals } from "../lib/my-approvals";
+import { useWaitingCount } from "./useWaitingCount";
 import { probationHidden } from "../lib/attendance-analytics";
 import { useProbationEnabled } from "./attendance/WorkFromHome";
 import { hiringMenus, type HiringMenus } from "../lib/hr-hiring";
@@ -114,6 +115,8 @@ import { toggleTheme as switchTheme } from "../lib/theme";
 import { rememberTheme } from "../lib/remember-theme";
 import { SIGN_OUT_UNCONFIRMED, signOut } from "../lib/sign-out";
 import { moduleOpen, pageAllowed } from "../lib/module-access";
+import { navLabel, useVisibleNav } from "./Sidebar";
+import { pagesBeside } from "../lib/daily-nav";
 
 function serverMessage(err: any, fallback: string) {
   return err?.response?.data?.message ?? fallback;
@@ -179,7 +182,7 @@ const navRoutes: NavRoute[] = [
   { label: "Workflows", to: "/app/studio", icon: Workflow, permission: permissions.TICKETS_VIEW, hint: "Triggers, steps, and what they may do" },
   { label: "AI overview", to: "/app/ai", icon: Sparkles, hint: "How the AI surfaces relate, and what they cost" },
   { label: "AI suggestions", to: "/app/proposals", icon: Sparkles, permission: permissions.TICKETS_VIEW, feature: "planning", hint: "Review before anything applies" },
-  { label: "My approvals", to: "/app/my-approvals", icon: CheckCheck, approver: true, hint: "Everything waiting for your decision" },
+  { label: "Waiting for me", to: "/app/my-approvals", icon: CheckCheck, approver: true, hint: "Everything waiting for you" },
   { label: "Salary runs", to: "/app/people/salary", icon: Calculator, menu: "salaryRuns", hint: "Monthly salary, checked and approved" },
   { label: "Salary set-up", to: "/app/people/salary/setup", icon: SlidersHorizontal, menu: "salarySetup", hint: "Company rules, pay lines and each person's facts" },
   { label: "Tax declarations", to: "/app/people/salary/declarations", icon: FileCheck2, menu: "salaryProofs", hint: "Check tax claims and their proofs" },
@@ -250,6 +253,9 @@ const KEYS = "pointer-coarse:hidden";
 const ROOMY = "min-w-0 line-clamp-2 sm:line-clamp-1";
 const BESIDE = "ml-auto shrink-0 text-xs text-muted-foreground max-sm:hidden";
 
+/** An approver's page is for whoever approves by role or is asked; Waiting for me also for whoever has something on it. */
+const forApprover = (to: string, approves: boolean, somethingWaits: boolean) => approves || (to === "/app/my-approvals" && somethingWaits);
+
 export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
   const navigate = useNavigate();
   const combo = (id: string) => {
@@ -275,6 +281,8 @@ export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
   const probationOn = useProbationEnabled();
   const performance = usePerfAccess().data;
   const waiting = (access?.waiting ?? 0) + (performance?.waiting ?? 0) > 0;
+  const onList = useWaitingCount();
+  const somethingWaits = onList.count > 0 || onList.failed;
 
   // Record search. The input is controlled so the query can be read; it is DEBOUNCED so a person
   // typing "PropTech" costs one request, not eight. Below two characters nothing is asked — the
@@ -316,13 +324,17 @@ export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
         if (route.allowed && !route.allowed(user)) return false;
         if (route.permission && !user?.permissions.includes(route.permission as any) && !(route.assetKeeper && assetKeeper)) return false;
         if (route.feature && !features[route.feature]) return false;
-        if (route.approver && !servesApprovals(user) && !waiting) return false;
+        if (route.approver && !forApprover(route.to, servesApprovals(user) || waiting, somethingWaits)) return false;
         if (route.perf && !perfMenus(performance)[route.perf]) return false;
         if (route.gate && !gateOpen(route.gate, access)) return false;
         return !route.hrms || hrmsEntitled;
       }).filter((route) => !route.insights || (route.insights === "dashboard" ? insightsThere : library !== undefined && library.items.length > 0)).filter((route) => !route.support || own[route.support]).filter((route) => !route.assets || assetsEntitled).filter((route) => !route.on || modulesOn?.[route.on] === true).filter((route) => !route.menu || exitPay[route.menu]),
-    [user, features, hrmsEntitled, assetsEntitled, modulesOn, assetKeeper, access, waiting, performance, own, library, exitPay, probationOn, insightsThere]
+    [user, features, hrmsEntitled, assetsEntitled, modulesOn, assetKeeper, access, waiting, somethingWaits, performance, own, library, exitPay, probationOn, insightsThere]
   );
+
+  /** The menu is short, so every page of the sidebar is found here: whatever the list above does not have is added under the
+   *  sidebar's own name and rule. The committee's page stays out of search, as above. */
+  const menuPages = pagesBeside([...visibleRoutes.map((route) => route.to), "/app/hr-help/private"], useVisibleNav());
 
   function jump(to: string) {
     onOpenChange(false);
@@ -453,6 +465,13 @@ export function CommandPalette({ open, onOpenChange, onOpenShortcuts }: Props) {
               {route.hint && <span className="text-xs text-muted-foreground">{route.hint}</span>}
               {/* The same key the "?" dialog shows, from the same table — never typed here. */}
               {comboForRoute(route.to) && <CommandShortcut className={KEYS}>{formatCombo(comboForRoute(route.to)!)}</CommandShortcut>}
+            </CommandItem>
+          ))}
+          {menuPages.map((item) => (
+            <CommandItem key={item.to} value={`${navLabel(item, user)} ${item.section ?? ""}`} onSelect={() => jump(item.to)}>
+              <item.icon className="text-muted-foreground" />
+              <span>{navLabel(item, user)}</span>
+              {item.section && <span className="text-xs text-muted-foreground">{item.section}</span>}
             </CommandItem>
           ))}
         </CommandGroup>

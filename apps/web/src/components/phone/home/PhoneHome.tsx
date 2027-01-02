@@ -388,7 +388,7 @@ const NO_TIMESHEETS = { requestApprove: NOTHING, requestReject: NOTHING };
 
 /** The newest of My approvals. Decisions are made there, with their notes and identity checks. */
 function Waiting() {
-  const { sources } = useApprovalSources(NO_ACTIONS, NO_TIMESHEETS);
+  const { sources } = useApprovalSources(NO_ACTIONS, NO_TIMESHEETS, { listSignOffs: true });
   const rows = sources.flatMap((s) => s.rows).sort((a, b) => String(a.since ?? "").localeCompare(String(b.since ?? "")));
   const failed = sources.filter((s) => s.error);
   const loading = sources.some((s) => s.loading);

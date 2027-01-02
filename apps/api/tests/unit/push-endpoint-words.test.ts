@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { env } from "../../src/config/env.js";
 import { pushAddress } from "../../src/services/push/endpoint.js";
 import { PLAIN_BYTES } from "../../src/services/push/encrypt.js";
-import { AREA_OF, chatWords, newMessageWords, noticeWords, payloadOf, topicOf, trialWords } from "../../src/services/push/words.js";
+import { requestOf } from "../../src/services/push/hook.js";
+import { AREA_OF, chatWords, newMessageWords, noticeWords, payloadOf, requestWords, topicOf, trialWords } from "../../src/services/push/words.js";
 
 describe("the addresses", () => {
   const before = { NODE_ENV: env.NODE_ENV, WEB_PUSH_TEST_ORIGIN: env.WEB_PUSH_TEST_ORIGIN };
@@ -64,6 +65,26 @@ describe("the addresses", () => {
 describe("what a push says", () => {
   const ALLOWED = new Set(["There is news about your work.", "There is news about your time or a request.", "You have a new notification."]);
 
+  /** The only ones that say more, each in the words of its own kind. Anything added here is read on a locked phone. */
+  const PLAIN: Record<string, string> = {
+    "hr.announcement": "New HR announcement",
+    "hr.survey": "A survey for you",
+    "hr.training": "Training for you",
+    "hr.policy_published": "A company policy to read",
+    "celebration.own_day": "Celebrations today",
+    "celebration.team_day": "Celebrations today"
+  };
+
+  it("names its kind for six that everybody gets, and for no other", () => {
+    for (const [category, area] of Object.entries(AREA_OF)) {
+      if (area === null) continue;
+      const { body } = noticeWords(area as "other", "n-1", { category: category as keyof typeof AREA_OF, link: "/app/inbox" });
+      expect(body, category).toBe(PLAIN[category] ?? noticeWords(area as "other", "n-1").body);
+    }
+    // A manager is told of somebody else's training: not "for you".
+    expect(noticeWords("news", "n-1", { category: "hr.training", link: "/app/team/training?focus=x" }).body).toBe("You have a new notification.");
+  });
+
   it("is one of three sentences for every category, and none of them names HR, pay or health", () => {
     for (const [category, area] of Object.entries(AREA_OF)) {
       if (area === null) continue;
@@ -75,8 +96,10 @@ describe("what a push says", () => {
     for (const text of ALLOWED) expect(text).not.toMatch(/\bHR\b|salary|pay|health|sick|candidate|report|ticket/i);
   });
 
-  it("puts everything about HR, hiring, faces and reports under the one neutral sentence", () => {
-    for (const [category, area] of Object.entries(AREA_OF)) if (/^(hr|face|security|buddy|join|admin)\./.test(category)) expect(area === "other" || area === null, category).toBe(true);
+  it("puts everything about HR, hiring, faces and reports under the one neutral sentence, but for the four kinds of news", () => {
+    const news = Object.keys(PLAIN).filter((category) => category.startsWith("hr."));
+    for (const category of news) expect(AREA_OF[category as keyof typeof AREA_OF], category).toBe("news");
+    for (const [category, area] of Object.entries(AREA_OF)) if (/^(hr|face|security|buddy|join|admin)\./.test(category) && !news.includes(category)) expect(area === "other" || area === null, category).toBe(true);
   });
 
   it("knows every category there is", () => {
@@ -116,5 +139,25 @@ describe("what a push says", () => {
     expect(topicOf("d-1", "chat-7")).toMatch(/^[\w-]{32}$/);
     expect(topicOf("d-1", "chat-7")).toBe(topicOf("d-1", "chat-7"));
     expect(topicOf("d-1", "chat-7")).not.toBe(topicOf("d-2", "chat-7"));
+  });
+});
+
+describe("a push for a request", () => {
+  const ASKS = "asks for leave: 8 Mar 2027 to 10 Mar 2027, 3 days";
+  it("fits with the longest names, and carries a secret only when there is one", () => {
+    const words = requestWords({ who: "ह".repeat(200), asks: ASKS }, "n".repeat(36), "s".repeat(43));
+    expect(payloadOf("d".repeat(36), "ह".repeat(200), words).length).toBeLessThanOrEqual(PLAIN_BYTES);
+    expect(requestWords({ who: "Asha Rao", asks: ASKS }, "n-1", null)).toEqual({ body: `Asha Rao ${ASKS}`, url: "/app/open/n-1", tag: "notice-n-1" });
+  });
+  it("a name can't hide or turn the words after it", () => {
+    for (const who of ["\u202EAsha", "Asha\u2066", "Asha\n\n", "\u0007Asha"]) expect(requestWords({ who, asks: ASKS }, "n-1", null).body).toBe(`Asha ${ASKS}`);
+    expect(requestWords({ who: " \u200F ", asks: ASKS }, "n-1", null).body).toBe(`Somebody ${ASKS}`);
+  });
+  it("is one of six kinds, and only in the notice that asks: never the answer, pay, expenses, offers, HR changes or cases", () => {
+    const keys = ["leaveRequestId", "wfhRequestId", "compOffRequestId", "overtimeClaimId", "regularizationRequestId", "timesheetId"];
+    const found = (Object.keys(AREA_OF) as (keyof typeof AREA_OF)[]).flatMap((category) => keys.flatMap((key) => (requestOf(category, { [key]: "r-1" }) ? [`${category} ${requestOf(category, { [key]: "r-1" })!.kind}`] : [])));
+    expect(found.sort()).toEqual(["leave.requested COMP_OFF", "leave.requested CORRECTION", "leave.requested LEAVE", "leave.requested OVERTIME", "leave.requested WFH", "timesheet.awaiting_review TIMESHEET"]);
+    expect(requestOf("leave.requested", undefined)).toBeUndefined();
+    expect(requestOf("leave.requested", { leaveRequestId: 7 })).toBeUndefined();
   });
 });

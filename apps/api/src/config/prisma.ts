@@ -192,6 +192,7 @@ async function evictLeastRecentlyUsed() {
  *   - Buddy Chat: every wrapped key and everything somebody wrote. Only services/buddy/ names them.
  */
 export const TENANT_CLIENT_OMIT = {
+  pushApproval: { secretHash: true },
   buddyWorkspaceKey: { wrappedKey: true },
   buddyChat: { titleEnc: true, descriptionEnc: true, wrappedKey: true },
   buddyChatMember: { leftTitleEnc: true },

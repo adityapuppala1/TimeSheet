@@ -44,14 +44,19 @@ import java.util.Collections;
 /**
  * One workspace: its own web app, at its own address, in a plain web view.
  *
- * SECURITY. This web view is not Capacitor's: no plugin and no bridge exists here. A page can reach two things, which the web view
- * gives to this one origin: TimeSphereFiles (FileSaver) takes files, TimeSphereKey (PhoneKey) signs in after a finger or a face. The page can't leave the origin (WorkspaceWebClient), read files of the phone, load
+ * SECURITY. This web view is not Capacitor's: no plugin and no bridge exists here. A page can reach three things, which the web view
+ * gives to this one origin: TimeSphereFiles (FileSaver) takes files, TimeSphereKey (PhoneKey) signs in after a finger or a face, TimeSphereWidget (DayBridge)
+ * takes the day for the home screen. The page can't leave the origin (WorkspaceWebClient), read files of the phone, load
  * unencrypted parts into an encrypted page, or use the camera or the location without the person's yes (WorkspaceChromeClient).
  */
 public class WorkspaceActivity extends AppCompatActivity {
 
     private static final String ORIGIN = "origin";
     private static final String PAGE = "page";
+    /** In an intent: to the punch, not to the first page. */
+    private static final String PUNCH = "punch";
+    /** Whether the rule of who is still signed in (OpenApp) has been applied. */
+    private boolean entered;
     /** The browser's name for the app. The web app looks for it, to leave out what can't work here (apps/web/src/lib/pwa/install.ts). */
     private static final String AGENT = " TimeSphereApp/" + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + "; " + BuildConfig.BUILT_AT + ")";
     /** Longer addresses than any honest one: Android ends an app that hands over a megabyte of text. */
@@ -78,6 +83,12 @@ public class WorkspaceActivity extends AppCompatActivity {
         context.startActivity(new Intent(context, WorkspaceActivity.class).putExtra(ORIGIN, origin));
     }
 
+    /** From the widget. If the workspace is open already, its page goes there by itself, so that it can ask about something typed and not saved (onNewIntent). */
+    static void openPunch(Context context, String origin) {
+        int flags = Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP;
+        context.startActivity(new Intent(context, WorkspaceActivity.class).putExtra(ORIGIN, origin).putExtra(PUNCH, true).addFlags(flags));
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -88,6 +99,7 @@ public class WorkspaceActivity extends AppCompatActivity {
             return;
         }
         store.putFirst(workspace);
+        DayStore.keepOnly(this, workspace);
         keepOutOfRecents(this);
 
         EdgeToEdge.enable(this);
@@ -115,19 +127,22 @@ public class WorkspaceActivity extends AppCompatActivity {
         });
 
         String page = state == null ? null : state.getString(PAGE);
-        String first = NavigationRules.isInside(workspace, page) ? page : home();
+        boolean goesBack = NavigationRules.isInside(workspace, page);
         // "Remember me" not ticked means signed out when the browser is closed. A web view would keep such cookies for ever, so a new start ends them.
         // Not when Android brings the app back after it needed the memory: then nobody closed it.
         OpenApp app = new OpenApp(this);
         if (app.goesOn()) {
             app.enter();
-            web.loadUrl(first);
+            entered = true;
+            web.loadUrl(goesBack ? page : start(getIntent()));
             return;
         }
         CookieManager.getInstance().removeSessionCookies(done -> {
             if (isDestroyed()) return;
             app.enter();
-            web.loadUrl(first);
+            entered = true;
+            // Asked now: the widget may have been pressed meanwhile (onNewIntent).
+            web.loadUrl(goesBack ? page : start(getIntent()));
         });
     }
 
@@ -160,6 +175,7 @@ public class WorkspaceActivity extends AppCompatActivity {
         saver.listen(web);
         key = new PhoneKey(this, workspace);
         key.listen(web);
+        new DayBridge(this, workspace).listen(web);
         sayWhetherLocationIsAllowed(web);
     }
 
@@ -174,6 +190,26 @@ public class WorkspaceActivity extends AppCompatActivity {
 
     private String home() {
         return workspace + "/app";
+    }
+
+    private String start(Intent intent) {
+        return intent.getBooleanExtra(PUNCH, false) ? workspace + NavigationRules.PUNCH_PATH : home();
+    }
+
+    /** The widget's button, while this is open. */
+    @Override
+    protected void onNewIntent(@NonNull Intent intent) {
+        super.onNewIntent(intent);
+        if (web == null) return;
+        if (workspace.equals(intent.getStringExtra(ORIGIN))) {
+            // Nothing is loaded before the cookies of an ended session are gone. Then the first page is this one.
+            if (entered) web.loadUrl(start(intent));
+            else setIntent(intent);
+            return;
+        }
+        // Another workspace was opened after this one, elsewhere.
+        finish();
+        startActivity(new Intent(intent).setFlags(0));
     }
 
     String userAgent() {

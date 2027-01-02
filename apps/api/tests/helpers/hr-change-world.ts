@@ -1445,7 +1445,7 @@ export function hrWorldClient(world: HrChangeWorld): HrWorldClient {
   const noRows = { findMany: async () => [], findFirst: async () => null, findUnique: async () => null, count: async () => 0 };
   for (const table of ["buddyChat", "buddyChatMember", "buddyMessage", "buddyReaction", "buddyDraft", "buddySaved", "buddyContact", "buddyMention", "buddyPersonChoice", "buddyRulesAccepted", "buddyReport", "buddyReportCopy", "buddyReportEvent", "buddyFile", "buddyBlob", "buddyPendingSend", "buddyPin", "buddyReportFile", "buddyInvestigation", "buddyInvestigationPerson", "buddyInvestigationApproval", "buddyInvestigationApprover", "buddyInvestigationProposal", "buddyPrivatePerson", "buddyPrivateDevice", "buddyPrivateEvent", "buddyPrivateChat", "buddyPrivateMessage"]) client[table] = noRows;
   // Nor has a device that gets notifications, unless a test brings one.
-  for (const table of ["pushDevice", "pushPersonChoice", "deviceKey"]) client[table] ??= noRows;
+  for (const table of ["pushDevice", "pushPersonChoice", "pushApproval", "deviceKey"]) client[table] ??= noRows;
   // Row locks (SELECT ... FOR UPDATE / FOR SHARE) are what the serialised $transaction already
   // models; the statements are recorded in `raw` so a test can check the lock order (D10), the
   // settings share lock (N6) and the HrDocumentType locks (3a: FOR UPDATE before a type edit counts

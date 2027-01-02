@@ -1,7 +1,7 @@
 /** Profile "App and notifications", the workspace's switch, and the page a push opens. */
 import { act, createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PUSH_AREA_WORDS, PUSH_DEFAULT_CHOICES, type PushView } from "@timesheet/shared";
+import { COMPANY_NEWS_WORDS, companyNewsKinds, PUSH_AREA_WORDS, PUSH_DEFAULT_CHOICES, type PushView } from "@timesheet/shared";
 
 const api = vi.hoisted(() => ({ view: vi.fn(), add: vi.fn(), check: vi.fn(), remove: vi.fn(), test: vi.fn(), saveChoices: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), openNotification: vi.fn() }));
 vi.mock("../../src/services/push-api", async (original) => ({ ...(await original<object>()), pushApi: api }));
@@ -15,6 +15,7 @@ const chat = vi.hoisted(() => ({ choices: vi.fn(), saveChoices: vi.fn() }));
 vi.mock("../../src/services/buddy-chat-api", () => ({ buddyChatApi: chat }));
 
 import { NotificationChoices } from "../../src/components/buddy/NotificationChoices";
+import { CompanyNewsCard } from "../../src/components/push/CompanyNewsCard";
 import { DevicesCard } from "../../src/components/push/DevicesCard";
 import { OpenNotification } from "../../src/components/push/OpenNotification";
 import { PushSettingsCard } from "../../src/components/push/PushSettingsCard";
@@ -22,7 +23,7 @@ import { useAuthStore } from "../../src/store/auth";
 import { settle, show, tidy } from "./buddy-harness";
 
 const device = { id: "d1", name: "Chrome on Android", addedAt: "2027-03-01T08:00:00.000Z", lastSentAt: null, here: true };
-const view = (patch: Partial<PushView> = {}): PushView => ({ reason: null, publicKey: "KEY", endsWithBrowser: false, idleMinutes: 0, choices: { ...PUSH_DEFAULT_CHOICES }, devices: [], ...patch });
+const view = (patch: Partial<PushView> = {}): PushView => ({ reason: null, publicKey: "KEY", endsWithBrowser: false, idleMinutes: 0, choices: { ...PUSH_DEFAULT_CHOICES }, decideAllowed: true, devices: [], ...patch });
 const text = () => document.body.textContent ?? "";
 const button = (name: string) => [...document.querySelectorAll<HTMLElement>("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent)?.trim() === name)!;
 const press = async (name: string) => {
@@ -166,14 +167,112 @@ describe("the workspace's switch", () => {
     expect((button("Allow notifications on devices") as HTMLButtonElement).disabled).toBe(true);
   });
   it("is off at first and saves", async () => {
-    const settings = { enabled: false, server: { ready: true, problem: null }, people: 1, devices: 2 };
+    const settings = { enabled: false, decideAllowed: true, server: { ready: true, problem: null }, people: 1, devices: 2 };
     api.settings.mockResolvedValue(settings);
     api.saveSettings.mockResolvedValue({ ...settings, enabled: true });
     await show(createElement(PushSettingsCard));
     expect(text()).toContain("2 devices of 1 person.");
     await press("Allow notifications on devices");
-    expect(api.saveSettings).toHaveBeenCalledWith(true);
+    expect(api.saveSettings).toHaveBeenCalledWith({ enabled: true });
     expect(button("Allow notifications on devices").getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+describe("company news", () => {
+  const TITLE = "Company news and celebrations";
+  const settings = { enabled: false, decideAllowed: true, news: Object.fromEntries(companyNewsKinds.map((kind) => [kind, true])), server: { ready: true, problem: null }, people: 0, devices: 0 };
+
+  it("is one of the choices, on at first, and saves only itself; an older server has none", async () => {
+    api.view.mockResolvedValue(view({ devices: [device] }));
+    api.saveChoices.mockResolvedValue({ ...PUSH_DEFAULT_CHOICES, news: false });
+    await show(createElement(DevicesCard));
+    expect(button(TITLE).getAttribute("aria-checked")).toBe("true");
+    await press(TITLE);
+    expect(api.saveChoices).toHaveBeenLastCalledWith({ news: false });
+    expect(button(TITLE).getAttribute("aria-checked")).toBe("false");
+    tidy();
+    api.view.mockResolvedValue(view({ devices: [device], choices: { ...PUSH_DEFAULT_CHOICES, news: undefined } as never }));
+    await show(createElement(DevicesCard));
+    expect(button(TITLE)).toBeUndefined();
+    expect(button(PUSH_AREA_WORDS.other.title)).toBeDefined();
+  });
+
+  it("has a switch for each kind, also while devices are off, and each saves only itself", async () => {
+    api.settings.mockResolvedValue(settings);
+    api.saveSettings.mockResolvedValue({ ...settings, news: { ...settings.news, newsHoliday: false } });
+    await show(createElement(CompanyNewsCard));
+    expect(document.querySelectorAll('[role="switch"]')).toHaveLength(companyNewsKinds.length);
+    await press(COMPANY_NEWS_WORDS.newsHoliday.title);
+    expect(api.saveSettings).toHaveBeenLastCalledWith({ newsHoliday: false });
+    expect(button(COMPANY_NEWS_WORDS.newsHoliday.title).getAttribute("aria-checked")).toBe("false");
+    expect(button(COMPANY_NEWS_WORDS.newsOwnDay.title).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("is not there on an older server", async () => {
+    api.settings.mockResolvedValue({ ...settings, news: undefined });
+    await show(createElement(CompanyNewsCard));
+    expect(text()).toBe("");
+  });
+});
+
+describe("deciding from a notification", () => {
+  const SWITCH = "Decide from notifications";
+  const signIn = (role: string, permissions: string[] = []) => useAuthStore.setState({ user: { id: "asha", role, permissions } as never });
+  const withDevice = (patch: Partial<PushView> = {}) => api.view.mockResolvedValue(view({ devices: [device], ...patch }));
+
+  it("is off at first, says what a locked phone shows, and saves only itself", async () => {
+    signIn("MANAGER");
+    withDevice();
+    api.saveChoices.mockResolvedValue({ ...PUSH_DEFAULT_CHOICES, decide: true });
+    await show(createElement(DevicesCard));
+    expect(button(SWITCH).getAttribute("aria-checked")).toBe("false");
+    expect(text()).toContain("Anyone who holds your phone can read it and press the button, even when the phone is locked.");
+    await press(SWITCH);
+    expect(api.saveChoices).toHaveBeenLastCalledWith({ decide: true });
+    expect(button(SWITCH).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it.each([
+    ["EMPLOYEE", [], {}, false],
+    ["EMPLOYEE", ["timesheets:approve"], {}, true],
+    ["EMPLOYEE", [], { choices: { ...PUSH_DEFAULT_CHOICES, decide: true } }, true],
+    ["MANAGER", [], { decideAllowed: undefined }, false]
+  ] as const)("is shown to people who decide, or who have it on: %s %j %j", async (role, permissions, patch, shown) => {
+    signIn(role, [...permissions]);
+    withDevice(patch as Partial<PushView>);
+    await show(createElement(DevicesCard));
+    expect(button(SWITCH) !== undefined).toBe(shown);
+  });
+
+  it.each([
+    [{ decideAllowed: false }, "Your workspace does not allow this."],
+    [{ choices: { ...PUSH_DEFAULT_CHOICES, time: false } }, 'Switch on "Time, leave and approvals" above first.']
+  ])("can't be switched on, and says why: %j", async (patch, why) => {
+    signIn("MANAGER");
+    withDevice(patch);
+    await show(createElement(DevicesCard));
+    expect((button(SWITCH) as HTMLButtonElement).disabled).toBe(true);
+    expect(text()).toContain(why);
+  });
+
+  it("can always be switched off, also where the workspace forbids it", async () => {
+    signIn("MANAGER");
+    withDevice({ decideAllowed: false, choices: { ...PUSH_DEFAULT_CHOICES, decide: true } });
+    await show(createElement(DevicesCard));
+    expect((button(SWITCH) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("the workspace's switch saves only itself, and an older server has none", async () => {
+    const settings = { enabled: true, decideAllowed: true as boolean | undefined, server: { ready: true, problem: null }, people: 1, devices: 1 };
+    api.settings.mockResolvedValue(settings);
+    api.saveSettings.mockResolvedValue({ ...settings, decideAllowed: false });
+    await show(createElement(PushSettingsCard));
+    await press("Allow deciding from notifications");
+    expect(api.saveSettings).toHaveBeenLastCalledWith({ decideAllowed: false });
+    tidy();
+    api.settings.mockResolvedValue({ ...settings, decideAllowed: undefined });
+    await show(createElement(PushSettingsCard));
+    expect(button("Allow deciding from notifications")).toBeUndefined();
   });
 });
 

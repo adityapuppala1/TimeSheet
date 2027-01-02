@@ -84,6 +84,7 @@ function checkManifest(where, elements, built) {
   if (!application.networkSecurityConfig) problem(where, "has no networkSecurityConfig");
   if (application.allowBackup !== "false") problem(where, "allows backups (allowBackup)");
   if (!application.dataExtractionRules) problem(where, "has no dataExtractionRules, so Android 12 and newer may copy its data to another phone");
+  for (const { is } of elements.filter((one) => one.tag === "uses-permission" && /\.(SCHEDULE|USE)_EXACT_ALARM$/.test(one.is.name))) problem(where, `${is.name}: Google allows it only for clocks and calendars`);
   for (const { tag, is } of elements.filter((one) => COMPONENTS.includes(one.tag))) {
     if (is.exported !== "true") continue;
     const name = is.name.startsWith(".") ? `app.timesphere.mobile${is.name}` : is.name;
@@ -115,7 +116,7 @@ for (const file of release) {
   if (file.endsWith("/AndroidManifest.xml")) checkManifest(file, fromText(read(file)), false);
   if (file.endsWith("/network_security_config.xml")) checkNetwork(file, fromText(read(file)));
   if (file.endsWith(".java")) {
-    const bad = /\.proceed\s*\(|\bX509TrustManager\b|\bsetHostnameVerifier\b|\baddJavascriptInterface\b/.exec(withoutComments(read(file)));
+    const bad = /\.proceed\s*\(|\bX509TrustManager\b|\bsetHostnameVerifier\b|\baddJavascriptInterface\b|\bFLAG_MUTABLE\b/.exec(withoutComments(read(file)));
     if (bad) problem(file, `${bad[0]} does not belong in a release`);
   }
 }

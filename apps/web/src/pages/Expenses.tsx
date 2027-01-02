@@ -1,6 +1,6 @@
 /** WHAT: /app/expenses (my claims; every claim for hr:view) and /app/expenses/pay (payers: batches). */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Plus, Receipt, Wallet } from "lucide-react";
+import { Download, Plus, Receipt, ScanLine, Wallet } from "lucide-react";
 import { useId, useState } from "react";
 import { Link, Navigate } from "react-router";
 import {
@@ -61,6 +61,14 @@ export function ExpensesPage() {
           <Link to="/app/expenses/pay">
             <Wallet className="mr-1.5 h-4 w-4" aria-hidden="true" />
             Pay expenses
+          </Link>
+        </Button>
+      )}
+      {a?.expenses && (
+        <Button asChild variant="outline" className="min-h-[44px]">
+          <Link to="/app/expenses/new?scan=1">
+            <ScanLine className="mr-1.5 h-4 w-4" aria-hidden="true" />
+            Scan a receipt
           </Link>
         </Button>
       )}

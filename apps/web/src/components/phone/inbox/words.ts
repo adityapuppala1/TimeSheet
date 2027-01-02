@@ -66,6 +66,8 @@ const CATEGORY_PREFIXES: Array<[string, string]> = [
   ["join.", "Join request"],
   ["sso.", "Single sign-on"],
   ["celebration.", "Celebration"],
+  ["team.", "Your team"],
+  ["holiday.", "Holiday"],
   // Leave, work from home and corrections of a punch all come under this one.
   ["leave.", "Leave and attendance"],
   ["attendance.", "Attendance"],

@@ -486,6 +486,7 @@ async function assertAuthorAssigned(author: { id: string; role: string | null | 
  */
 async function announceSubmission(
   entry: {
+    id: string;
     userId: string;
     workDate: Date;
     totalHours: Prisma.Decimal | number | string;
@@ -570,6 +571,7 @@ async function announceSubmission(
       title: `${author.name} submitted a timesheet`,
       body: `${hours.toFixed(2)}h on ${project} for ${dateLabel} is awaiting your review.`,
       link: "/app/approvals",
+      metadata: { timesheetId: entry.id },
       email: {
         templateKey: "timesheet.awaiting_review",
         vars: {
@@ -840,10 +842,15 @@ async function assertBatchMonthsOpen(ids: readonly string[]): Promise<void> {
   );
 }
 
+/** The entry as somebody saw it who decides without a screen: an edit since then makes the decision fail, also one made in the same moment. */
+interface SeenEntry {
+  lastEditedAt?: Date | null;
+}
+
 /** The conditional write. Returns the decided row with its relations, or throws 409 when another
  *  decision got there first. */
-async function writeDecision(id: string, data: Prisma.TimesheetUncheckedUpdateManyInput) {
-  const claimed = await prisma.timesheet.updateMany({ where: { id, status: "SUBMITTED", deletedAt: null }, data });
+async function writeDecision(id: string, data: Prisma.TimesheetUncheckedUpdateManyInput, seen: SeenEntry = {}) {
+  const claimed = await prisma.timesheet.updateMany({ where: { id, status: "SUBMITTED", deletedAt: null, ...seen }, data });
   if (claimed.count === 0) throw new AppError(409, ALREADY_DECIDED);
   return prisma.timesheet.findUniqueOrThrow({ where: { id }, include: DECISION_INCLUDE });
 }
@@ -875,7 +882,7 @@ async function approvalIdentityCheck(req: { user?: { id: string }; body?: { face
 /** A refused identity check: it fails a whole bulk batch rather than one row of it. */
 const isIdentityRefusal = (error: unknown) => error instanceof AppError && error.statusCode === 428;
 
-async function approveCore(id: string, reviewerUser: Reviewer, authority: ApprovalAuthority, verifyIdentity = NO_IDENTITY_CHECK) {
+async function approveCore(id: string, reviewerUser: Reviewer, authority: ApprovalAuthority, verifyIdentity = NO_IDENTITY_CHECK, seen: SeenEntry = {}) {
   const existing = await loadUndecided(id, "approve", authority);
   await verifyIdentity(existing.id);
 
@@ -899,7 +906,7 @@ async function approveCore(id: string, reviewerUser: Reviewer, authority: Approv
   // Module, submodule and the task text travel into the decision emails (DECISION_INCLUDE):
   // somebody with four entries awaiting approval cannot tell from a date and a project which one
   // this is about.
-  const item = await writeDecision(existing.id, { status: "APPROVED", reviewedAt: new Date(), reviewedById: reviewerUser.id, ...ratePatch });
+  const item = await writeDecision(existing.id, { status: "APPROVED", reviewedAt: new Date(), reviewedById: reviewerUser.id, ...ratePatch }, seen);
   await resolveEscalationsFor(item.id);
   emitDomainEvent("timesheet.approved", { timesheet: item });
 
@@ -944,6 +951,11 @@ async function approveCore(id: string, reviewerUser: Reviewer, authority: Approv
 
   await audit(reviewerUser.id, "timesheet.approved", "Timesheet", item.id, selfDecision(item.userId, reviewerUser.id));
   return item;
+}
+
+/** PATCH /:id/approve without a request, for services/push/requests.ts. Whoever must show their face is refused: there is none to check. */
+export async function approveOneTimesheet(id: string, reviewer: Reviewer, seen: SeenEntry) {
+  return approveCore(id, reviewer, await loadApprovalAuthority(reviewer.id), await approvalIdentityCheck({ user: reviewer }), seen);
 }
 
 /**

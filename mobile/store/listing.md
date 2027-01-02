@@ -25,6 +25,7 @@ What you can do depends on what your company uses and on your role:
 - Open payslips and HR documents, and save them on your phone
 - Take a photo of a receipt or a document and upload it
 - Use more than one workspace
+- See your shift, your punch and the leave you have left in a widget on your home screen (Android)
 
 Your data stays between your phone and your company's server. The app has no advertising and no tracking.
 
@@ -50,6 +51,7 @@ What the code does:
 - The app has no analytics, no advertising, no crash reporting and no other service. The publisher receives nothing. The workspace's server may ask a weather service for a forecast; see Location below.
 - On the phone it keeps the addresses of the workspaces and whether each may use the camera and the location (on an iPhone the web view keeps the latter). The web view keeps the sign-in and the web app's settings.
 - Whoever signs in with a fingerprint or face has a key for that workspace in the phone's secure hardware, and beside it the **name** of the person, the number of the workspace and the number of the key. The app never sees the finger or the face.
+- Whoever puts the Android widget on the home screen and switches it on has one more record on the phone: today's shift or "day off", the times of the punches, and up to three kinds of leave with the days left. No name, no address of the workspace, no reason for a day off. Everybody who sees the home screen can read it; it is not offered for the lock screen. The app deletes it when the day is over, at sign-out, when the workspace is removed or another one is opened, when the switch goes off, and when the widget is removed. The widget itself sends nothing and asks no server.
 - Nothing of this is backed up. Android: backups are off for the whole app. iPhone: these folders are marked as not for backups, and the key can't leave the phone.
 - The start page says the same to the person, under "Privacy" (`www/index.html`). Change both together.
 - A downloaded file waits in the app's own folder until the person decides. "Cancel" and "Save" delete the app's copy. After "Open" it stays for about an hour, so that the other app can read it; it is deleted at the next download or start after that. On an iPhone it stays as long after saving, too. Removing a workspace deletes them all.

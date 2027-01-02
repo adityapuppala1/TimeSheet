@@ -1,4 +1,4 @@
-/** Every night: deletes devices that can't get a push any more, and the choices of people whose access ended, so that nothing is kept without a reason. Counts only in the log. */
+/** Every night: deletes secrets of notifications that are over, devices that can't get a push any more, and the choices of people whose access ended, so that nothing is kept without a reason. Counts only in the log. */
 import { PUSH_LIMITS } from "@timesheet/shared";
 import { prisma } from "../../config/prisma.js";
 import { ACTIVE_PERSON_WHERE } from "../people-visibility.service.js";
@@ -20,6 +20,8 @@ async function cleanChoices(): Promise<void> {
 
 export async function cleanDevices(now = new Date()): Promise<number> {
   await cleanChoices();
+  // Used ones are gone already. These were never pressed.
+  await prisma.pushApproval.deleteMany({ where: { expiresAt: { lte: now } } });
   const daysAgo = (days: number): Date => new Date(now.getTime() - days * DAY_MS);
   // BOTH: nothing arrived for long, and it failed again just now. One fault followed by quiet weeks says nothing about the device.
   let deleted = (await prisma.pushDevice.deleteMany({ where: { failingSince: { lt: daysAgo(PUSH_LIMITS.failingDays) }, lastFailedAt: { gt: daysAgo(PUSH_LIMITS.failedAgainDays) } } })).count;

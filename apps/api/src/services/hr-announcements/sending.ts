@@ -19,7 +19,7 @@ const DAY = 86_400_000;
 /** Somebody who joins later finds old news on the page, but gets no message about it, unless they have to confirm it. */
 const NEWS_FOR_NEWCOMERS_MS = 7 * DAY;
 
-const linkOf = (id: string) => `/app/announcements?open=${id}`;
+export const announcementLink = (id: string) => `/app/announcements?open=${id}`;
 
 /** The one the run started with, unchanged and still shown. `now` may be ahead in a test; a long run must not trust the time it began. */
 async function isCurrent(a: HrAnnouncement, now: Date): Promise<boolean> {
@@ -29,15 +29,15 @@ async function isCurrent(a: HrAnnouncement, now: Date): Promise<boolean> {
 /** Takes the notice from everybody who may not see the announcement now: withdrawn, or no longer meant for them. */
 export async function clearAnnouncementNotices(id: string, now: Date = new Date()): Promise<void> {
   const a = await prisma.hrAnnouncement.findFirst({ where: { AND: [{ id }, liveAnnouncements(now)] } });
-  if (!a) return clearHrNotices("hr.announcement", linkOf(id));
+  if (!a) return clearHrNotices("hr.announcement", announcementLink(id));
   const meant = new Set(audienceOf(a, await loadHrAudience(prisma)).map((p) => p.id));
-  const others = (await hrNoticeReaders("hr.announcement", linkOf(id))).filter((userId) => !meant.has(userId));
-  if (others.length > 0) await clearHrNotices("hr.announcement", linkOf(id), others);
+  const others = (await hrNoticeReaders("hr.announcement", announcementLink(id))).filter((userId) => !meant.has(userId));
+  if (others.length > 0) await clearHrNotices("hr.announcement", announcementLink(id), others);
 }
 /** True when it reached them. A change that came while it was on its way is put right at once. */
 async function deliver(a: HrAnnouncement, person: HrAudiencePerson, text: { title: string; body: string }, now: Date): Promise<boolean> {
   const emailNote = a.sendEmail && (await hasMedia({ kind: "ANNOUNCEMENT", id: a.id })) ? HR_MEDIA_EMAIL_NOTE : undefined;
-  if (!(await deliverHrNotice("hr.announcement", person, { ...text, link: linkOf(a.id), email: a.sendEmail, emailNote }))) return false;
+  if (!(await deliverHrNotice("hr.announcement", person, { ...text, link: announcementLink(a.id), email: a.sendEmail, emailNote }))) return false;
   if (!(await isCurrent(a, now))) await clearAnnouncementNotices(a.id, now);
   return true;
 }
@@ -80,7 +80,7 @@ async function tellNew(a: HrAnnouncement, people: readonly HrAudiencePerson[], n
 }
 /** Whoever had the news before the text named them: in the app only. */
 const tellNamed = (a: HrAnnouncement, people: readonly HrAudiencePerson[], now: Date): Promise<number> =>
-  tellMentioned("ANNOUNCEMENT", [a.id], people, { category: "hr.announcement", title: `You are mentioned: ${a.title}`, body: `"${a.title}" from HR mentions you. Open Announcements to read it.`, link: linkOf(a.id) }, () => isCurrent(a, now));
+  tellMentioned("ANNOUNCEMENT", [a.id], people, { category: "hr.announcement", title: `You are mentioned: ${a.title}`, body: `"${a.title}" from HR mentions you. Open Announcements to read it.`, link: announcementLink(a.id) }, () => isCurrent(a, now));
 const tellAll = async (a: HrAnnouncement, people: readonly HrAudiencePerson[], now: Date): Promise<number> => (await tellNew(a, people, now)) + (await tellNamed(a, people, now));
 
 /** `after`: how long since the last message. `times` null: HR asked for it by hand, which counts as one, but is not held back by the limit. */

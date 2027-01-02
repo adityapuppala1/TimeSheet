@@ -198,7 +198,7 @@ export async function buildDailyBrief(
  * request PENDING, and the count then stood forever beside a link to a ticket that is gone. Oldest
  * request first, for the link.
  */
-async function signOffsWaitingOn(userId: string): Promise<{ count: number; oldest: { ticketId: string; key: string; title: string } | null }> {
+async function waitingSignOffSteps(userId: string) {
   const steps = await prisma.approvalStep.findMany({
     where: { approverId: userId, decision: "PENDING", request: { status: "PENDING", ticket: { deletedAt: null } } },
     select: {
@@ -207,18 +207,43 @@ async function signOffsWaitingOn(userId: string): Promise<{ count: number; oldes
         select: {
           ticketId: true,
           isSequential: true,
-          ticket: { select: { key: true, title: true } },
+          createdAt: true,
+          requestedBy: { select: { name: true, avatarUrl: true } },
+          ticket: { select: { key: true, title: true, project: { select: { name: true } } } },
           steps: { select: { id: true, order: true, approverId: true, guestEmail: true, decision: true } }
         }
       }
     },
     orderBy: { request: { createdAt: "asc" } }
   });
-  const waiting = steps.filter((step) => activeSteps(step.request.steps, step.request.isSequential).some((s) => s.id === step.id));
+  return steps.filter((step) => activeSteps(step.request.steps, step.request.isSequential).some((s) => s.id === step.id));
+}
+
+async function signOffsWaitingOn(userId: string): Promise<{ count: number; oldest: { ticketId: string; key: string; title: string } | null }> {
+  const waiting = await waitingSignOffSteps(userId);
   const first = waiting[0];
   return {
     count: waiting.length,
     oldest: first ? { ticketId: first.request.ticketId, key: first.request.ticket.key, title: first.request.ticket.title } : null
+  };
+}
+
+const SIGN_OFF_LIMIT = 50;
+
+/** The list behind the brief's sign-off count, oldest request first. `total` is the count, also past the limit. */
+export async function listWaitingSignOffs(userId: string) {
+  const waiting = await waitingSignOffSteps(userId);
+  return {
+    total: waiting.length,
+    items: waiting.slice(0, SIGN_OFF_LIMIT).map(({ id, request }) => ({
+      id,
+      ticketId: request.ticketId,
+      key: request.ticket.key,
+      title: request.ticket.title,
+      project: request.ticket.project?.name ?? null,
+      askedBy: { name: request.requestedBy.name, avatarUrl: request.requestedBy.avatarUrl },
+      since: request.createdAt.toISOString()
+    }))
   };
 }
 

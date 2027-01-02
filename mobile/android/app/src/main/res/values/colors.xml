@@ -9,4 +9,5 @@
     <color name="text_soft">#52666C</color>
     <color name="primary">#0A6B78</color>
     <color name="on_primary">#FFFFFF</color>
+    <color name="widget">#FFFFFF</color>
 </resources>

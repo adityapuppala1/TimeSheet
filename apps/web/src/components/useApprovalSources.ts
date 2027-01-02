@@ -1,5 +1,5 @@
 /**
- * The inboxes behind My approvals, as one list per source. My approvals draws them; "Your team now" on My team adds up
+ * The decisions behind Waiting for me, as one list per source. Waiting for me draws them; "Your team now" on My team adds up
  * their totals, so both show the same number. No new authority: the same reads and the same decision routes.
  */
 import { useQuery } from "@tanstack/react-query";
@@ -14,16 +14,16 @@ import { addDayKeys } from "../lib/attendance-calendar";
 import { decidesAsLine } from "../lib/decides-as";
 import { wfhRangeLine } from "../lib/hr-ui";
 import { overlapLine } from "../lib/leave-ui";
-import { approverSources, type ApprovalDecision as Decision, type ApprovalRow as Row, type ApprovalSource as Source, type ApprovalType } from "../lib/my-approvals";
+import { approverSources, listRead, refused, signOffCount, type ApprovalDecision as Decision, type ApprovalRow as Row, type ApprovalSource as Source, type ApprovalType } from "../lib/my-approvals";
 import { markLabels, reviewMarks } from "../lib/review-marks";
 import { runInBackground } from "../lib/run-in-background";
 import { useChangesOn } from "../lib/use-changes-on";
-import { changeApi, timesheetApi, type ChangeRow } from "../services/api";
+import { changeApi, flowApi, inboxApi, timesheetApi, type ChangeRow } from "../services/api";
 import { MY_TODAY_QUERY_KEY, attendanceApi, hrPolicyApi, overtimeApi, regularizationApi } from "../services/attendance-api";
 import { HR_STATUS_KEY, hrApi, hrApprovalsApi, wfhApi } from "../services/hr-api";
 import { LEAVE_STATUS_KEY, compOffApi, leaveApi } from "../services/leave-api";
 import { useAuthStore } from "../store/auth";
-import { moduleAllowed } from "../lib/module-access";
+import { moduleAllowed, moduleOpen } from "../lib/module-access";
 
 const TEAM_APPROVALS = "/app/attendance/team?view=approvals";
 /** The same keys the Attendance inboxes and the sidebar badge use. */
@@ -32,7 +32,6 @@ const COMP_OFF_INBOX = ["leave", "comp-off", "inbox"] as const;
 const CORRECTIONS = ["attendance", "regularizations"] as const;
 const OVERTIME = ["attendance", "overtime"] as const;
 const WFH = ["attendance", "wfh"] as const;
-const POLL = { staleTime: 30_000, retry: false } as const;
 
 const day = (key: string) => new Date(`${key}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 const span = (from: string, to: string) => (from === to ? day(from) : `${day(from)} to ${day(to)}`);
@@ -65,13 +64,94 @@ function queuesToAsk(has: (key: string) => boolean, team: boolean, today: Awaite
   };
 }
 
-export function useApprovalSources(actions: Actions, timesheet: TimesheetActions): { sources: Source[]; leaveOn: boolean } {
+interface Read {
+  isLoading: boolean;
+  isError: boolean;
+  error: unknown;
+  refetch: () => Promise<unknown>;
+}
+
+/** A source is listed once its switch says on; while the switch itself is loading or failed, it says so. */
+function source(type: ApprovalType, on: boolean, gate: Read | null, q: Read, rows: Row[], total: number, moreAt: string): Source[] {
+  const gateFailed = Boolean(gate?.isError);
+  if (!on && !gateFailed && !gate?.isLoading) return [];
+  const failing = gateFailed ? gate! : q;
+  return [{ type, rows, total, moreAt, loading: Boolean(gate?.isLoading) || (on && q.isLoading), error: gateFailed || q.isError ? (failing.error ?? true) : null, retry: () => runInBackground(failing.refetch()) }];
+}
+
+/** Listed while loading or failed, or when something is there. */
+const worthListing = (q: Read, total: number) => q.isLoading || (q.isError && !refused(q.error)) || total > 0;
+
+/** Whoever is named at a workflow step, or on a ticket's sign-off, answers it, whatever their role. */
+function useNamedSources(actions: Actions, listSignOffs: boolean, POLL: ReturnType<typeof listRead>): Source[] {
+  const user = useAuthStore((s) => s.user);
+  const flowsOn = Boolean(user) && moduleOpen(user, "ai.workflows");
+  const flows = useQuery({ queryKey: ["flows", "waiting"], queryFn: flowApi.waiting, enabled: flowsOn, ...POLL });
+  const signOffsOn = Boolean(user) && moduleOpen(user, "tickets.signoffs") && Boolean(user?.permissions.includes(permissions.TICKETS_VIEW));
+  const brief = useQuery({ queryKey: ["inbox", "brief"], queryFn: inboxApi.brief, enabled: signOffsOn && !listSignOffs, ...POLL });
+  // Not asked for by the menu, which still reads what a page has fetched.
+  const list = useQuery({ queryKey: ["inbox", "sign-offs"], queryFn: inboxApi.signOffs, enabled: signOffsOn && listSignOffs, ...POLL });
+  const signOffs = listSignOffs ? list : brief;
+  const signOffTotal = listSignOffs
+    ? (list.data?.total ?? 0)
+    : signOffCount({ total: list.data?.total, at: list.dataUpdatedAt }, { count: brief.data?.sections?.find((s) => s.key === "deliverableApprovals")?.count, at: brief.dataUpdatedAt });
+
+  const flowSteps = source(
+    "flow",
+    true,
+    null,
+    flows,
+    (flows.data ?? []).map((run) => ({
+      key: `flow-${run.id}`,
+      type: "flow" as const,
+      name: run.flow.name,
+      subject: run.subjectLabel ?? "No item",
+      since: run.startedAt,
+      details: [`Stopped at step ${run.awaitingOrder ?? 1}`, "Nothing after this step happens until you decide"],
+      open: "/app/workflow-approvals",
+      ...actions(run.flow.name, { what: "Workflow step", run: (d) => flowApi.decide(run.id, d === "APPROVE"), refresh: [["flows"]], confirm: { approve: "The rest of the workflow runs straight away.", reject: "Nothing after the approval will happen." } })
+    })),
+    flows.data?.length ?? 0,
+    "/app/workflow-approvals"
+  );
+  const ticketSignOffs = source(
+    "signoff",
+    true,
+    null,
+    signOffs,
+    (list.data?.items ?? []).map((r) => ({
+      key: `signoff-${r.id}`,
+      type: "signoff" as const,
+      name: r.askedBy.name,
+      avatarUrl: r.askedBy.avatarUrl,
+      subject: `${r.key}: ${r.title}`,
+      since: r.since,
+      details: [r.project, "Read the ticket, then approve or reject it there"],
+      open: `/app/tickets?open=${encodeURIComponent(r.ticketId)}`
+    })),
+    signOffTotal,
+    "/app/tickets"
+  ).map((s) => ({ ...s, moreNote: `Showing ${s.rows.length} of ${s.total} ticket sign-offs. Answer some to see the rest.` }));
+
+  return [
+    ...(flowsOn && worthListing(flows, flows.data?.length ?? 0) ? flowSteps : []),
+    ...(signOffsOn && worthListing(signOffs, signOffTotal) ? ticketSignOffs : [])
+  ];
+}
+
+/** Somewhere an HR change can be asked for: the core module, or change requests. */
+const takesHrChanges = (s: Awaited<ReturnType<typeof hrApi.status>> | undefined) => Boolean((s?.entitled.core && s.enabled.core) || s?.hasChangeRequests);
+
+/** `countOnly`: the menu wants totals, so what only decorates a row is not asked for. `listSignOffs`: the caller draws rows,
+ *  so each ticket sign-off is asked for; otherwise the daily brief gives their number. */
+export function useApprovalSources(actions: Actions, timesheet: TimesheetActions, { countOnly = false, listSignOffs = false } = {}): { sources: Source[]; leaveOn: boolean } {
   const user = useAuthStore((s) => s.user);
   const signedIn = Boolean(user);
   const has = (key: string) => moduleAllowed(user, key);
   const may = approverSources(user);
-  const chains = useChainApprovals();
-  const goalSheets = usePerfApprovals();
+  const POLL = listRead(countOnly);
+  const chains = useChainApprovals(countOnly);
+  const goalSheets = usePerfApprovals(countOnly);
   const changesModule = useChangesOn();
 
   // Module switches. The same cached reads the sidebar and the Attendance page use.
@@ -85,12 +165,15 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
   const punch = has("attendance.punch");
   const { askCorrections, askOvertime } = queuesToAsk(has, may.team, today.data);
   const wfhOn = may.team && has("leave.wfh") && Boolean(attendanceHr.data?.wfhEnabled);
-  const hrOn = may.hr && has("hr_approvals") && Boolean((people.data?.entitled.core && people.data.enabled.core) || people.data?.hasChangeRequests);
+  const hrOn = may.hr && has("hr_approvals") && takesHrChanges(people.data);
 
   const timesheets = useQuery({ queryKey: ["timesheets", "approval-queue", { status: "SUBMITTED", page: 1, pageSize: 100 }], queryFn: () => timesheetApi.approvalQueue({ status: "SUBMITTED", page: 1, pageSize: 100 }), enabled: may.timesheets, ...POLL });
   const leave = useQuery({ queryKey: LEAVE_INBOX, queryFn: () => leaveApi.inbox("PENDING"), enabled: leaveOn, ...POLL });
   const horizon = addDayKeys(todayKey(), 92);
-  const team = useQuery({ queryKey: ["leave", "team", todayKey(), horizon], queryFn: () => leaveApi.team(todayKey(), horizon), enabled: leaveOn && has("leave.who_is_off"), ...POLL });
+  const team = useQuery({ queryKey: ["leave", "team", todayKey(), horizon], queryFn: () => leaveApi.team(todayKey(), horizon), enabled: !countOnly && leaveOn && has("leave.who_is_off"), ...POLL });
+  // Until who else is off has answered, a clash is not ruled out, so no leave request can be chosen with others.
+  // The same for a role that may not see who is off: a clash is never known there.
+  const clashesKnown = has("leave.who_is_off") && team.data !== undefined;
   const compOff = useQuery({ queryKey: COMP_OFF_INBOX, queryFn: compOffApi.inbox, enabled: compOffOn, ...POLL });
   const corrections = useQuery({ queryKey: [...CORRECTIONS, "inbox"], queryFn: regularizationApi.inbox, enabled: askCorrections, ...POLL });
   const correctionsOn = askCorrections && listed(punch, corrections);
@@ -103,13 +186,10 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
   const changesOn = Boolean(changesModule && user?.permissions.includes(permissions.CHANGES_APPROVE));
   const changes = useQuery({ queryKey: ["changes", "awaiting-me"], queryFn: () => changeApi.list({ awaitingMe: true }), enabled: changesOn, ...POLL });
 
-  /** A source is listed once its switch says on; while the switch itself is loading or failed, it says so. */
-  const source = (type: ApprovalType, on: boolean, gate: { isLoading: boolean; isError: boolean; error: unknown; refetch: () => Promise<unknown> } | null, q: { isLoading: boolean; isError: boolean; error: unknown; refetch: () => Promise<unknown> }, rows: Row[], total: number, moreAt: string): Source[] => {
-    const gateFailed = Boolean(gate?.isError);
-    if (!on && !gateFailed && !gate?.isLoading) return [];
-    const failing = gateFailed ? gate! : q;
-    return [{ type, rows, total, moreAt, loading: Boolean(gate?.isLoading) || (on && q.isLoading), error: gateFailed || q.isError ? (failing.error ?? true) : null, retry: () => runInBackground(failing.refetch()) }];
-  };
+  const named = useNamedSources(actions, listSignOffs, POLL);
+
+  /** A time-off or attendance request: one call decides it, so it may be approved with others when nothing is flagged. */
+  const plain = (name: string, decision: Decision) => ({ ...actions(name, decision), batch: decision });
 
   const sources: Source[] = [
     ...source(
@@ -151,7 +231,7 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
               flags: [overlapLine(r, team.data ?? []), r.shortNotice && "Short notice"],
               details: [`${r.days} ${r.days === 1 ? "day" : "days"}, ${r.leaveType.name}`, r.reason?.trim() && `“${r.reason.trim()}”`, overlapLine(r, team.data ?? []), r.shortNotice && "Short notice", r.attachment && "Document attached", decidesAsLine(r)],
               open: TEAM_APPROVALS,
-              ...actions(r.user?.name ?? "Someone", { what: "Leave", run: (d, note) => leaveApi.decide(r.id, d, note), refresh: [["leave", "inbox"], ["leave", "team"]] })
+              ...(clashesKnown ? plain : actions)(r.user?.name ?? "Someone", { what: "Leave", run: (d, note) => leaveApi.decide(r.id, d, note), refresh: [["leave", "inbox"], ["leave", "team"]] })
             })),
             leave.data?.total ?? 0,
             TEAM_APPROVALS
@@ -169,7 +249,7 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
               since: r.createdAt,
               details: [compOffLine(r), r.reason && `“${r.reason}”`, decidesAsLine(r)],
               open: TEAM_APPROVALS,
-              ...actions(r.user?.name ?? "Someone", { what: "Comp-off", run: (d, note) => compOffApi.decide(r.id, d, note), refresh: [["leave", "comp-off"], ["leave", "inbox"], ["leave", "balances"]] })
+              ...plain(r.user?.name ?? "Someone", { what: "Comp-off", run: (d, note) => compOffApi.decide(r.id, d, note), refresh: [["leave", "comp-off"], ["leave", "inbox"], ["leave", "balances"]] })
             })),
             compOff.data?.total ?? 0,
             TEAM_APPROVALS
@@ -187,7 +267,7 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
               since: r.createdAt,
               details: [`Asks for in ${clock(r.punchInAt)}, out ${clock(r.punchOutAt)}`, r.originalPunchInAt ? `Recorded in ${clock(r.originalPunchInAt)}, out ${clock(r.originalPunchOutAt)}` : "No punch recorded", r.reason && `“${r.reason}”`, decidesAsLine(r)],
               open: TEAM_APPROVALS,
-              ...actions(r.user?.name ?? "Someone", { what: "Correction", run: (d, note) => regularizationApi.decide(r.id, d, note), refresh: [CORRECTIONS, ["attendance", "me"], ["attendance", "day-grid"], MY_TODAY_QUERY_KEY] })
+              ...plain(r.user?.name ?? "Someone", { what: "Correction", run: (d, note) => regularizationApi.decide(r.id, d, note), refresh: [CORRECTIONS, ["attendance", "me"], ["attendance", "day-grid"], MY_TODAY_QUERY_KEY] })
             })),
             corrections.data?.total ?? 0,
             TEAM_APPROVALS
@@ -205,7 +285,7 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
               since: r.createdAt,
               details: [overtimeWeekLine({ ...r, overtimeHours: r.hours }), decidesAsLine(r)],
               open: TEAM_APPROVALS,
-              ...actions(r.user?.name ?? "Someone", { what: "Overtime", run: (d, note) => overtimeApi.decide(r.id, d, note), refresh: [OVERTIME] })
+              ...plain(r.user?.name ?? "Someone", { what: "Overtime", run: (d, note) => overtimeApi.decide(r.id, d, note), refresh: [OVERTIME] })
             })),
             overtime.data?.total ?? 0,
             TEAM_APPROVALS
@@ -225,7 +305,7 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
               flags: [r.overQuota && "Over quota"],
               details: [wfhRangeLine(r), `${r.quarter}: ${r.quarterUsed} of ${r.quota} approved days used`, r.overQuota && "Over quota", r.reason && `“${r.reason}”`, decidesAsLine(r)],
               open: TEAM_APPROVALS,
-              ...actions(r.user?.name ?? "Someone", { what: "Work from home", run: (d, note) => wfhApi.decide(r.id, d, note), refresh: [WFH] })
+              ...plain(r.user?.name ?? "Someone", { what: "Work from home", run: (d, note) => wfhApi.decide(r.id, d, note), refresh: [WFH] })
             })),
             wfh.data?.total ?? 0,
             TEAM_APPROVALS
@@ -253,7 +333,8 @@ export function useApprovalSources(actions: Actions, timesheet: TimesheetActions
       : []),
     ...source("change", changesOn, null, changes, (changes.data ?? []).map(changeRow), changes.data?.length ?? 0, "/app/changes"),
     ...chains(actions),
-    ...goalSheets
+    ...goalSheets,
+    ...named
   ];
 
   return { sources, leaveOn };

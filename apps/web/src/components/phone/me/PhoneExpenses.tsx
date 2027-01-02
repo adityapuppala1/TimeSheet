@@ -1,6 +1,6 @@
 /** "Expenses" in the phone design: how many claims wait, are approved and are paid, the claims as rows, and "New claim" at the foot. */
 import { useQuery } from "@tanstack/react-query";
-import { Plus, Receipt, Wallet } from "lucide-react";
+import { Plus, Receipt, ScanLine, Wallet } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import {
@@ -134,9 +134,14 @@ export function PhoneExpenses(v: Readonly<ExpensesView>) {
       )}
       {a?.expenses && (
         <PhoneFoot>
-          <Button asChild>
-            <Link to="/app/expenses/new"><Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />New claim</Link>
-          </Button>
+          <div className="grid grid-flow-col auto-cols-fr gap-2">
+            <Button asChild variant="outline">
+              <Link to="/app/expenses/new?scan=1"><ScanLine className="mr-1.5 h-4 w-4" aria-hidden="true" />Scan a receipt</Link>
+            </Button>
+            <Button asChild>
+              <Link to="/app/expenses/new"><Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />New claim</Link>
+            </Button>
+          </div>
         </PhoneFoot>
       )}
     </div>

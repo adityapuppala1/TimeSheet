@@ -22,7 +22,7 @@ import { prisma } from "../config/prisma.js";
 import { sendMail, type MailAttachment } from "./mail.service.js";
 import { isNoticeHeldBack, keepReachable } from "./module-access.service.js";
 import { isPrivateMail } from "./private-mail.js";
-import { tellPush } from "./push/hook.js";
+import { requestOf, tellPush } from "./push/hook.js";
 import { errorCodeOf } from "../utils/error-code.js";
 import { renderEmailTemplate } from "./template-store.service.js";
 import { templates } from "./mail-templates.js";
@@ -305,6 +305,12 @@ export type NotificationCategory =
    *  row per occasion, updated with the count as more arrive (celebrations.service.ts#notifyCelebrant),
    *  so a popular birthday is one line in the bell, never an inbox flood. */
   | "celebration.wishes"
+  /** What TimeSphere tells by itself (services/company-news/), in the app and by push, never by email: the person's own day, a day of somebody
+   *  in their team, somebody new in it, and a holiday of their calendar. */
+  | "celebration.own_day"
+  | "celebration.team_day"
+  | "team.new_colleague"
+  | "holiday.tomorrow"
   /** Once a week (Monday, the manager's own timezone), "N unexplained days in your team": past working
    *  days with no punch, no leave and no reason (attendance-leave-guards.service.ts). ONE message per
    *  manager per week listing their direct reports; the email copy is ON by default (emailUnexplainedDayDigest). */
@@ -385,6 +391,8 @@ interface DispatchArgs {
   email?: EmailPayload;
   /** No row in the bell and no push, only the email: a receipt for something the person just did themselves. */
   emailOnly?: boolean;
+  /** No push: the caller sends it itself, less often (celebrations-page.service.ts). */
+  noPush?: boolean;
   metadata?: Record<string, unknown>;
 }
 
@@ -510,6 +518,10 @@ const SETTINGS_FIELD: Record<NotificationCategory, string | null> = {
   // (dispatchTransactional, template `storage.warning`, no audit BCC), not a per-person activity email.
   "storage.warning": null,
   "celebration.wishes": null,
+  "celebration.own_day": null,
+  "celebration.team_day": null,
+  "team.new_colleague": null,
+  "holiday.tomorrow": null,
   "attendance.unexplained_digest": "emailUnexplainedDayDigest",
   "attendance.unexplained_day": "emailUnexplainedDayNudge",
   "reminder.punch_out": "emailPunchOutReminder",
@@ -612,11 +624,11 @@ export async function getGlobalNotificationSettings() {
   );
 }
 
-async function tellInApp({ userId, title, body, category, link }: DispatchArgs): Promise<void> {
+async function tellInApp({ userId, title, body, category, link, metadata, noPush }: DispatchArgs): Promise<void> {
   const id = randomUUID();
   await prisma.notification.create({ data: { id, userId, title, body, category, link } });
   // After the row, and without waiting: a push on the person's devices, when they switched it on (services/push/).
-  tellPush({ kind: "notices", category, notices: [{ id, userId }] });
+  if (!noPush) tellPush({ kind: "notices", category, notices: [{ id, userId, request: requestOf(category, metadata), link }] });
 }
 
 export async function dispatchNotification(args: DispatchArgs) {

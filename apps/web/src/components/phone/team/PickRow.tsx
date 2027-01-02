@@ -14,7 +14,7 @@ export function PickRow({ name, avatarUrl, title, lines, end, onOpen, openLabel,
   onOpen: () => void;
   openLabel: string;
   /** Absent when this kind can only be decided one at a time. */
-  pick?: { label: string; on: boolean; disabled: boolean; toggle: () => void };
+  pick?: { label: string; on: boolean; disabled: boolean; toggle: () => void; describedBy?: string };
   /** Swiping the row right approves it; only where the Approve button is one tap. */
   approve?: () => void;
   busy?: boolean;
@@ -25,7 +25,7 @@ export function PickRow({ name, avatarUrl, title, lines, end, onOpen, openLabel,
       {tag}
       {pick && (
         <label className="tm-pick">
-          <input type="checkbox" className="sr-only" aria-label={pick.label} checked={pick.on} disabled={pick.disabled} onChange={pick.toggle} />
+          <input type="checkbox" className="sr-only" aria-label={pick.label} aria-describedby={pick.describedBy} checked={pick.on} disabled={pick.disabled} onChange={pick.toggle} />
           <span aria-hidden="true">{pick.on && <Check />}</span>
         </label>
       )}

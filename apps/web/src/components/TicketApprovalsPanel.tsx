@@ -75,6 +75,8 @@ export function TicketApprovalsPanel({ ticketId }: { ticketId: string }) {
       approvalApi.decide(stepId, decision, comment[stepId]),
     onSuccess: (_r, vars) => {
       toast.success(vars.decision === "APPROVED" ? "Approved" : "Changes requested");
+      // Waiting for me and the number in the menu.
+      runInBackground(queryClient.invalidateQueries({ queryKey: ["inbox"] }));
       runInBackground(queryClient.invalidateQueries({ queryKey: ["approvals", ticketId] }));
     },
     onError: (err: any) => toast.error("Could not record that", { description: serverMessage(err, "Try again.") })
@@ -84,6 +86,7 @@ export function TicketApprovalsPanel({ ticketId }: { ticketId: string }) {
     mutationFn: (id: string) => approvalApi.cancel(id),
     onSuccess: () => {
       toast.success("Approval cancelled");
+      runInBackground(queryClient.invalidateQueries({ queryKey: ["inbox"] }));
       runInBackground(queryClient.invalidateQueries({ queryKey: ["approvals", ticketId] }));
     },
     onError: (err: any) => toast.error("Could not cancel", { description: serverMessage(err, "Try again.") })

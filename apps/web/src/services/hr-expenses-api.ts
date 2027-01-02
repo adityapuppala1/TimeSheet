@@ -77,6 +77,13 @@ export const hrExpensesApi = {
     form.append("file", file);
     return (await api.post<HrReceiptFill>(`${claim(id)}/read-file`, onlyReads(form), { headers: { "Content-Type": "multipart/form-data" } })).data;
   },
+  /** "Scan a receipt": the same before there is a claim. The category has to be chosen. */
+  scanFile: async (categoryId: string, file: File) => {
+    const form = new FormData();
+    form.append("data", JSON.stringify({ categoryId }));
+    form.append("file", file);
+    return (await api.post<HrReceiptFill>("/hr/expenses/read-file", onlyReads(form), { headers: { "Content-Type": "multipart/form-data" } })).data;
+  },
   receipt: async (id: string, receiptId: string) => (await api.get<Blob>(`${claim(id)}/receipts/${encodeURIComponent(receiptId)}`, { responseType: "blob" })).data,
   path: async (id: string) => (await api.post<HrChainTestResult>(`${claim(id)}/path`, {})).data,
   readReceipt: async (id: string, lineId: string, receiptId: string) => (await api.post<HrReceiptFill>(`${claim(id)}/read-receipt`, { lineId, receiptId })).data,

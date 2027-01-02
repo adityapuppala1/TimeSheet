@@ -10,7 +10,7 @@
  *
  * tests/unit/service-worker.test.ts runs this file with a browser of its own making.
  */
-/* global self, caches, clients, fetch, indexedDB, Request, Response, URL */
+/* global self, caches, clients, fetch, indexedDB, AbortSignal, Request, Response, URL */
 
 const OFFLINE = "/offline.html";
 /** The build writes a hash of offline.html here (scripts/stamp-worker.mjs), so that a new one replaces the old one. */
@@ -75,6 +75,7 @@ async function mindTheSwitch() {
 
 const NEUTRAL = { title: "TimeSphere", body: "You have a new notification.", url: "/app", tag: "notice" };
 const WORDS = 200;
+const PICTURES = { icon: "/icons/icon-192.png", badge: "/icons/badge-96.png" };
 
 /** Which device this browser is for whoever is signed in. Written by the page (src/lib/pwa/device-record.ts). null: nobody. */
 function readDevice() {
@@ -99,6 +100,9 @@ function safePath(value) {
 }
 const text = (value, otherwise) => (typeof value === "string" && value !== "" ? value.slice(0, WORDS) : otherwise);
 
+/** What the button Approve sends back. Only in a push for a request, for somebody who switched on "Decide from notifications". */
+const secretOf = (value) => (typeof value === "string" && /^[\w-]{43}$/.test(value) ? value : null);
+
 /** What to show. For another device than the one known here, such as the person's before a sign-out without a connection: that there is something, and no more. */
 async function read(data) {
   let payload = null;
@@ -109,7 +113,7 @@ async function read(data) {
   }
   const device = await readDevice().catch(() => null);
   if (!payload || !device || payload.d !== device.id) return NEUTRAL;
-  return { title: text(payload.title, NEUTRAL.title), body: text(payload.body, NEUTRAL.body), url: safePath(payload.url), tag: text(payload.tag, NEUTRAL.tag) };
+  return { title: text(payload.title, NEUTRAL.title), body: text(payload.body, NEUTRAL.body), url: safePath(payload.url), tag: text(payload.tag, NEUTRAL.tag), approve: secretOf(payload.approve), device: device.id };
 }
 
 /** Safari ends a subscription that shows nothing, also when the app is open. */
@@ -118,11 +122,12 @@ const mustAlwaysShow = () => /^((?!chrome|android|crios|fxios).)*safari/i.test(s
 const inApp = (window) => /^\/app(?:\/|$)/.test(new URL(window.url).pathname);
 
 async function show(event) {
-  const { title, body, url, tag } = await read(event.data);
+  const { title, body, url, tag, approve, device } = await read(event.data);
   // Somebody is looking at the app: it shows its own notices.
   const windows = await clients.matchAll({ type: "window", includeUncontrolled: true });
   if (!mustAlwaysShow() && windows.some((w) => w.focused && w.visibilityState === "visible" && inApp(w))) return;
-  await self.registration.showNotification(title, { body, tag, renotify: tag.startsWith("chat-"), icon: "/icons/icon-192.png", badge: "/icons/badge-96.png", data: { url } });
+  const button = approve ? { actions: [{ action: "approve", title: "Approve" }, { action: "open", title: "Open" }], data: { url, approve, device } } : { data: { url } };
+  await self.registration.showNotification(title, { body, tag, renotify: tag.startsWith("chat-"), ...PICTURES, ...button });
 }
 self.addEventListener("push", (event) => event.waitUntil(show(event)));
 
@@ -134,7 +139,45 @@ async function open(path) {
   await app.focus();
   app.postMessage({ type: "timesphere-open", path });
 }
+
+const ANSWER_WITHIN_MS = 20_000;
+const SAID = {
+  APPROVED: { title: "Approved", body: "The request is approved." },
+  REFUSED: { title: "Not approved", body: "It could not be approved from here. Open it in the app." },
+  // It may have arrived before the connection broke, so nothing is claimed.
+  UNKNOWN: { title: "No answer", body: "We don't know whether it is approved. Open it in the app to check." }
+};
+
+/** "Approved" is said only when the server said exactly that. */
+async function askToApprove({ approve, device }) {
+  try {
+    const answer = await fetch("/api/push/approve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
+      body: JSON.stringify({ secret: approve, device })
+    });
+    if (answer.status >= 400 && answer.status < 500) return SAID.REFUSED;
+    return answer.ok && (await answer.json()).result === "APPROVED" ? SAID.APPROVED : SAID.UNKNOWN;
+  } catch {
+    return SAID.UNKNOWN;
+  }
+}
+
+async function approveHere(data, tag) {
+  // Signed out since then, or somebody else signed in: nothing is sent, and the app asks who it is.
+  const device = await readDevice().catch(() => null);
+  const url = safePath(data.url);
+  if (!device || device.id !== data.device) return open(url);
+  const { title, body } = await askToApprove(data);
+  await self.registration.showNotification(title, { body, tag, renotify: true, ...PICTURES, data: { url } });
+}
+
 self.addEventListener("notificationclick", (event) => {
+  const data = event.notification.data || {};
   event.notification.close();
-  event.waitUntil(open(safePath(event.notification.data && event.notification.data.url)));
+  event.waitUntil(event.action === "approve" && secretOf(data.approve) ? approveHere(data, event.notification.tag || NEUTRAL.tag) : open(safePath(data.url)));
 });

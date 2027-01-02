@@ -47,11 +47,20 @@ it("the server sends what is told, cleans at night, and never reads an address b
   const server = read("apps/api/src/server.ts");
   expect(server).toContain("setPushListener(sendNews)");
   expect(server).toMatch(/startPushClean\w*\(/);
-  expect(TENANT_CLIENT_OMIT).toMatchObject({ pushDevice: { addressEnc: true } });
+  expect(TENANT_CLIENT_OMIT).toMatchObject({ pushDevice: { addressEnc: true }, pushApproval: { secretHash: true } });
 });
 
-it("the migration can run twice and touches only its own tables", () => {
-  const sql = read("apps/api/prisma/migrations/20270301100000_web_push/migration.sql");
-  expect(isRerunnable(fileURLToPath(new URL("../../prisma/migrations", import.meta.url)), "20270301100000_web_push")).toBe(true);
-  expect([...sql.matchAll(/(?:CREATE|ALTER) TABLE (?:IF NOT EXISTS )?`(\w+)`/g)].map((m) => m[1])).toEqual(["PushSettings", "PushPersonChoice", "PushDevice"]);
+it.each([
+  ["20270301100000_web_push", ["PushSettings", "PushPersonChoice", "PushDevice"]],
+  ["20270422100000_push_decisions", ["PushSettings", "PushPersonChoice", "PushApproval"]],
+  ["20270423100000_company_news", ["PushSettings", "PushPersonChoice", "CompanyNewsSent"]]
+])("the migration %s can run twice and touches only its own tables", (name, tables) => {
+  const sql = read(`apps/api/prisma/migrations/${name}/migration.sql`);
+  expect(isRerunnable(fileURLToPath(new URL("../../prisma/migrations", import.meta.url)), name)).toBe(true);
+  expect([...new Set([...sql.matchAll(/(?:CREATE|ALTER) TABLE (?:IF NOT EXISTS )?`(\w+)`/g)].map((m) => m[1]))].sort()).toEqual([...tables].sort());
+});
+it("deciding from notifications is off for everybody, and the workspace may forbid it", () => {
+  const sql = read("apps/api/prisma/migrations/20270422100000_push_decisions/migration.sql");
+  expect(sql).toContain("`decide` BOOLEAN NOT NULL DEFAULT false");
+  expect(sql).toContain("`decideAllowed` BOOLEAN NOT NULL DEFAULT true");
 });

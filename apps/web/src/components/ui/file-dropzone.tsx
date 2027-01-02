@@ -67,6 +67,8 @@ function isAccepted(file: File, accept: Accept): boolean {
   return rules.some(([mime, exts]) => exts.includes(ext) || (mime.endsWith("/*") ? file.type.startsWith(mime.slice(0, -1)) : file.type === mime));
 }
 
+const wrongType = (name: string) => (/\.hei[cf]$/i.test(name) ? "an iPhone HEIC photo cannot be used here, send it as JPEG" : "this type of file cannot be used here");
+
 interface Refusal {
   name: string;
   why: string;
@@ -123,7 +125,7 @@ export function FileDropzone({
     // One file only: a new choice replaces the old one.
     const kept = maxFiles === 1 ? [] : files;
     for (const file of chosen) {
-      if (pickerAccept === undefined && !isAccepted(file, accept)) no.push({ name: file.name, why: "this type of file cannot be used here" });
+      if (pickerAccept === undefined && !isAccepted(file, accept)) no.push({ name: file.name, why: wrongType(file.name) });
       else if (pickerAccept === undefined && file.size > maxSizeMb * 1024 * 1024) no.push({ name: file.name, why: `larger than ${maxSizeMb} MB` });
       else if (kept.length + ok.length >= maxFiles) no.push({ name: file.name, why: maxFiles === 1 ? "only one file can be added" : `only ${maxFiles} files can be added` });
       else ok.push(file);

@@ -165,3 +165,40 @@ describe("what notices and mails open", () => {
     expect(text()).toContain("Ravi Raiser");
   });
 });
+
+describe("one kind ticked at a time on a phone", () => {
+  it("turns the other kind's boxes off, says why, and keeps Approve and Clear", async () => {
+    const answers: Record<string, unknown> = {
+      "/timesheets/approval-queue": { items: [entry("A"), entry("B")], total: 2, awaitingReview: 2 },
+      "/leave/status": { enabled: true },
+      "/attendance/me/today": {},
+      "/attendance/hr/status": {},
+      "/leave/team": { items: [] },
+      "/leave/inbox": { total: 1, items: [{ id: "l1", user: { id: "u1", name: "Ravi Test" }, leaveType: { name: "Casual" }, startDate: "2027-01-11", endDate: "2027-01-11", days: 1, createdAt: "2027-01-01T00:00:00Z" }] }
+    };
+    api.defaults.adapter = async (config) => {
+      const data = answers[config.url ?? ""];
+      if (!data) throw Object.assign(new Error("refused"), { response: { status: 403, data: {} } });
+      return { data, status: 200, statusText: "OK", headers: {}, config };
+    };
+    useAuthStore.setState({ user: { ...useAuthStore.getState().user!, role: "MANAGER" } });
+    await mount(createElement(MyApprovalsPage));
+    const box = (name: string) => document.querySelector<HTMLInputElement>(`input[aria-label^="Select ${name}"]`)!;
+    const tick = async (name: string) => {
+      await act(async () => box(name).click());
+      await settle();
+    };
+    await tick("Person A");
+    expect(box("Ravi Test").disabled).toBe(true);
+    expect(document.getElementById(box("Ravi Test").getAttribute("aria-describedby")!)?.textContent).toContain("Clear the ticked timesheets to choose requests.");
+    expect(button(/^Approve 1$/)).toBeTruthy();
+    await press(/^Clear$/);
+    await tick("Ravi Test");
+    expect(box("Person A").disabled).toBe(true);
+    expect(text()).toContain("Clear the ticked requests to choose timesheets.");
+    expect(button(/^Approve 1$/)).toBeTruthy();
+    await press(/^Clear$/);
+    expect(box("Person A").disabled).toBe(false);
+    expect(text()).not.toContain("approved separately");
+  });
+});

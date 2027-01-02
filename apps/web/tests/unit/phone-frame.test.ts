@@ -55,6 +55,7 @@ describe("the five places", () => {
 it("Create offers only what the person may open", () => {
   expect(createItems(new Set(["/app", "/app/timesheet"])).map((i) => i.label)).toEqual(["Log time"]);
   expect(createItems(new Set(["/app"]))).toEqual([]);
+  expect(createItems(new Set(["/app/expenses"])).map((i) => i.to)).toEqual(["/app/expenses/new", "/app/expenses/new?scan=1"]);
 });
 
 it("a page comes from where it lies", () => {

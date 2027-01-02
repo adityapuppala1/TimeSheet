@@ -292,7 +292,7 @@ const WORK = [
       "signoffs",
       "Sign-offs",
       "Ask for and give a formal approval on a ticket.",
-      { plan: ["approvalsEnabled"], switches: ["approvals"], permissions: ["approvals:manage", "tickets:view", "tickets:write"], api: ["/approvals"], needs: ["tickets.items"], emails: ["workflow.approval"] }
+      { plan: ["approvalsEnabled"], switches: ["approvals"], permissions: ["approvals:manage", "tickets:view", "tickets:write"], api: ["/approvals", "GET /inbox/sign-offs"], needs: ["tickets.items"], emails: ["workflow.approval"] }
     ],
     ["proofing", "Marking up files", "Pin comments on images and documents of a ticket.", { plan: ["proofingEnabled"], switches: ["proofing"], permissions: ["tickets:view", "tickets:write"], api: ["/proofs"], needs: ["tickets.items"] }],
     [

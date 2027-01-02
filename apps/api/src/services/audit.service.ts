@@ -41,6 +41,13 @@ function hrRequestProvenance(actorId: string | undefined, action: string, proven
   };
 }
 
+/** The button of a notification (services/push/approve.ts) has no screen behind it, so the row says where it was pressed, and from which address. */
+function pressedElsewhere(actorId: string | undefined, provenance: AuditProvenance | undefined): { actorLabel?: string; ipAddress?: string } {
+  const context = tenantContext.getStore();
+  if (!context?.pressed || context.pressed.userId !== actorId) return {};
+  return { actorLabel: provenance?.actorLabel ?? context.pressed.label, ...(provenance?.ipAddress || !context.request?.ip ? {} : { ipAddress: context.request.ip }) };
+}
+
 /**
  * Everything about a write that is not "who, what, which row".
  *
@@ -103,7 +110,8 @@ export async function auditTx(
       // Spreading `undefined` contributes nothing, so an absent provenance writes exactly the row
       // this function produced before the parameter existed.
       ...provenance,
-      ...hrRequestProvenance(actorId, action, provenance)
+      ...hrRequestProvenance(actorId, action, provenance),
+      ...pressedElsewhere(actorId, provenance)
     }
   });
 }
@@ -125,7 +133,7 @@ export async function auditManyTx(
   metadata?: Prisma.InputJsonValue | ((entityId: string) => Prisma.InputJsonValue),
   provenance?: AuditProvenance
 ): Promise<void> {
-  const extra = { ...provenance, ...hrRequestProvenance(actorId, action, provenance) };
+  const extra = { ...provenance, ...hrRequestProvenance(actorId, action, provenance), ...pressedElsewhere(actorId, provenance) };
   for (let i = 0; i < entityIds.length; i += AUDIT_MANY_CHUNK) {
     await tx.auditLog.createMany({ data: entityIds.slice(i, i + AUDIT_MANY_CHUNK).map((entityId) => ({ actorId, action, entity, entityId, metadata: typeof metadata === "function" ? metadata(entityId) : metadata, ...extra })) });
   }

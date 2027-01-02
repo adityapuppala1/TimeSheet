@@ -85,13 +85,18 @@ import {
   Percent,
   ReceiptText,
   Scale,
-  HeartPulse
+  HeartPulse,
+  LayoutGrid,
+  ListCollapse,
+  ListTree
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { probationHidden } from "../lib/attendance-analytics";
 import { TEAM_VIEW_ROLES } from "../lib/attendance-team";
 import { useProbationEnabled } from "./attendance/WorkFromHome";
 import { servesApprovals } from "../lib/my-approvals";
+import { WaitingBadge } from "./WaitingBadge";
+import { useWaitingCount } from "./useWaitingCount";
 import { useState } from "react";
 import { useHrmsStatus } from "../lib/use-hrms";
 import { hiringMenus } from "../lib/hr-hiring";
@@ -123,6 +128,9 @@ import { LEAVE_STATUS_KEY, leaveApi } from "../services/leave-api";
 import { CELEBRATIONS_WEEK_KEY, celebrationsApi } from "./attendance/Celebrations";
 import { moduleAllowed, pageAllowed } from "../lib/module-access";
 import { useBuddyOn } from "../lib/buddy-shell";
+import { pageAt, shortMenu } from "../lib/daily-nav";
+import { useMenuChoice } from "../lib/use-menu-choice";
+import { AllPagesDialog } from "./AllPagesDialog";
 import { BuddyNavMark } from "./buddy/BuddyShell";
 
 /**
@@ -190,7 +198,7 @@ export interface NavItem {
   perf?: "mine" | "reviews" | "cycles";
   /** Shown while probation tracking is on, to those who manage it (canManageProbation). */
   probation?: boolean;
-  /** My approvals: shown to the people the existing inboxes serve (lib/my-approvals.ts). */
+  /** Waiting for me: shown to the people the existing inboxes serve (lib/my-approvals.ts). */
   approver?: boolean;
   /** Also shown to a named asset keeper (/api/hr/status `assetKeeper`), who holds no hr:* permission. */
   assetKeeper?: boolean;
@@ -231,6 +239,8 @@ export interface HrmsNavState extends Partial<ExitPayMenus> {
   perfCycles?: boolean;
   /** Approval requests wait for this person, whatever their role. */
   approvalsWaiting?: boolean;
+  /** Something is on Waiting for me (or a part of it failed), whoever the person is. */
+  somethingWaits?: boolean;
   /** Switched on: news, surveys and courses are for everybody in the workspace. */
   announcements?: boolean;
   surveys?: boolean;
@@ -307,7 +317,7 @@ export const nav: NavItem[] = [
   // Team attendance has its own entry only when the person's own punch-in, which leads there, is gone.
   { to: "/app/attendance/team", label: "Team attendance", icon: Fingerprint, section: "Team", allowed: (user) => teamWithoutPunch(user) },
   { to: "/app/attendance/leave", label: "Leave", icon: Plane, section: "Team", leave: true },
-  { to: "/app/my-approvals", label: "My approvals", icon: CheckCheck, section: "Team", approver: true },
+  { to: "/app/my-approvals", label: "Waiting for me", icon: CheckCheck, section: "Team", approver: true },
   { to: "/app/team/training", label: "Team training", icon: GraduationCap, section: "Team", approver: true, hrms: "training" },
   { to: "/app/approvals", label: "Approvals", icon: Shield, permission: permissions.TIMESHEETS_APPROVE, section: "Team" },
   // ONE entry, no permission gate — the page adapts instead of there being two of it. An approver
@@ -504,7 +514,7 @@ function isOffered(
   if (item.buddy && !hrms.buddy) return false;
   if (item.role && user?.role !== item.role) return false;
   if (item.allowed && !item.allowed(user)) return false;
-  if (item.approver && !servesApprovals(user) && !hrms.approvalsWaiting) return false;
+  if (item.approver && !servesApprovals(user) && !hrms.approvalsWaiting && !(item.to === "/app/my-approvals" && hrms.somethingWaits)) return false;
   if (!permitted(item, user?.permissions ?? [], hrms)) return false;
   // A feature-gated item is hidden when `features` hasn't loaded yet, not shown. Flashing a link
   // that then vanishes is worse than a beat of absence, and it matches the layer's default: off
@@ -529,7 +539,8 @@ function useHrmsNav(): HrmsNavState {
   const performance = usePerfAccess().data;
   const perf = perfMenus(performance);
   const exitPay = useExitPayMenus();
-  return { ...exitPay, buddy, changesOff, probation, insights: insightsThere, reports: hasReports, hiringReports: hasReports && !hrViewer, helpMenu: own.help, deskMenu: own.desk, committeeMenu: own.committee, expensesMenu: own.expenses, hiringMenu: menus.requisitions, hiringDashboard: menus.dashboard, hiringJobs: menus.jobs, hiringRefer: menus.refer, myInterviews: interviewMenus(access).mine, offers: interviewMenus(access).offers, perfMine: perf.mine, perfReviews: perf.reviews, perfCycles: perf.cycles, approvalsWaiting: (access?.waiting ?? 0) + (performance?.waiting ?? 0) > 0, announcements: status?.enabled.announcements, surveys: status?.enabled.surveys, training: status?.enabled.training, benefits: status?.enabled.benefits, learning: status?.enabled.learning, learner: status?.learner, entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false, hasChangeRequests: status?.hasChangeRequests ?? false, documents: status?.entitled.documents ?? false, onboarding: status?.entitled.onboarding ?? false, offboarding: status?.entitled.offboarding ?? false, payroll: status?.entitled.payroll ?? false, assets: status?.entitled.assets ?? false, assetKeeper: status?.assetKeeper === true };
+  const waiting = useWaitingCount();
+  return { ...exitPay, somethingWaits: waiting.count > 0 || waiting.failed, buddy, changesOff, probation, insights: insightsThere, reports: hasReports, hiringReports: hasReports && !hrViewer, helpMenu: own.help, deskMenu: own.desk, committeeMenu: own.committee, expensesMenu: own.expenses, hiringMenu: menus.requisitions, hiringDashboard: menus.dashboard, hiringJobs: menus.jobs, hiringRefer: menus.refer, myInterviews: interviewMenus(access).mine, offers: interviewMenus(access).offers, perfMine: perf.mine, perfReviews: perf.reviews, perfCycles: perf.cycles, approvalsWaiting: (access?.waiting ?? 0) + (performance?.waiting ?? 0) > 0, announcements: status?.enabled.announcements, surveys: status?.enabled.surveys, training: status?.enabled.training, benefits: status?.enabled.benefits, learning: status?.enabled.learning, learner: status?.learner, entitled: status?.entitled.core ?? false, enabled: status?.enabled.core ?? false, hasChangeRequests: status?.hasChangeRequests ?? false, documents: status?.entitled.documents ?? false, onboarding: status?.entitled.onboarding ?? false, offboarding: status?.entitled.offboarding ?? false, payroll: status?.entitled.payroll ?? false, assets: status?.entitled.assets ?? false, assetKeeper: status?.assetKeeper === true };
 }
 
 /** Whether Attendance is on for this workspace. Shares the punch-in pop-up's cache entry. */
@@ -651,6 +662,7 @@ export function NavLinkRow({ item, onNavigate, slim = false }: { item: NavItem; 
               "Wor…" next to an icon reads as broken, an icon with a tooltip reads as designed. */}
           {!slim && label}
           {item.buddy && <BuddyNavMark slim={slim} />}
+          {item.to === "/app/my-approvals" && <WaitingBadge slim={slim} />}
           {pending > 0 && (
             <span
               className={cn(
@@ -938,6 +950,98 @@ function NavList({ items, onNavigate, slim = false }: { items: NavItem[]; onNavi
   );
 }
 
+/** A button under the menu that is not a page: "All pages" and the choice between the short and the full menu. */
+function MenuButton({ icon: Icon, label, slim, onClick, quiet = false }: Readonly<{ icon: typeof Home; label: string; slim: boolean; onClick: () => void; quiet?: boolean }>) {
+  const button = (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={slim ? label : undefined}
+      className={cn(
+        "focus-ring flex items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground",
+        slim && "justify-center px-0",
+        quiet && "py-2 text-xs"
+      )}
+    >
+      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md">
+        <Icon aria-hidden="true" className="h-4 w-4" />
+      </span>
+      {!slim && label}
+    </button>
+  );
+  if (!slim) return button;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent side="right" sideOffset={8}>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function MenuHeading({ title, slim }: Readonly<{ title: string; slim: boolean }>) {
+  if (slim) return <div aria-hidden className="mx-2 mb-1 mt-3 border-t border-border" />;
+  return <p className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">{title}</p>;
+}
+
+/**
+ * The menu of the sidebar and the drawer. Short by default: the role's daily pages (lib/daily-nav.ts), the pinned ones, the page the
+ * person is on, and "All pages". "Show the full menu" gives the list with every section, and is remembered.
+ */
+function Menu({ items, onNavigate, slim = false }: Readonly<{ items: NavItem[]; onNavigate?: () => void; slim?: boolean }>) {
+  const user = useAuthStore((s) => s.user);
+  const { pathname } = useLocation();
+  const { pins, pin, full, setFull } = useMenuChoice();
+  const [all, setAll] = useState(false);
+  if (full) {
+    return (
+      <div className="grid gap-0.5">
+        <NavList items={items} onNavigate={onNavigate} slim={slim} />
+        <div className="mt-3 grid border-t border-border pt-2">
+          <MenuButton icon={ListCollapse} label="Show the short menu" slim={slim} quiet onClick={() => setFull(false)} />
+        </div>
+      </div>
+    );
+  }
+  const { daily, pinned, here } = shortMenu(user?.role, items, pins, pathname);
+  const row = (item: NavItem) => <NavLinkRow key={item.to} item={item} onNavigate={onNavigate} slim={slim} />;
+  return (
+    <>
+      <nav className="grid gap-0.5">
+        {daily.map(row)}
+        {/* The project tree filters the Tickets page, so the short menu has it while the person is there. */}
+        {!slim && pageAt(pathname, [{ to: "/app/tickets" }]) && <ProjectTree onNavigate={onNavigate} />}
+        {pinned.length > 0 && <MenuHeading title="Pinned" slim={slim} />}
+        {pinned.map(row)}
+        {here && <MenuHeading title="You are here" slim={slim} />}
+        {here && row(here)}
+        <div className="mt-3 grid gap-0.5 border-t border-border pt-2">
+          <MenuButton icon={LayoutGrid} label="All pages" slim={slim} onClick={() => setAll(true)} />
+          <MenuButton icon={ListTree} label="Show the full menu" slim={slim} quiet onClick={() => setFull(true)} />
+        </div>
+      </nav>
+      <AllPagesDialog
+        open={all}
+        onOpenChange={setAll}
+        items={items}
+        sections={SECTION_ORDER}
+        labelOf={(item) => navLabel(item, user)}
+        daily={new Set(daily.map((item) => item.to))}
+        pins={pins}
+        onPin={pin}
+        row={(item, close) => (
+          <NavLinkRow
+            item={item}
+            onNavigate={() => {
+              close();
+              onNavigate?.();
+            }}
+          />
+        )}
+      />
+    </>
+  );
+}
+
 /**
  * The workspace's logo and name when one is set, the product mark otherwise.
  *
@@ -1047,7 +1151,7 @@ export function Sidebar() {
           {/* overflow-x HIDDEN, not auto: every row in here truncates by design, so a horizontal bar in a
               207px rail can only ever be a rendering artefact somebody has to scroll past. */}
           <div className="-mx-1 min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1">
-            <NavList items={visible} slim={collapsed} />
+            <Menu items={visible} slim={collapsed} />
           </div>
 
           {/* An account CARD, not a read-out: it opens the same menu the top bar's avatar does — one
@@ -1110,7 +1214,7 @@ export function MobileDrawerNav({ open, onOpenChange }: { open: boolean; onOpenC
             user otherwise hears a title with no explanation of what the panel contains. */}
         <SheetDescription className="sr-only">Links to every section of the app available to your role.</SheetDescription>
         <BrandMark />
-        <NavList items={visible} onNavigate={() => onOpenChange(false)} />
+        <Menu items={visible} onNavigate={() => onOpenChange(false)} />
       </SheetContent>
     </Sheet>
   );

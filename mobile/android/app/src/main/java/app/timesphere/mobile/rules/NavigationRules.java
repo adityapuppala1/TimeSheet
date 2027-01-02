@@ -28,6 +28,9 @@ public final class NavigationRules {
     /** The web app links to it. It carries nothing, and it is not known to the phone, so no other app or website can use it. */
     public static final String WORKSPACES_LINK = "timesphere-app://workspaces";
 
+    /** Where the button of the widget leads. */
+    public static final String PUNCH_PATH = "/app/attendance";
+
     private static final Pattern WEB = Pattern.compile("^(https?)://([a-z0-9._-]+|\\[[0-9a-f:.]+])(?::([0-9]{1,5}))?(?=[/?#]|$)", Pattern.CASE_INSENSITIVE);
     private static final Pattern SIGN_ON = Pattern.compile("^/api/auth/sso/[^/?#]+/start/?(?:[?#].*)?$", Pattern.CASE_INSENSITIVE);
 

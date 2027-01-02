@@ -36,8 +36,8 @@ export function datesCelebratedOn(today: string): Date[] {
   return years.flatMap((y) => days.filter((d) => d !== "02-29" || isLeap(y)).map((d) => new Date(`${y}-${d}T00:00:00Z`)));
 }
 
-/** Oldest account first, birthday before anniversary: the order the looks are handed out in. */
-async function celebrantsOf(actor: Actor, today: string): Promise<CelebrationItem[]> {
+/** Everybody who celebrates on `today` and may be named; services/company-news/ asks the same. Oldest account first, birthday before anniversary: the order the looks are handed out in. */
+export async function celebrantsOf(actor: Actor, today: string): Promise<CelebrationItem[]> {
   // Only the people of this day, and all of them: a limit would leave out somebody, and with them the look they get.
   const day = { in: datesCelebratedOn(today) };
   const people = await prisma.user.findMany({

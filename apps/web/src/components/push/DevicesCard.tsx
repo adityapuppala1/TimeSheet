@@ -10,6 +10,7 @@ import { useLocation } from "react-router";
 import { endHere, pushSupport, switchOnHere, type PushSupport } from "../../lib/pwa/push";
 import { serverAllowsWorker } from "../../lib/pwa/worker";
 import { sayError } from "../../lib/buddy/errors";
+import { approverSources } from "../../lib/my-approvals";
 import { runInBackground } from "../../lib/run-in-background";
 import { PUSH_KEY, pushApi } from "../../services/push-api";
 import { useAuthStore } from "../../store/auth";
@@ -89,6 +90,35 @@ function DeviceRow({ device, busy, onTest, onRemove }: Readonly<{ device: PushDe
   );
 }
 
+/** Why the switch has no effect now. */
+function notNow(view: PushView): string | null {
+  if (!view.decideAllowed) return "Your workspace does not allow this.";
+  return view.choices.time ? null : `Switch on "${PUSH_AREA_WORDS.time.title}" above first.`;
+}
+
+/** What a phone on the table shows from then on is said before it is switched on. */
+function Deciding({ view, busy, onChange }: Readonly<{ view: PushView; busy: boolean; onChange: (on: boolean) => void }>) {
+  const { decide } = view.choices;
+  const why = notNow(view);
+  return (
+    <Part title="Requests that wait for you">
+      <Row
+        label="Decide from notifications"
+        hint={why ?? "The notification says who asks and for what, and has a button to approve it."}
+        checked={decide}
+        busy={busy}
+        // On already, it can always be switched off.
+        disabled={why !== null && !decide}
+        onChange={onChange}
+      />
+      <p className="text-sm">Anyone who holds your phone can read it and press the button, even when the phone is locked.</p>
+      <p className="text-sm text-muted-foreground">
+        For leave, work from home, comp-off, overtime, attendance corrections and timesheets. A request with something to look at first, such as a colleague who is off on the same day, has no button. To reject one, open it. A button works once, for a day.
+      </p>
+    </Part>
+  );
+}
+
 /** SERVICE_WORKER_ENABLED=false: the app removes its worker, so nothing can arrive, whatever the lists here hold. */
 const OFF_ON_SERVER = "Notifications on devices are switched off on this server, so none are shown on your devices.";
 
@@ -97,6 +127,9 @@ function Notifications({ view, userId, serverOff }: Readonly<{ view: PushView; u
   const { busy, run } = usePushWork();
   const support = pushSupport();
   const here = view.devices.find((d) => d.here);
+  const may = approverSources(useAuthStore((s) => s.user));
+  // `decideAllowed` is missing on a server from before this choice.
+  const showDeciding = view.decideAllowed !== undefined && (may.team || may.timesheets || view.choices.decide);
   const refresh = () => queryClient.invalidateQueries({ queryKey: PUSH_KEY });
 
   const switchOver = (on: boolean) =>
@@ -164,7 +197,8 @@ function Notifications({ view, userId, serverOff }: Readonly<{ view: PushView; u
         <>
           <Part title="What they are about">
             <div className="grid divide-y divide-border">
-              {pushAreas.map((area) => (
+              {/* undefined: a server from before this choice. */}
+              {pushAreas.filter((area) => view.choices[area] !== undefined).map((area) => (
                 <Row key={area} label={PUSH_AREA_WORDS[area].title} hint={PUSH_AREA_WORDS[area].help} checked={view.choices[area]} busy={busy} onChange={(on) => choose({ [area]: on })} />
               ))}
               <Row label="Show who wrote in chat" hint="The name only, never the message. Others can read it on a locked screen." checked={view.choices.showNames} busy={busy} disabled={!view.choices.chat} onChange={(showNames) => choose({ showNames })} />
@@ -177,6 +211,7 @@ function Notifications({ view, userId, serverOff }: Readonly<{ view: PushView; u
               </label>
             </div>
           </Part>
+          {showDeciding && <Deciding view={view} busy={busy} onChange={(decide) => choose({ decide })} />}
           <Part title="Your devices">
             <ul className="grid divide-y divide-border">
               {view.devices.map((device) => (

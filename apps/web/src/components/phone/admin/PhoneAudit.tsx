@@ -2,6 +2,7 @@
 import { History, Search, SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
 import type { AuditEntry } from "../../../services/api";
+import { pressedOn } from "../../../lib/audit-from";
 import { QueryError } from "../../QueryState";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
@@ -74,10 +75,12 @@ function Days({ p }: Readonly<{ p: Props }>) {
 }
 
 function Entry({ row }: Readonly<{ row: AuditEntry }>) {
+  const pressed = [pressedOn(row.actorLabel)].filter((where) => where !== null);
   const facts: [string, string][] = [
     ["When", new Date(row.createdAt).toLocaleString()],
     ["Who", actorOf(row)],
     ["Email", row.actor?.email ?? "None"],
+    ...pressed.map((where): [string, string] => ["Pressed on", where]),
     ["Entity", row.entity],
     ["Entity ID", row.entityId ?? "None"]
   ];

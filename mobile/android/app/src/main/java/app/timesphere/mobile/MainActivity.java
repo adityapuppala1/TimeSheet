@@ -1,5 +1,6 @@
 package app.timesphere.mobile;
 
+import android.app.ActivityManager;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
@@ -18,12 +19,24 @@ public class MainActivity extends BridgeActivity {
 
     /** Sent by the shortcut "Change workspace" (res/xml/shortcuts.xml). It carries nothing. */
     private static final String CHOOSE = "app.timesphere.mobile.CHOOSE";
+    /** Sent by the widget (DayWidget): to the punch of the workspace opened last. It carries nothing either, so it does no harm from another app. */
+    static final String PUNCH = "app.timesphere.mobile.PUNCH";
+
+    private boolean passing;
+    private boolean ready;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
         registerPlugin(WorkspacePlugin.class);
+        // The app is open already, and the widget or the icon put this screen over it, because the two start it with different words. It must not begin anew.
+        passing = savedInstanceState == null && !isTaskRoot() && isOwnTask() && !CHOOSE.equals(getIntent().getAction());
         super.onCreate(savedInstanceState);
+        if (passing) {
+            if (PUNCH.equals(getIntent().getAction())) openLast(true);
+            finish();
+            return;
+        }
         colourBars();
         WorkspaceActivity.keepOutOfRecents(this);
         // Something drawn over the app could make somebody press a button they don't see. Here such a touch does nothing.
@@ -45,9 +58,33 @@ public class MainActivity extends BridgeActivity {
                 finish();
             }
         });
-        if (savedInstanceState != null) return;
+        ready = true;
+        if (savedInstanceState == null && !CHOOSE.equals(getIntent().getAction())) openLast(PUNCH.equals(getIntent().getAction()));
+    }
+
+    /** Another app can also take this screen into its own task. Then nothing of this app is below it. */
+    private boolean isOwnTask() {
+        for (ActivityManager.AppTask task : getSystemService(ActivityManager.class).getAppTasks()) {
+            try {
+                if (task.getTaskInfo().id == getTaskId()) return true;
+            } catch (IllegalArgumentException gone) {
+                // It was closed this moment.
+            }
+        }
+        return false;
+    }
+
+    /** The start page is not needed then. */
+    @Override
+    protected void load() {
+        if (!passing) super.load();
+    }
+
+    private void openLast(boolean punch) {
         List<String> workspaces = new WorkspaceStore(this).all();
-        if (!workspaces.isEmpty() && !CHOOSE.equals(getIntent().getAction())) WorkspaceActivity.open(this, workspaces.get(0));
+        if (workspaces.isEmpty()) return;
+        if (punch) WorkspaceActivity.openPunch(this, workspaces.get(0));
+        else WorkspaceActivity.open(this, workspaces.get(0));
     }
 
     /** Somebody comes back from a workspace: the list may have changed its order. */
@@ -80,5 +117,7 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        // While it is being made, Capacitor calls this for the first intent too.
+        if (ready && PUNCH.equals(intent.getAction())) openLast(true);
     }
 }

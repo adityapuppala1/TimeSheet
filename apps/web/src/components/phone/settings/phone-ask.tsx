@@ -24,9 +24,14 @@ const listen = (l: () => void) => {
 
 const inPhoneFrame = () => !!document.documentElement.dataset.look && window.matchMedia("(max-width: 1023.98px)").matches;
 
-export function askOnPhone(title: string, action: () => void, { text = "This can't be undone.", yes = "Remove" } = {}): void {
-  if (inPhoneFrame()) put({ title, text, yes, action });
+export function askOnPhone(title: string, action: () => void, options: { text?: string; yes?: string } = {}): void {
+  if (inPhoneFrame()) askFirst(title, action, options);
   else action();
+}
+
+/** Asked on every screen. The page must draw a PhoneAskHost. */
+export function askFirst(title: string, action: () => void, { text = "This can't be undone.", yes = "Remove" } = {}): void {
+  put({ title, text, yes, action });
 }
 
 export function PhoneAskHost() {

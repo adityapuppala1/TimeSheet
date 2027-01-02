@@ -14,12 +14,13 @@
  *
  * WHO MOUNTS THIS: `app.ts`, after the blanket `resolveTenant`.
  */
+import { permissions } from "@timesheet/shared";
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../config/prisma.js";
-import { requireAuth } from "../middleware/auth.js";
+import { requireAuth, requirePermission } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
-import { buildDailyBrief, inboxCounts, listInbox, type InboxFilter } from "../services/inbox.service.js";
+import { buildDailyBrief, inboxCounts, listInbox, listWaitingSignOffs, type InboxFilter } from "../services/inbox.service.js";
 
 export const inboxRouter = Router();
 inboxRouter.use(requireAuth);
@@ -34,6 +35,11 @@ inboxRouter.get("/", async (req, res) => {
 
 inboxRouter.get("/brief", async (req, res) => {
   res.json(await buildDailyBrief({ id: req.user!.id, permissions: req.user!.permissions, deniedModules: req.user!.deniedModules }));
+});
+
+/** The caller's own waiting sign-offs. The `tickets.signoffs` module gates it through the access catalogue, as it does the count. */
+inboxRouter.get("/sign-offs", requirePermission(permissions.TICKETS_VIEW), async (req, res) => {
+  res.json(await listWaitingSignOffs(req.user!.id));
 });
 
 const patchSchema = z.object({

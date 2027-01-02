@@ -48,7 +48,7 @@ vi.mock(
 );
 vi.mock("../../src/services/hr-expenses/settings.js", some(stubs("getHrExpenseSettingsView", "saveHrExpenseSettings")));
 vi.mock("../../src/services/hr-expenses/numbers.js", some(stubs("getHrExpenseNumbers")));
-vi.mock("../../src/services/hr-expenses/receipt-ai.js", some(stubs("readHrReceipt", "readHrReceiptUpload")));
+vi.mock("../../src/services/hr-expenses/receipt-ai.js", some(stubs("readHrReceipt", "readHrReceiptUpload", "readHrScannedReceipt")));
 vi.mock("../../src/services/hr-expenses/claim-views.js", some(stubs("getHrExpense", "listHrExpenses")));
 vi.mock(
   "../../src/services/hr-expenses/batches.service.js",
@@ -255,6 +255,24 @@ describe("messages with files", () => {
     called.length = 0;
     expect((await request(app).post("/expenses/e-1/read-file").field("data", "{}")).body.code).toBe("HR_SUPPORT_FILE_INVALID");
     expect((await request(app).post("/expenses/e-1/lines/l-1/receipts").attach("file", PDF, "a.pdf").attach("file", PDF, "b.pdf")).status).toBe(422);
+    expect(called).toEqual([]);
+  });
+
+  it("a scanned receipt is read without a claim, under the same guards", async () => {
+    const data = JSON.stringify({ categoryId: "travel" });
+    const read = await request(app).post("/expenses/read-file").field("data", data).attach("file", PDF, "r.pdf");
+    expect([read.status, names(), called[0][1][0]]).toEqual([200, ["readHrScannedReceipt"], { categoryId: "travel" }]);
+    called.length = 0;
+    expect((await request(app).post("/expenses/read-file").field("data", data)).body.code).toBe("HR_SUPPORT_FILE_INVALID");
+    expect((await request(app).post("/expenses/read-file").field("data", data).attach("file", Buffer.alloc(10 * 1024 * 1024 + 1), "a.jpg")).body.code).toBe("HR_SUPPORT_FILE_TOO_LARGE");
+    who.on = false;
+    expect((await request(app).post("/expenses/read-file").field("data", data).attach("file", PDF, "r.pdf")).body.code).toBe("HRMS_MODULE_OFF");
+    who.on = true;
+    who.human = false;
+    expect((await request(app).post("/expenses/read-file").field("data", data).attach("file", PDF, "r.pdf")).status).toBe(404);
+    who.human = true;
+    who.signedIn = false;
+    expect((await request(app).post("/expenses/read-file").field("data", data).attach("file", PDF, "r.pdf")).status).toBe(401);
     expect(called).toEqual([]);
   });
 

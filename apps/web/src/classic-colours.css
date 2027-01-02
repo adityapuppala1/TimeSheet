@@ -54,7 +54,8 @@
 
   /* Tiles. The ones that say good, late or refused keep the colour of that. */
   html[data-look="classic"] :is(.phone-row-icon, .phone-tile:is([data-tone="main"], :not([data-tone]))),
-  html[data-look="classic"] .phone-links > a:not(.phone-row) > span:first-child { background: var(--area, var(--area-home)); color: var(--area-ink); }
+  html[data-look="classic"] .phone-links > a:not(.phone-row) > span:first-child,
+  html[data-look="classic"] .phone-links > [data-pin-row] a > span:first-child { background: var(--area, var(--area-home)); color: var(--area-ink); }
   html[data-look="classic"] [data-hue] { background: var(--area); color: var(--area-ink); }
 
   /* The menu and "Create". */

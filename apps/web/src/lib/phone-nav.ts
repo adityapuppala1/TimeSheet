@@ -3,7 +3,7 @@
  * person may open (useVisibleNav), so they can never show a page the sidebar hides.
  */
 import type { RoleName } from "@timesheet/shared";
-import { BriefcaseBusiness, CalendarPlus, CheckCheck, CircleUserRound, Clock, Contact, Fingerprint, Home, Inbox, ListTodo, MessageSquareText, Receipt, Settings, TicketPlus, Timer, Users2, type LucideIcon } from "lucide-react";
+import { BriefcaseBusiness, CalendarPlus, CheckCheck, CircleUserRound, Clock, Contact, Fingerprint, Home, Inbox, ListTodo, MessageSquareText, Receipt, ScanLine, Settings, TicketPlus, Timer, Users2, type LucideIcon } from "lucide-react";
 
 interface Place {
   label: string;
@@ -95,6 +95,7 @@ const CREATE: (CreateItem & { page: string })[] = [
   { label: "Request leave", icon: CalendarPlus, to: "/app/attendance/leave?new=1", page: "/app/attendance/leave" },
   { label: "New ticket", icon: TicketPlus, to: "/app/tickets?new=1", page: "/app/tickets" },
   { label: "Claim an expense", icon: Receipt, to: "/app/expenses/new", page: "/app/expenses" },
+  { label: "Scan a receipt", icon: ScanLine, to: "/app/expenses/new?scan=1", page: "/app/expenses" },
   { label: "Write a message", icon: MessageSquareText, to: "/app/chat", page: "/app/chat" },
   { label: "Decide approvals", icon: CheckCheck, to: "/app/my-approvals", page: "/app/my-approvals" }
 ];

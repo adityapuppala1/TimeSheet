@@ -47,8 +47,8 @@ describe("People nav", () => {
     expect(isVisible(item, HR_ADMIN, undefined, false, false, false, state)).toBe(false);
   });
 
-  it("My approvals shows to an employee who was asked to approve", () => {
-    const mine = nav.find((n) => n.label === "My approvals")!;
+  it("Waiting for me shows to an employee who was asked to approve", () => {
+    const mine = nav.find((n) => n.to === "/app/my-approvals")!;
     const state = { entitled: true, enabled: true };
     expect(isVisible(mine, as("EMPLOYEE", []), undefined, false, false, false, state)).toBe(false);
     expect(isVisible(mine, as("EMPLOYEE", []), undefined, false, false, false, { ...state, approvalsWaiting: true })).toBe(true);
@@ -62,8 +62,8 @@ describe("People nav", () => {
     expect(vis(item, ADMIN, { entitled: true, enabled: true })).toBe(false);
   });
 
-  it("My approvals shows to the people the inboxes serve, and Approvals keeps its own gate", () => {
-    const mine = nav.find((n) => n.label === "My approvals")!;
+  it("Waiting for me shows to the people the inboxes serve, and Approvals keeps its own gate", () => {
+    const mine = nav.find((n) => n.to === "/app/my-approvals")!;
     const none = { entitled: false, enabled: false };
     expect(mine.section).toBe("Team");
     expect(vis(mine, as("MANAGER", []), none)).toBe(true);

@@ -3,14 +3,14 @@
  * manager has read, never from a row.
  */
 import { useQuery } from "@tanstack/react-query";
-import type { ApprovalSource } from "../../lib/my-approvals";
+import { listRead, type ApprovalSource } from "../../lib/my-approvals";
 import { runInBackground } from "../../lib/run-in-background";
 import { usePerfAccess } from "../../lib/use-perf";
 import { HR_PERF_INBOX_KEY, hrPerfApi } from "../../services/hr-perf-api";
 
-export function usePerfApprovals(): ApprovalSource[] {
+export function usePerfApprovals(countOnly = false): ApprovalSource[] {
   const waiting = usePerfAccess().data?.waiting ?? 0;
-  const inbox = useQuery({ queryKey: HR_PERF_INBOX_KEY, queryFn: hrPerfApi.inbox, enabled: waiting > 0, staleTime: 30_000, retry: false });
+  const inbox = useQuery({ queryKey: HR_PERF_INBOX_KEY, queryFn: hrPerfApi.inbox, enabled: waiting > 0, ...listRead(countOnly) });
   if (waiting === 0) return [];
   const rows = (inbox.data?.items ?? []).map((item) => ({
     key: `goals-${item.kind}-${item.changeId ?? item.entryId}`,

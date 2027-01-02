@@ -211,7 +211,8 @@ test.describe("keyboard", () => {
     test.slow();
     await page.setViewportSize({ width: 1366, height: 768 });
     await signIn(page, "superadmin");
-    await page.goto("/app/settings");
+    // A tab with folded sections: the first tab has none.
+    await page.goto("/app/settings?tab=ticketing");
     await page.waitForLoadState("networkidle");
 
     /**
@@ -238,7 +239,7 @@ test.describe("keyboard", () => {
         const key = String((i += 1));
         el.setAttribute("data-focus-probe", key);
         const cs = getComputedStyle(el);
-        w.__resting[key] = `${cs.outlineWidth}|${cs.outlineStyle}|${cs.outlineColor}|${cs.boxShadow}`;
+        w.__resting[key] = `${cs.outlineWidth}|${cs.outlineStyle}|${cs.outlineColor}|${cs.boxShadow}|${getComputedStyle(el, "::after").boxShadow}`;
       }
     });
 
@@ -276,7 +277,7 @@ test.describe("keyboard", () => {
         let previous = "";
         for (let attempt = 0; attempt < 16; attempt += 1) {
           const s = getComputedStyle(el);
-          const snapshot = `${s.outlineWidth}|${s.outlineStyle}|${s.outlineColor}|${s.boxShadow}`;
+          const snapshot = `${s.outlineWidth}|${s.outlineStyle}|${s.outlineColor}|${s.boxShadow}|${getComputedStyle(el, "::after").boxShadow}`;
           if (snapshot === previous) break;
           previous = snapshot;
           await new Promise((resolve) => setTimeout(resolve, 25));
@@ -287,14 +288,18 @@ test.describe("keyboard", () => {
         const invisibleColour = (c: string) => c === "transparent" || /rgba\([^)]*,\s*0\s*\)$/.test(c);
         const drawnOutline = cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0 && !invisibleColour(cs.outlineColor);
         const newShadow = cs.boxShadow !== "none" && cs.boxShadow !== (resting ?? "").split("|")[3];
+        // A section's header draws its ring around the whole row, on the button's ::after.
+        const rowShadow = getComputedStyle(el, "::after").boxShadow;
+        const newRowShadow = rowShadow !== "none" && rowShadow !== (resting ?? "").split("|")[4];
         return {
           label: (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 36),
           tag: el.tagName.toLowerCase(),
-          expanded: el.getAttribute("aria-expanded"),
+          // Only a section on the page: a menu button or a select also has aria-expanded, but opening it moves the focus into its list.
+          folded: el.getAttribute("aria-expanded") === "false" && !el.hasAttribute("aria-haspopup") && el.getAttribute("role") !== "combobox" && el.closest("main") !== null,
           offScreen: el.getBoundingClientRect().width === 0,
           // undefined means the control appeared after the baseline was taken (a section we opened);
           // it is skipped rather than guessed about.
-          looksDifferent: resting === undefined ? null : drawnOutline || newShadow
+          looksDifferent: resting === undefined ? null : drawnOutline || newShadow || newRowShadow
         };
       });
       if (!stop) continue;
@@ -303,7 +308,7 @@ test.describe("keyboard", () => {
         compared += 1;
         if (!stop.looksDifferent) invisible.push(`${stop.tag} "${stop.label}"`);
       }
-      if (stop.expanded === "false" && !toggleFound) {
+      if (stop.folded && !toggleFound) {
         // A folded settings section. Enter must open it — B05's nested-control check.
         await page.keyboard.press("Enter");
         await page.waitForTimeout(400);

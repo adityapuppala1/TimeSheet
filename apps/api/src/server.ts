@@ -50,6 +50,7 @@ import { startHrPerformanceWorker } from "./workers/hr-performance.worker.js";
 import { startHrHiringRetentionWorker } from "./workers/hr-hiring-retention.worker.js";
 import { startHrInterviewsOffersWorker } from "./workers/hr-interviews-offers.worker.js";
 import { startHrJoiningWorker } from "./workers/hr-joining.worker.js";
+import { startCompanyNewsWorker } from "./workers/company-news.worker.js";
 import { startHrNewsWorker } from "./workers/hr-news.worker.js";
 import { startHrServicesWorker } from "./workers/hr-services.worker.js";
 import { startBuddyNightlyWorker } from "./workers/buddy-nightly.worker.js";
@@ -303,6 +304,7 @@ server.on("listening", async () => {
   startHrInterviewsOffersWorker();
   startHrJoiningWorker();
   startHrNewsWorker();
+  startCompanyNewsWorker();
   startHrServicesWorker();
   startHrPerformanceWorker();
   startRosterSwapWorker();
